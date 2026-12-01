@@ -12,6 +12,7 @@ import (
 )
 
 var ErrCacheConfigurationBusy = errors.New("cluster cache configuration conflicts with an active task")
+var ErrStorageValidationBusy = errors.New("storage validation is already running on this cluster")
 
 func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 	if input.Type == "" {
@@ -36,6 +37,21 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 		return Task{}, err
 	}
 	defer tx.Rollback()
+	if input.Type == "storage-validation" {
+		if input.ClusterID == "" {
+			return Task{}, fmt.Errorf("storage validation requires a cluster")
+		}
+		if _, err := tx.Exec(`select id from clusters where id=$1 for update`, input.ClusterID); err != nil {
+			return Task{}, err
+		}
+		var busy bool
+		if err := tx.QueryRow(`select exists(select 1 from tasks where cluster_id=$1 and type='storage-validation' and status not in ('succeeded','failed','canceled','cancelled'))`, input.ClusterID).Scan(&busy); err != nil {
+			return Task{}, err
+		}
+		if busy {
+			return Task{}, ErrStorageValidationBusy
+		}
+	}
 	if input.Type == "velero-upgrade" {
 		if _, err := tx.Exec(`select id from clusters where id=nullif($1,'')::uuid for update`, input.ClusterID); err != nil {
 			return Task{}, err

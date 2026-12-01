@@ -43,12 +43,12 @@ func TestAgentInstallerGrantsScopedSnapshotCleanupVerbs(t *testing.T) {
 			}
 		}
 	}
-	for _, verb := range []string{"get", "list", "watch", "update", "delete"} {
+	for _, verb := range []string{"get", "list", "watch", "create", "update", "delete"} {
 		if !slices.Contains(snapshotVerbs, verb) {
 			t.Fatalf("agent installer lacks volumesnapshots %s permission", verb)
 		}
 	}
-	if slices.Contains(snapshotVerbs, "create") || slices.Contains(snapshotVerbs, "*") {
-		t.Fatal("Agent cleanup should not create snapshots or grant wildcard mutation")
+	if slices.Contains(snapshotVerbs, "*") {
+		t.Fatal("Agent storage validation and cleanup must not grant wildcard mutation")
 	}
 }

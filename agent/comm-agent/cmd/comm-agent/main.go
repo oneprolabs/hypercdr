@@ -20,6 +20,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "storage-validation-probe" {
+		if len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "storage probe requires mode and directory")
+			os.Exit(1)
+		}
+		if err := kube.RunStorageValidationProbe(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "consistency-recovery-manifest" {
 		fmt.Fprintln(os.Stderr, "application coordination components are no longer supported; use CSI snapshots")
 		os.Exit(1)

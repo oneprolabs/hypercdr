@@ -1,0 +1,236 @@
+package kube
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
+)
+
+type StorageValidationStage struct {
+	Name           string    `json:"name"`
+	StartedAt      time.Time `json:"startedAt"`
+	DurationMillis int64     `json:"durationMillis"`
+	Error          string    `json:"error,omitempty"`
+}
+
+type StorageValidationResult struct {
+	StorageClass          string                   `json:"storageClass"`
+	TemporaryStorageClass string                   `json:"temporaryStorageClass"`
+	SnapshotClass         string                   `json:"snapshotClass"`
+	ReadOnly              bool                     `json:"readOnly"`
+	Status                string                   `json:"status"`
+	Fingerprint           string                   `json:"fingerprint,omitempty"`
+	StartedAt             time.Time                `json:"startedAt"`
+	CompletedAt           time.Time                `json:"completedAt"`
+	Stages                []StorageValidationStage `json:"stages"`
+	Error                 string                   `json:"error,omitempty"`
+	CleanupError          string                   `json:"cleanupError,omitempty"`
+}
+
+func (r *KubernetesClusterReader) ValidateStorageClass(ctx context.Context, agentNamespace, source, runID, image string) (result StorageValidationResult) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	result = StorageValidationResult{StorageClass: source, TemporaryStorageClass: source, Status: "failed", StartedAt: time.Now().UTC(), Stages: []StorageValidationStage{}}
+	defer func() { result.CompletedAt = time.Now().UTC() }()
+	stage := func(name string, operation func() error) bool {
+		started := time.Now().UTC()
+		err := operation()
+		entry := StorageValidationStage{Name: name, StartedAt: started, DurationMillis: time.Since(started).Milliseconds()}
+		if err != nil {
+			entry.Error = err.Error()
+			result.Error = name + ": " + err.Error()
+		}
+		result.Stages = append(result.Stages, entry)
+		return err == nil
+	}
+	if !stage("prerequisites", func() error {
+		if r.dynamic == nil || source == "" || runID == "" || image == "" {
+			return fmt.Errorf("snapshot client, source class, run identity and test image are required")
+		}
+		class, err := r.clientset.StorageV1().StorageClasses().Get(ctx, source, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		configuration, err := r.clientset.CoreV1().ConfigMaps(agentNamespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		if err == nil {
+			var settings struct {
+				BackupPVC map[string]struct {
+					StorageClass string `json:"storageClass"`
+					ReadOnly     bool   `json:"readOnly"`
+				} `json:"backupPVC"`
+			}
+			if err := json.Unmarshal([]byte(configuration.Data["node-agent-config.json"]), &settings); err != nil {
+				return fmt.Errorf("invalid node-agent configuration: %w", err)
+			}
+			if mapping, found := settings.BackupPVC[source]; found {
+				if mapping.StorageClass != "" {
+					result.TemporaryStorageClass = mapping.StorageClass
+				}
+				result.ReadOnly = mapping.ReadOnly
+			}
+		}
+		temporary, err := r.clientset.StorageV1().StorageClasses().Get(ctx, result.TemporaryStorageClass, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if temporary.Provisioner != class.Provisioner {
+			return fmt.Errorf("temporary storage class uses a different CSI driver")
+		}
+		classes, err := r.dynamic.Resource(schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		var snapshot *unstructured.Unstructured
+		for index := range classes.Items {
+			candidate := &classes.Items[index]
+			driver, _, _ := unstructured.NestedString(candidate.Object, "driver")
+			if driver != class.Provisioner || candidate.GetDeletionTimestamp() != nil {
+				continue
+			}
+			if snapshot != nil {
+				return fmt.Errorf("multiple matching snapshot classes; explicit selection required")
+			}
+			snapshot = candidate
+		}
+		if snapshot == nil {
+			return fmt.Errorf("no matching VolumeSnapshotClass for %s", class.Provisioner)
+		}
+		policy, _, _ := unstructured.NestedString(snapshot.Object, "deletionPolicy")
+		if policy != "Delete" {
+			return fmt.Errorf("test requires a Delete snapshot class to avoid retaining test storage")
+		}
+		result.SnapshotClass = snapshot.GetName()
+		result.Fingerprint, err = r.storageValidationFingerprint(ctx, agentNamespace, source)
+		return err
+	}) {
+		return
+	}
+	digest := sha256.Sum256([]byte(runID + ":" + source))
+	namespace := "hcdr-storage-validation-" + hex.EncodeToString(digest[:8])
+	labels := map[string]string{"hypercdr.io/storage-validation": hex.EncodeToString(digest[:8])}
+	var owned *corev1.Namespace
+	if !stage("create-isolated-namespace", func() error {
+		var err error
+		owned, err = r.clientset.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: labels, Annotations: map[string]string{"hypercdr.io/storage-validation-run": runID}}}, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) {
+			existing, readErr := r.clientset.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+			if readErr != nil {
+				return readErr
+			}
+			if existing.Labels["hypercdr.io/storage-validation"] != labels["hypercdr.io/storage-validation"] || existing.Annotations["hypercdr.io/storage-validation-run"] != runID {
+				return fmt.Errorf("namespace collision: refusing to modify resources not owned by this validation")
+			}
+			owned = existing
+			return nil
+		}
+		return err
+	}) {
+		return
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		stage("cleanup", func() error {
+			err := r.clientset.CoreV1().Namespaces().Delete(cleanupCtx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &owned.UID}})
+			if err == nil || apierrors.IsNotFound(err) {
+				err = wait.PollUntilContextCancel(cleanupCtx, time.Second, true, func(check context.Context) (bool, error) {
+					_, err := r.clientset.CoreV1().Namespaces().Get(check, namespace, metav1.GetOptions{})
+					if apierrors.IsNotFound(err) {
+						return true, nil
+					}
+					return false, err
+				})
+			}
+			if err != nil {
+				result.CleanupError = err.Error()
+				result.Status = "failed"
+			}
+			return err
+		})
+	}()
+	claim := func(name, storageClass string, restore bool) error {
+		modes := []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+		if restore && result.ReadOnly {
+			modes = []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}
+		}
+		pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &storageClass, AccessModes: modes, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}}
+		if restore {
+			group := "snapshot.storage.k8s.io"
+			pvc.Spec.DataSource = &corev1.TypedLocalObjectReference{APIGroup: &group, Kind: "VolumeSnapshot", Name: "probe"}
+		}
+		_, err := r.clientset.CoreV1().PersistentVolumeClaims(namespace).Create(ctx, pvc, metav1.CreateOptions{})
+		return err
+	}
+	probe := func(name, command string) error {
+		no := false
+		user := int64(65532)
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: &corev1.PodSecurityContext{RunAsUser: &user, RunAsGroup: &user, FSGroup: &user, RunAsNonRoot: func() *bool { value := true; return &value }()}, Containers: []corev1.Container{{Name: "probe", Image: image, Command: []string{"/comm-agent", "storage-validation-probe", command, "/data"}, SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: func() *bool { value := true; return &value }(), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")}, Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")}}, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: name == "restored"}}}}, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name, ReadOnly: name == "restored"}}}}}}
+		if _, err := r.clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			return err
+		}
+		return wait.PollUntilContextCancel(ctx, time.Second, true, func(check context.Context) (bool, error) {
+			current, err := r.clientset.CoreV1().Pods(namespace).Get(check, name, metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+			if current.Status.Phase == corev1.PodFailed {
+				return false, fmt.Errorf("probe failed: %s %s", current.Status.Reason, current.Status.Message)
+			}
+			for _, status := range current.Status.ContainerStatuses {
+				if status.State.Waiting != nil && (status.State.Waiting.Reason == "ImagePullBackOff" || status.State.Waiting.Reason == "InvalidImageName" || status.State.Waiting.Reason == "CreateContainerConfigError") {
+					return false, fmt.Errorf("%s: %s", status.State.Waiting.Reason, status.State.Waiting.Message)
+				}
+			}
+			return current.Status.Phase == corev1.PodSucceeded, nil
+		})
+	}
+	if !stage("provision-source", func() error { return claim("source", source, false) }) {
+		return
+	}
+	if !stage("write-test-data", func() error { return probe("source", "write") }) {
+		return
+	}
+	if !stage("create-snapshot", func() error {
+		resourceClient := r.dynamic.Resource(schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}).Namespace(namespace)
+		_, err := resourceClient.Create(ctx, &unstructured.Unstructured{Object: map[string]any{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshot", "metadata": map[string]any{"name": "probe", "namespace": namespace, "labels": map[string]any{"hypercdr.io/storage-validation": labels["hypercdr.io/storage-validation"]}}, "spec": map[string]any{"volumeSnapshotClassName": result.SnapshotClass, "source": map[string]any{"persistentVolumeClaimName": "source"}}}}, metav1.CreateOptions{})
+		if err != nil {
+			return err
+		}
+		return wait.PollUntilContextCancel(ctx, time.Second, true, func(check context.Context) (bool, error) {
+			snapshot, err := resourceClient.Get(check, "probe", metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+			message, _, _ := unstructured.NestedString(snapshot.Object, "status", "error", "message")
+			if message != "" {
+				return false, fmt.Errorf("snapshot: %s", message)
+			}
+			ready, _, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse")
+			return ready, nil
+		})
+	}) {
+		return
+	}
+	if !stage("restore-temporary-volume", func() error { return claim("restored", result.TemporaryStorageClass, true) }) {
+		return
+	}
+	if !stage("verify-restored-data", func() error { return probe("restored", "verify") }) {
+		return
+	}
+	result.Status = "passed"
+	return
+}

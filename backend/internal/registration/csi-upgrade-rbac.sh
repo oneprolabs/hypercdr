@@ -25,7 +25,10 @@ patch="$(jq -c '
     {apiGroups:["storage.k8s.io"],resources:["storageclasses"],verbs:["get","list","watch","create"]},
     {apiGroups:["storage.k8s.io"],resources:["csidrivers"],verbs:["get","list","watch"]},
     {apiGroups:["snapshot.storage.k8s.io"],resources:["volumesnapshotclasses"],verbs:["get","list","watch"]},
-    {apiGroups:["snapshot.storage.k8s.io"],resources:["volumesnapshots"],verbs:["get","list","watch","update","delete"]}
+    {apiGroups:["snapshot.storage.k8s.io"],resources:["volumesnapshots"],verbs:["get","list","watch","create","update","delete"]},
+    {apiGroups:[""],resources:["pods"],verbs:["get","list","watch","create","delete"]},
+    {apiGroups:[""],resources:["persistentvolumeclaims"],verbs:["get","list","watch","create","delete"]},
+    {apiGroups:[""],resources:["namespaces"],verbs:["get","list","watch","create","delete"]}
   ];
   . as $role |
   [required[] | . as $need | select(all($need.verbs[]; . as $verb |

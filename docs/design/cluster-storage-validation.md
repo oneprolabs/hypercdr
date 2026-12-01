@@ -1,0 +1,60 @@
+# Cluster storage validation
+
+Storage validation is an explicit, isolated test, independent of synchronization.
+It does not stop applications or mount business PVCs. Registration and file-level
+backups do not depend on an actual storage validation result.
+
+## API and transport
+
+- `GET /api/v1/clusters/{id}/storage-validation` returns persisted validation tasks.
+- `POST` accepts `storageClasses` and `discoverOnly`. Discovery lists all classes
+  and actual PVC references. An empty selection for an actual test selects classes
+  with business PVCs. At most 64 explicitly selected classes are accepted.
+- Requests use the cluster tenant and `cluster.manage` permission. Task creation
+  locks the cluster row to atomically reject a second unfinished validation task.
+- The `storage-validation` command is additive; older Agents reject unsupported
+  commands without affecting ordinary backups. Upgrade the communication Agent
+  before using this feature.
+- Results are stored in task payload `storageValidation`, including source,
+  snapshot and effective temporary classes, stages, UTC timestamps and errors.
+
+## Test lifecycle
+
+The Agent tests selected classes sequentially. It reads the effective Velero
+`backupPVC` mapping, including `readOnly`, rather than changing storage parameters
+for arbitrary CSI drivers. Unknown drivers use standard CSI provisioning.
+
+Each test provisions an isolated 1 GiB source PVC, writes and fsyncs known data,
+creates a CSI snapshot, restores a temporary PVC and verifies the restored data.
+Only a unique matching snapshot class with `Delete` policy is currently accepted;
+ambiguous classes and `Retain` policies return an explicit prerequisite failure.
+The test Pod reuses the configured Agent image and its dedicated
+`storage-validation-probe` subcommand, avoiding an additional public image pull.
+It has no service account token, runs non-root and has bounded CPU/memory.
+
+The namespace name and ownership marker are derived from the task and class.
+Deletion uses the recorded namespace UID as a precondition. A namespace collision
+without matching ownership is never deleted. Cleanup uses a separate deadline,
+including when the test is canceled or fails; cleanup errors prevent a passing
+result. Validation tasks are recorded in the Agent ledger for restart recovery.
+
+## Interpretation and limits
+
+Read-only prerequisites and actual validation are separate. Unverified is not
+unsupported. A passed small-volume test does not certify fast cloning, database
+application consistency, object-storage uploads, large-volume performance or
+every volume in that class. Drivers not tested in a real environment must not be
+advertised as verified.
+
+New installations must grant the communication Agent list/get/create/delete
+access for isolated namespaces, Pods, PVCs and CSI snapshots, plus read access to
+StorageClasses, snapshot classes and the node-agent ConfigMap. Existing managed
+registration permissions must remain compatible with these operations.
+
+Session shutdown cancels local task observers, not the underlying Velero backup.
+A canceled snapshot completion read must not emit `SNAPSHOT_COMPLETION_UNPROVEN`
+or request backup cancellation. The durable task ledger remains recoverable, so
+the replacement session can re-read the backup and verify its final evidence.
+Closed sessions likewise must not publish status-read failures caused by their
+observer cancellation. Genuine evidence failures in an active session still fail
+closed; a task deadline or an explicit user abort retains its existing semantics.

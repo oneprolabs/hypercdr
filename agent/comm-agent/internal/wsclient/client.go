@@ -41,44 +41,45 @@ const (
 )
 
 type Client struct {
-	cacheUsage           cacheUsageObservation
-	runtimeObservationMu sync.RWMutex
-	runtimeObservation   runtimeObservation
-	runtimeRefresh       chan struct{}
-	observedActiveBackup atomic.Bool
-	taskRunMu            sync.Mutex
-	taskAborts           sync.Map
-	taskRuns             map[string]*abortableTaskRun
-	taskRunsClosed       bool
-	capacityMu           sync.Mutex
-	cacheCleanupRunning  sync.Map
-	cacheSettingsRunning sync.Map
-	cacheConfigurationMu sync.Mutex
-	cfg                  config.Config
-	logger               *slog.Logger
-	conn                 *websocket.Conn
-	writeMu              sync.Mutex
-	collector            inventory.Collector
-	outbox               *eventOutbox
-	ledger               *taskLedger
-	backupExec           executor.BackupExecutor
-	restoreExec          executor.RestoreExecutor
-	storageExec          executor.StorageExecutor
-	statusReader         kube.ManifestStatusReader
-	volumeReader         kube.VolumeProgressReader
-	statsReader          kube.BackupObjectStatsReader
-	backupReader         kube.VeleroBackupReader
-	scheduleReader       kube.VeleroScheduleReader
-	readiness            kube.RestoreReadinessReader
-	imageMapper          kube.WorkloadImageMapper
-	serviceMapper        kube.ServiceNodePortMapper
-	applier              kube.ManifestApplier
-	deleteWaiter         kube.VeleroBackupDeletionWaiter
-	contentReader        kube.BackupContentReader
-	pvcValidator         kube.PVCAccessValidator
-	uninstaller          kube.Uninstaller
-	handover             kube.ControlPlaneHandoverManager
-	agentRuntime         interface {
+	cacheUsage               cacheUsageObservation
+	runtimeObservationMu     sync.RWMutex
+	runtimeObservation       runtimeObservation
+	runtimeRefresh           chan struct{}
+	observedActiveBackup     atomic.Bool
+	taskRunMu                sync.Mutex
+	taskAborts               sync.Map
+	taskRuns                 map[string]*abortableTaskRun
+	taskRunsClosed           bool
+	capacityMu               sync.Mutex
+	cacheCleanupRunning      sync.Map
+	cacheSettingsRunning     sync.Map
+	storageValidationRunning sync.Map
+	cacheConfigurationMu     sync.Mutex
+	cfg                      config.Config
+	logger                   *slog.Logger
+	conn                     *websocket.Conn
+	writeMu                  sync.Mutex
+	collector                inventory.Collector
+	outbox                   *eventOutbox
+	ledger                   *taskLedger
+	backupExec               executor.BackupExecutor
+	restoreExec              executor.RestoreExecutor
+	storageExec              executor.StorageExecutor
+	statusReader             kube.ManifestStatusReader
+	volumeReader             kube.VolumeProgressReader
+	statsReader              kube.BackupObjectStatsReader
+	backupReader             kube.VeleroBackupReader
+	scheduleReader           kube.VeleroScheduleReader
+	readiness                kube.RestoreReadinessReader
+	imageMapper              kube.WorkloadImageMapper
+	serviceMapper            kube.ServiceNodePortMapper
+	applier                  kube.ManifestApplier
+	deleteWaiter             kube.VeleroBackupDeletionWaiter
+	contentReader            kube.BackupContentReader
+	pvcValidator             kube.PVCAccessValidator
+	uninstaller              kube.Uninstaller
+	handover                 kube.ControlPlaneHandoverManager
+	agentRuntime             interface {
 		kube.AgentRuntimeReader
 		kube.AgentUpgrader
 		kube.VeleroRuntimeManager
@@ -802,7 +803,7 @@ func (c *Client) reconcileCacheTasks(ctx context.Context) {
 
 func (c *Client) recoverCacheTasks() {
 	for _, record := range c.ledger.recoverableRecords() {
-		if (record.Type != "cache-cleanup" && record.Type != "cache-settings") || c.outbox.hasTask(record.TaskID) {
+		if (record.Type != "cache-cleanup" && record.Type != "cache-settings" && record.Type != "storage-validation") || c.outbox.hasTask(record.TaskID) {
 			continue
 		}
 		var task protocol.TaskDispatchPayload
@@ -810,7 +811,9 @@ func (c *Client) recoverCacheTasks() {
 			c.logger.Warn("failed to decode cleanup ledger task", "task_id", record.TaskID, "error", err)
 			continue
 		}
-		if task.Type == "cache-settings" {
+		if task.Type == "storage-validation" {
+			go c.executeTask(task)
+		} else if task.Type == "cache-settings" {
 			if task.CacheSettings != nil && task.CacheSettings.Transition != nil {
 				go c.executeCacheSettingsTask(task)
 			}
@@ -917,6 +920,8 @@ func (c *Client) executeTaskBody(task protocol.TaskDispatchPayload) {
 	switch task.Type {
 	case "task-abort":
 		c.executeTaskAbort(task)
+	case "storage-validation":
+		c.executeStorageValidationTask(task)
 	case "plan-capacity":
 		c.executePlanCapacityTask(task)
 	case "cache-settings":
@@ -4309,6 +4314,9 @@ func (c *Client) sendTaskCompleted(task protocol.TaskDispatchPayload, veleroPayl
 	if task.Type == "backup" && task.Backup != nil && task.Backup.DataProtectionMode == "snapshot-crash-consistent" {
 		verified, err := c.verifiedSnapshotCompletion(task, veleroPayload)
 		if err != nil {
+			if c.taskContext(task).Err() != nil {
+				return c.taskContext(task).Err()
+			}
 			return c.sendTaskFailedWithDetails(task, "SNAPSHOT_COMPLETION_UNPROVEN", err.Error(), map[string]any{"requestedConsistency": "snapshot-crash-consistent"})
 		}
 		veleroPayload = verified
@@ -4390,6 +4398,12 @@ func (c *Client) sendTaskFailed(task protocol.TaskDispatchPayload, code string, 
 }
 
 func (c *Client) sendTaskFailedWithDetails(task protocol.TaskDispatchPayload, code string, text string, details map[string]any) error {
+	c.taskRunMu.Lock()
+	sessionClosed := c.taskRunsClosed
+	c.taskRunMu.Unlock()
+	if sessionClosed {
+		return context.Canceled
+	}
 	if c.ledger.abortRequested(task.TaskID) {
 		return context.Canceled
 	}

@@ -21,6 +21,11 @@ func NewKubernetesCollector(cfg config.Config, reader kube.ClusterReader) *Kuber
 	return &KubernetesCollector{cfg: cfg, reader: reader}
 }
 
+func (c *KubernetesCollector) StorageValidationReader() *kube.KubernetesClusterReader {
+	reader, _ := c.reader.(*kube.KubernetesClusterReader)
+	return reader
+}
+
 func (c *KubernetesCollector) Collect() (Snapshot, error) {
 	return c.collect(false)
 }

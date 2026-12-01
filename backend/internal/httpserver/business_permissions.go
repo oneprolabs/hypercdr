@@ -73,7 +73,7 @@ func taskOperationPermission(taskType string) string {
 		return "storage.manage"
 	case "unregister":
 		return "cluster.unregister"
-	case "cache-cleanup", "cache-settings", "agent-upgrade", "velero-upgrade":
+	case "cache-cleanup", "cache-settings", "agent-upgrade", "velero-upgrade", "storage-validation":
 		return "cluster.manage"
 	case "cluster-registration", "register":
 		return "cluster.register"

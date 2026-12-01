@@ -79,7 +79,7 @@ func TestClusterContractsCoverMountedOperations(t *testing.T) {
 			t.Fatal("placeholder success remains")
 		}
 	}
-	if count != 16 {
+	if count != 18 {
 		t.Fatalf("coverage %d", count)
 	}
 }

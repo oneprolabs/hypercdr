@@ -392,6 +392,7 @@ type VeleroEventPayload struct {
 }
 
 type TaskDispatchPayload struct {
+	StorageValidation    *StorageValidationCommand    `json:"storageValidation,omitempty"`
 	PlanCapacity         *PlanCapacityCommand         `json:"planCapacity,omitempty"`
 	CacheSettings        *CacheSettingsCommand        `json:"cacheSettings,omitempty"`
 	RequestMessageID     string                       `json:"-"`
@@ -411,6 +412,11 @@ type TaskDispatchPayload struct {
 	VeleroUpgrade        *VeleroUpgradeCommand        `json:"veleroUpgrade,omitempty"`
 	Unregister           *UnregisterCommand           `json:"unregister,omitempty"`
 	ControlPlaneHandover *ControlPlaneHandoverCommand `json:"controlPlaneHandover,omitempty"`
+}
+
+type StorageValidationCommand struct {
+	StorageClasses []string `json:"storageClasses,omitempty"`
+	DiscoverOnly   bool     `json:"discoverOnly,omitempty"`
 }
 
 type PlanCapacityTarget struct {

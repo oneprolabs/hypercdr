@@ -53,7 +53,7 @@ export PATH="$work/bin:$PATH"
 bash "$root/scripts/release/upgrade-cluster-csi-rbac.sh" > "$work/preview.log"
 cmp "$MOCK_ROLE" "$work/original.json"
 bash "$root/scripts/release/upgrade-cluster-csi-rbac.sh" --apply > "$work/apply.log"
-jq -e '.rules | length == 6 and .[0].verbs == ["get","list"] and .[1].resources == ["deployments"]' "$MOCK_ROLE" >/dev/null
+jq -e '.rules | length == 9 and .[0].verbs == ["get","list"] and .[1].resources == ["deployments"]' "$MOCK_ROLE" >/dev/null
 cp "$MOCK_ROLE" "$work/repaired.json"
 bash "$root/scripts/release/upgrade-cluster-csi-rbac.sh" --apply > "$work/repeat.log"
 cmp "$MOCK_ROLE" "$work/repaired.json"

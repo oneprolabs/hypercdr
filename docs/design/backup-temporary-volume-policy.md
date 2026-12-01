@@ -18,10 +18,24 @@ The common policy owns runtime capability checks, discovery, source isolation,
 ownership/collision checks, deterministic naming, idempotent creation, and safe
 ConfigMap updates. Driver-specific parameter decisions live in individual
 `backup_volume_policy_<driver>.go` adapters, registered by provisioner in
-`backupVolumeAdapters`. An adapter receives a detached parameter map and returns
+`backupVolumeAdapters` in `backup_volume_policy_registry.go`. This registry is
+an optimization allowlist, not a CSI backup support allowlist. An adapter receives a detached parameter map and returns
 false when the source configuration is unsupported. New adapters must preserve
 backend identity and topology and supply parameter and mapping-safety tests;
 do not generalize Longhorn's replica setting to other drivers.
+
+Drivers absent from the registry, including Huawei CCE Everest, use standard
+CSI snapshot-to-PVC provisioning with the source StorageClass, unless an
+administrator has already supplied a backupPVC mapping. They do not require a
+registry entry to use CSI backups. HyperCDR does not generate a class, rewrite
+parameters, enable ReadOnlyMany, or switch to file-level backup for these drivers.
+The bound PV CSI driver and matching VolumeSnapshotClass remain authoritative
+for snapshot readiness; the StorageClass provisioner is used only for selecting
+an optional optimization adapter. These identifiers need not be identical.
+
+Adding an adapter does not certify every backend or version of that driver.
+Automated policy tests and real-environment snapshot, temporary-PVC, data
+movement, restore and cleanup tests must be distinguished when reporting support.
 
 The Longhorn adapter preserves the selected data engine and does not enable V2,
 configure SPDK/hugepages/disks, or migrate existing volumes. The source V2 PVC

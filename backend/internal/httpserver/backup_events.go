@@ -284,6 +284,9 @@ func backupTaskPayloadPatch(velero map[string]any) map[string]any {
 		return nil
 	}
 	patch := map[string]any{}
+	if velero["kind"] == "StorageValidation" {
+		patch["storageValidation"] = map[string]any{"classes": velero["classes"], "results": velero["results"]}
+	}
 	if _, observed := velero["readinessStage"]; observed {
 		for _, key := range []string{"readiness", "readinessStage", "readinessStartedAt", "readinessObservedAt", "readinessDeadline", "readinessObservationError"} {
 			patch[key] = velero[key]

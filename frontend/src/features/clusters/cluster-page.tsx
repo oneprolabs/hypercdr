@@ -25,8 +25,9 @@ import type { ApiProtectionPlan } from '../recovery/types';
 import { buildDRTopology, type DRRelationship } from './dr-topology';
 const ClusterCacheSettingsDrawer = lazyWithUpgradeRecovery(() => import('./cluster-cache-settings-drawer').then(module => ({ default: module.ClusterCacheSettingsDrawer })));
 const ClusterSyncSettingsDrawer = lazyWithUpgradeRecovery(() => import('./cluster-sync-settings-drawer').then(module => ({ default: module.ClusterSyncSettingsDrawer })));
+const ClusterStorageValidationDrawer = lazyWithUpgradeRecovery(() => import('./cluster-storage-validation-drawer').then(module => ({ default: module.ClusterStorageValidationDrawer })));
 const DRTopologyView = lazyWithUpgradeRecovery(() => import('./dr-topology-view'));
-const clusterDialogModules = [ClusterCacheSettingsDrawer, ClusterSyncSettingsDrawer, DRTopologyView];
+const clusterDialogModules = [ClusterCacheSettingsDrawer, ClusterSyncSettingsDrawer, ClusterStorageValidationDrawer, DRTopologyView];
 
 type ApiList<T>={items:T[]};
 type ClusterRegistrationType='native-kubernetes'|'huaweicloud-cce'|'openshift';
@@ -127,6 +128,7 @@ export default function ClusterPage(props: {
   useDialogPreload(clusterDialogModules);
   const [cacheCluster, setCacheCluster] = useState<Cluster | null>(null);
   const [syncCluster, setSyncCluster] = useState<Cluster | null>(null);
+  const [validationCluster, setValidationCluster] = useState<Cluster | null>(null);
   const [licenseGuideOpen, setLicenseGuideOpen] = useState(false);
   const [upgradeTarget, setUpgradeTarget] = useState<Cluster | null>(null);
   const [veleroUpgradeTarget, setVeleroUpgradeTarget] = useState<Cluster | null>(null);
@@ -633,6 +635,7 @@ export default function ClusterPage(props: {
                         {inList && !(cluster.isDefault || cluster.id === defaultClusterId) && <button disabled={!canManageCluster} onClick={event => { setClusterMenuId(null); setDefaultCluster(cluster, event); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Star size={15} />Set as default</button>}
                         {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterCacheSettingsDrawer)} onFocus={() => preloadDialog(ClusterCacheSettingsDrawer)} onClick={() => { setClusterMenuId(null); setCacheCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Cache settings</button>}
                         {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterSyncSettingsDrawer)} onClick={() => { setClusterMenuId(null); setSyncCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Sync settings</button>}
+                        {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterStorageValidationDrawer)} onClick={() => { setClusterMenuId(null); setValidationCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Storage validation</button>}
                         <button disabled={!canUnregisterCluster} title={!canUnregisterCluster ? "Your role cannot unregister clusters." : undefined} onClick={(event) => openUnregister(cluster, event)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-rose-600 hover:bg-rose-50"><Trash2 size={15} />Unregister Cluster</button>
                       </motion.div>
                     </>, document.querySelector('.premium-app') || document.body)
@@ -681,6 +684,7 @@ export default function ClusterPage(props: {
   return (
     <motion.div key="clusters" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hbdr-clusters-page">
       {syncCluster && <DialogModuleFrame module={ClusterSyncSettingsDrawer} title="Sync settings" onClose={() => setSyncCluster(null)}><ClusterSyncSettingsDrawer clusterId={syncCluster.id} name={syncCluster.name} onClose={() => setSyncCluster(null)} /></DialogModuleFrame>}
+      {validationCluster && <DialogModuleFrame module={ClusterStorageValidationDrawer} title="Storage validation" onClose={() => setValidationCluster(null)}><ClusterStorageValidationDrawer clusterId={validationCluster.id} name={validationCluster.name} onClose={() => setValidationCluster(null)} /></DialogModuleFrame>}
       {cacheCluster && <DialogModuleFrame module={ClusterCacheSettingsDrawer} title="Cache settings" onClose={() => setCacheCluster(null)}><ClusterCacheSettingsDrawer clusterId={cacheCluster.id} name={cacheCluster.name} onClose={() => setCacheCluster(null)} onSaved={() => { void onRefreshRegistration(); }} /></DialogModuleFrame>}
       <div className="hbdr-clusters-workspace">
       <SearchBar title="Clusters" desc="Register clusters and maintain the default cluster." />

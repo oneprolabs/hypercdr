@@ -66,6 +66,12 @@ func clusterPayloadContract(pattern string) (payloadContract, int, bool) {
 	c := payloadContract{}
 	status := 200
 	switch pattern {
+	case "GET /api/v1/clusters/{id}/storage-validation":
+		c.Response = reflect.TypeFor[clusterStorageValidationResponse]()
+	case "POST /api/v1/clusters/{id}/storage-validation":
+		c.Request = reflect.TypeFor[clusterStorageValidationRequest]()
+		c.Response = reflect.TypeFor[clusterStorageValidationQueuedResponse]()
+		status = 202
 	case "GET /api/v1/clusters/{id}/sync-settings":
 		c.Response = reflect.TypeFor[clusterSyncSettingsResponse]()
 	case "PUT /api/v1/clusters/{id}/sync-settings":

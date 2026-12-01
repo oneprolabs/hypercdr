@@ -37,6 +37,8 @@ func (r *Router) routes() {
 	r.handleRoute("GET /api/v1/clusters", r.listClusters)
 	r.handleRoute("GET /api/v1/clusters/{id}/cache-settings", r.clusterCacheSettings)
 	r.handleRoute("GET /api/v1/clusters/{id}/sync-settings", r.clusterSyncSettings)
+	r.handleRoute("GET /api/v1/clusters/{id}/storage-validation", r.clusterStorageValidation)
+	r.handleRoute("POST /api/v1/clusters/{id}/storage-validation", r.clusterStorageValidation)
 	r.handleRoute("PUT /api/v1/clusters/{id}/sync-settings", r.clusterSyncSettings)
 	r.handleRoute("PUT /api/v1/clusters/{id}/cache-settings", r.clusterCacheSettings)
 	r.handleRoute("POST /api/v1/clusters/{id}/cache-settings/clean", r.clusterCacheSettings)

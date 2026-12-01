@@ -465,6 +465,9 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 			return protocol.Message[protocol.TaskDispatchPayload]{}, err
 		}
 		payload.CacheSettings.Transition = transition
+	case "storage-validation":
+		payload.Deadline = time.Now().UTC().Add(30 * time.Minute)
+		payload.StorageValidation = &protocol.StorageValidationCommand{StorageClasses: stringSlicePayload(task.Payload, "storageClasses"), DiscoverOnly: boolPayload(task.Payload, "discoverOnly")}
 	case "cache-cleanup":
 		payload.Deadline = time.Now().UTC().Add(24 * time.Hour)
 		payload.CacheSettings = &protocol.CacheSettingsCommand{Namespace: stringPayload(task.Payload, "namespace"), CleanupPaths: stringSlicePayload(task.Payload, "cleanupPaths")}

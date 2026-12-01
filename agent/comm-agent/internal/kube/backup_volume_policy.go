@@ -17,12 +17,6 @@ import (
 
 var backupStorageClasses = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "storageclasses"}
 
-type backupVolumeAdapter func(parameters map[string]string) bool
-
-var backupVolumeAdapters = map[string]backupVolumeAdapter{
-	"driver.longhorn.io": adaptLonghornBackupVolume,
-}
-
 func (a *DynamicManifestApplier) ConfigureBackupVolumes(ctx context.Context, namespace string, namespaces []string) error {
 	workloads := a.client.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}).Namespace(namespace)
 	workload, err := workloads.Get(ctx, "node-agent", metav1.GetOptions{})

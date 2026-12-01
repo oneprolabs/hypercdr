@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, ShieldCheck } from 'lucide-react';
 import { snapshotPrerequisiteResult, snapshotPrerequisiteSummary, snapshotSetupGuidance, type DataProtectionSettings, type SnapshotPrerequisiteInventory } from '../features/recovery/data-protection-model';
 import './edit-backup-method.css';
+import { StorageValidationSummary } from './storage-validation-summary';
 
 type Props = {
   open: boolean;
@@ -77,6 +78,7 @@ export function EditBackupMethod(props: Props) {
       <div className="hbdr-protect-backup-status"><button type="button" onClick={() => setRetry(previous => previous + 1)}>Recheck</button><a href="https://kubernetes.io/docs/concepts/storage/volume-snapshots/" target="_blank" rel="noopener noreferrer">How to enable CSI snapshots? (Kubernetes docs)</a></div>
     </>)}
     {props.value?.mode === 'application-consistent' && <p role="alert">Select CSI snapshots or file-level backup. Application stop/freeze coordination is no longer supported.</p>}
+    {props.value?.mode === 'snapshot-crash-consistent' && <StorageValidationSummary clusterId={props.scopeKey} storageClasses={result?.checks.flatMap(check => check.volumes.map(volume => volume.fields?.storageClass || '')) || []} />}
     <p className="hbdr-edit-backup-method-note">Future syncs only. Existing recovery points are unchanged.</p>
   </section>;
 }

@@ -20,6 +20,39 @@ func backupPolicySource() *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "storage.k8s.io/v1", "kind": "StorageClass", "metadata": map[string]any{"name": "business", "uid": "source-uid", "annotations": map[string]any{"storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "driver.longhorn.io", "parameters": map[string]any{"dataEngine": "v1", "numberOfReplicas": "3", "diskSelector": "fast"}, "reclaimPolicy": "Retain", "volumeBindingMode": "WaitForFirstConsumer", "allowVolumeExpansion": true}}
 }
 
+func TestUnadaptedCSIDriversRetainStandardProvisioning(t *testing.T) {
+	for _, provisioner := range []string{"everest-csi-provisioner", "csi.everest.io", "rbd.csi.ceph.com", "disk.csi.azure.com", "unknown.csi"} {
+		for _, manualMapping := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/manual=%v", provisioner, manualMapping), func(t *testing.T) {
+				source := backupPolicySource()
+				source.Object["provisioner"] = provisioner
+				original := source.DeepCopy()
+				if backupVolumeStorageClass(source) != nil || !reflect.DeepEqual(source.Object, original.Object) {
+					t.Fatal("unadapted driver must not receive parameter changes or a generated class")
+				}
+				raw := `{"loadConcurrency":{"globalConfig":8},"cachePVC":{"storageClass":"cache"}}`
+				if manualMapping {
+					raw = `{"backupPVC":{"business":{"storageClass":"admin-selected","readOnly":true}},"loadConcurrency":{"globalConfig":8}}`
+				}
+				config := &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "v1", "kind": "ConfigMap",
+					"metadata": map[string]any{"namespace": "agent", "name": "node-agent-config"},
+					"data":     map[string]any{"node-agent-config.json": raw},
+				}}
+				client := fake.NewSimpleDynamicClient(runtime.NewScheme(), source, config)
+				if err := NewDynamicManifestApplierWithClient(client).configureBackupVolume(context.Background(), "agent", source.GetName()); err != nil {
+					t.Fatal(err)
+				}
+				for _, action := range client.Actions() {
+					if action.GetVerb() != "get" {
+						t.Fatalf("standard fallback mutated cluster configuration: %v", action)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestBackupVolumeStorageClassPolicy(t *testing.T) {
 	source := backupPolicySource()
 	candidate := backupVolumeStorageClass(source)
