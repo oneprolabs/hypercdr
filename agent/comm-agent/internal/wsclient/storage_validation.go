@@ -52,6 +52,10 @@ func (c *Client) executeStorageValidationTask(task protocol.TaskDispatchPayload)
 	for _, name := range task.StorageValidation.StorageClasses {
 		selected[name] = true
 	}
+	if task.StorageValidation.SourceOnly && len(selected) == 0 {
+		_ = c.sendTaskFailed(task, "SOURCE_STORAGE_CLASS_REQUIRED", "Select at least one business storage class")
+		return
+	}
 	if len(selected) == 0 {
 		for _, class := range classes {
 			if class.Usage == "business" {
@@ -73,7 +77,12 @@ func (c *Client) executeStorageValidationTask(task protocol.TaskDispatchPayload)
 		if !selected[class.Name] {
 			continue
 		}
-		result := reader.ValidateStorageClass(ctx, c.cfg.Namespace, class.Name, task.TaskID, c.cfg.AgentImage)
+		var result kube.StorageValidationResult
+		if task.StorageValidation.SourceOnly {
+			result = reader.ValidateSourceStorageClass(ctx, c.cfg.Namespace, class.Name, task.TaskID, c.cfg.AgentImage)
+		} else {
+			result = reader.ValidateStorageClass(ctx, c.cfg.Namespace, class.Name, task.TaskID, c.cfg.AgentImage)
+		}
 		results = append(results, result)
 		payload["results"] = results
 		_ = c.sendTaskProgress(task, payload, len(results)*100/len(selected), "Storage validation: "+class.Name+" "+result.Status)

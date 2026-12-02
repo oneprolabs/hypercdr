@@ -8,6 +8,7 @@ import (
 )
 
 type clusterStorageValidationRequest struct {
+	SourceOnly     bool     `json:"sourceOnly"`
 	StorageClasses []string `json:"storageClasses"`
 	DiscoverOnly   bool     `json:"discoverOnly"`
 }
@@ -63,12 +64,20 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 			return
 		}
 	}
+	if input.SourceOnly && !input.DiscoverOnly && len(input.StorageClasses) == 0 {
+		writeJSON(w, 400, map[string]any{"error": "select_source_storage_classes"})
+		return
+	}
 	conn, online := r.hub.get(clusterID)
 	if !online {
 		writeJSON(w, 409, map[string]any{"error": "agent_offline"})
 		return
 	}
-	task, err := r.store.CreateTask(store.TaskInput{TenantID: cluster.TenantID, ClusterID: clusterID, Type: "storage-validation", Status: "queued", CommandID: store.NewPublicID(), Payload: map[string]any{"storageClasses": input.StorageClasses, "discoverOnly": input.DiscoverOnly, "requestedBy": requestActor(req)}})
+	if input.SourceOnly && !r.hub.supportsSourceStorageValidation(clusterID) {
+		writeJSON(w, 409, map[string]any{"error": "Upgrade the communication Agent to test business storage classes independently"})
+		return
+	}
+	task, err := r.store.CreateTask(store.TaskInput{TenantID: cluster.TenantID, ClusterID: clusterID, Type: "storage-validation", Status: "queued", CommandID: store.NewPublicID(), Payload: map[string]any{"sourceOnly": input.SourceOnly, "storageClasses": input.StorageClasses, "discoverOnly": input.DiscoverOnly, "requestedBy": requestActor(req)}})
 	if errors.Is(err, store.ErrStorageValidationBusy) {
 		writeJSON(w, 409, map[string]any{"error": "storage_validation_running"})
 		return

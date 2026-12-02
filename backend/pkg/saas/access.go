@@ -12,7 +12,12 @@ import (
 func (s *Service) withCurrentOrigin(w http.ResponseWriter, r *http.Request, next func(*Service)) {
 	current := *s
 	var origin string
-	err := s.db.QueryRowContext(r.Context(), `select coalesce(public_endpoint,'') from platform_settings where tenant_id=$1`, store.DefaultTenantID).Scan(&origin)
+	tenantID, err := store.ReadDefaultOrganizationID(r.Context(), s.db)
+	if err != nil {
+		internal(w)
+		return
+	}
+	err = s.db.QueryRowContext(r.Context(), `select coalesce(public_endpoint,'') from platform_settings where tenant_id=$1`, tenantID).Scan(&origin)
 	if err != nil && err != sql.ErrNoRows {
 		internal(w)
 		return

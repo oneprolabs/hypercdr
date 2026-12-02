@@ -20,11 +20,44 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := repo.RegisterCluster(RegisterClusterInput{Token: token.Token, ClusterName: "worker-test", NodeCount: 2}); err != nil {
+		if _, _, err := repo.RegisterCluster(RegisterClusterInput{Token: token.Token, ClusterName: "worker-test", NodeCount: 3}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	now := time.Now().UTC()
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=2 where tenant_id=$1`, owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
+	if err != nil || usage.MaxWorkerNodes != 5 || usage.WorkerNodesOverLimit || usage.WorkerNodes != 4 {
+		t.Fatalf("four nodes should be free: %+v %v", usage, err)
+	}
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=3 where id=(select id from clusters where tenant_id=$1 limit 1)`, owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	usage, err = ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
+	if err != nil || usage.WorkerNodes != 5 || usage.WorkerNodesOverLimit {
+		t.Fatalf("five-node free boundary: %+v %v", usage, err)
+	}
+	if _, err := repo.db.ExecContext(ctx, `update tenant_worker_entitlement_state set overage_started_at=$2 where tenant_id=$1`, owner.TenantID, now.Add(-31*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := repo.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer boundary.Rollback()
+	for _, taskType := range []string{"backup", "drill", "restore", "takeover", "failback"} {
+		if err := CheckWorkerTaskAdmission(ctx, boundary, owner.TenantID, taskType, now); err != nil {
+			t.Fatalf("five-node Free admission denied: %s %v", taskType, err)
+		}
+	}
+	if err := boundary.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=3 where tenant_id=$1`, owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
 	admit := func(taskType string, at time.Time) error {
 		tx, err := repo.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -48,7 +81,15 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 	if err := admit("drill", now.Add(31*24*time.Hour)); !errors.Is(err, ErrWorkerNodeCapacity) {
 		t.Fatalf("expired grace allowed Drill: %v", err)
 	}
-	for _, taskType := range []string{"restore", "takeover", "failback", "protection-cleanup", "storage-sync", "schedule-sync", "cache-settings", "task-abort", "cluster-registration", "agent-upgrade", "velero-upgrade"} {
+	for _, taskType := range []string{"restore", "takeover", "failback"} {
+		if err := admit(taskType, now.Add(29*24*time.Hour)); err != nil {
+			t.Fatalf("recovery denied during grace: %s %v", taskType, err)
+		}
+		if err := admit(taskType, now.Add(31*24*time.Hour)); !errors.Is(err, ErrWorkerNodeCapacity) {
+			t.Fatalf("expired grace allowed recovery: %s %v", taskType, err)
+		}
+	}
+	for _, taskType := range []string{"protection-cleanup", "storage-sync", "schedule-sync", "cache-settings", "task-abort", "cluster-registration", "agent-upgrade", "velero-upgrade"} {
 		if err := admit(taskType, now.Add(31*24*time.Hour)); err != nil {
 			t.Fatalf("unrestricted operation blocked: %s %v", taskType, err)
 		}
@@ -69,11 +110,11 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 	if err := admit("backup", now); err != nil {
 		t.Fatalf("Business must clear overage: %v", err)
 	}
-	usage, err := ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
+	usage, err = ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
 	if err != nil || !usage.Unlimited || usage.WorkerNodesOverLimit || usage.WorkerTasksBlocked || usage.WorkerOverageStartedAt != nil {
 		t.Fatalf("unlimited usage: %+v %v", usage, err)
 	}
-	snapshot.Plan, err = billing.WorkerPlans()[0].WithQuantity(5)
+	snapshot.Plan, err = billing.WorkerPlans()[0].WithQuantity(7)
 	snapshot.Revision++
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +123,7 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage, err = ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
-	if err != nil || usage.MaxWorkerNodes != 5 || usage.WorkerNodes != 4 || usage.WorkerNodesOverLimit {
+	if err != nil || usage.MaxWorkerNodes != 7 || usage.WorkerNodes != 6 || usage.WorkerNodesOverLimit {
 		t.Fatalf("Flex quota: %+v %v", usage, err)
 	}
 	if _, err := repo.db.ExecContext(ctx, `update tenant_subscriptions set period_start=$2,period_end=$3,paid_until=$3 where tenant_id=$1`, owner.TenantID, now.Add(24*time.Hour), now.Add(48*time.Hour)); err != nil {

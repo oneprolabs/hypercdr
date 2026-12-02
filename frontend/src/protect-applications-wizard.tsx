@@ -13,7 +13,7 @@ import { ClusterPlatformRegistrationFields } from './features/clusters/cluster-p
 import { ClusterCommandRegistrationFields } from './features/clusters/cluster-command-registration-fields';
 import { uploadRegistrationKubeconfig, inspectRegistrationCluster, startRegistrationTask, cancelRegistrationTask } from './features/clusters/cluster-registration-service';
 import { backupExecutionExplanation, fileLevelConsentValid, snapshotPrerequisiteResult, snapshotPrerequisiteSummary, snapshotSetupGuidance } from './features/recovery/data-protection-model';
-import { StorageValidationSummary } from './components/storage-validation-summary';
+import { ScopedStorageValidation } from './components/scoped-storage-validation';
 
 const steps = [
   ['Protection', 'Entire namespace'],
@@ -326,7 +326,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
                 <span className="hbdr-protect-wizard-card-copy"><strong>File-level backup</strong><small>Read live files without snapshots. Files may change during backup; restored data consistency is not guaranteed.</small></span>
               </label>
             </div>
-            {props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' && <StorageValidationSummary clusterId={props.snapshotSourceClusterId} storageClasses={snapshotChecks.flatMap(check => check.volumes.map(volume => volume.fields?.storageClass || ''))} />}
+            {props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' && <ScopedStorageValidation clusterId={props.snapshotSourceClusterId} scope={snapshotChecks.flatMap(check => check.volumes.filter(volume => volume.fields?.storageClass).map(volume => ({ storageClass: volume.fields!.storageClass!, namespace: check.namespace, pvc: volume.name })))} />}
             {!snapshotAvailable && <>
               {snapshotRefreshing ? <div className="hbdr-protect-backup-status"><span role="status" aria-live="polite" className="hbdr-protect-backup-checking"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" />{snapshotUnavailableReason}</span></div> : <>
                 <details className="hbdr-csi-volume-details" key={`${snapshotScopeKey}:${snapshotRetry}`}>

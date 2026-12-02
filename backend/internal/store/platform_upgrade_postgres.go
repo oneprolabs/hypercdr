@@ -19,7 +19,7 @@ func scanPlatformRelease(row interface{ Scan(...any) error }) (PlatformRelease, 
 	return v, err
 }
 func (s *PostgresStore) ListPlatformReleases() ([]PlatformRelease, error) {
-	rows, err := s.db.Query(`select `+platformReleaseColumns+` from platform_releases where tenant_id=$1 order by created_at desc`, DefaultTenantID)
+	rows, err := s.db.Query(`select `+platformReleaseColumns+` from platform_releases where tenant_id=$1 order by created_at desc`, s.DefaultOrganizationID())
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (s *PostgresStore) UpsertPlatformRelease(input PlatformReleaseInput) (Platf
 	if err != nil {
 		return PlatformRelease{}, err
 	}
-	return scanPlatformRelease(s.db.QueryRow(`with inserted as (insert into platform_releases(id,tenant_id,version,api_image,api_image_digest,frontend_image,frontend_image_digest,component_manifest,database_schema_version,minimum_agent_version,rollback_supported,release_notes,status,published_by,published_at,created_at,updated_at) values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,nullif($10,''),$11,nullif($12,''),$13,nullif($14,''),case when $13::text='active' then $15::timestamptz else null::timestamptz end,$15,$15) on conflict(tenant_id,version) do nothing returning `+platformReleaseColumns+`) select * from inserted union all select `+platformReleaseColumns+` from platform_releases where tenant_id=$2 and version=$3 limit 1`, newID(), DefaultTenantID, input.Version, input.APIImage, input.APIImageDigest, input.FrontendImage, input.FrontendImageDigest, manifest, input.DatabaseSchemaVersion, input.MinimumAgentVersion, input.RollbackSupported, input.ReleaseNotes, status, input.PublishedBy, now))
+	return scanPlatformRelease(s.db.QueryRow(`with inserted as (insert into platform_releases(id,tenant_id,version,api_image,api_image_digest,frontend_image,frontend_image_digest,component_manifest,database_schema_version,minimum_agent_version,rollback_supported,release_notes,status,published_by,published_at,created_at,updated_at) values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,nullif($10,''),$11,nullif($12,''),$13,nullif($14,''),case when $13::text='active' then $15::timestamptz else null::timestamptz end,$15,$15) on conflict(tenant_id,version) do nothing returning `+platformReleaseColumns+`) select * from inserted union all select `+platformReleaseColumns+` from platform_releases where tenant_id=$2 and version=$3 limit 1`, newID(), s.DefaultOrganizationID(), input.Version, input.APIImage, input.APIImageDigest, input.FrontendImage, input.FrontendImageDigest, manifest, input.DatabaseSchemaVersion, input.MinimumAgentVersion, input.RollbackSupported, input.ReleaseNotes, status, input.PublishedBy, now))
 }
 func (s *PostgresStore) ActivatePlatformRelease(id, publishedBy string) (PlatformRelease, bool, error) {
 	tx, err := s.db.Begin()
@@ -53,11 +53,11 @@ func (s *PostgresStore) ActivatePlatformRelease(id, publishedBy string) (Platfor
 	}
 	defer tx.Rollback()
 	var exists bool
-	if err := tx.QueryRow(`select exists(select 1 from platform_releases where id=$1 and tenant_id=$2)`, id, DefaultTenantID).Scan(&exists); err != nil || !exists {
+	if err := tx.QueryRow(`select exists(select 1 from platform_releases where id=$1 and tenant_id=$2)`, id, s.DefaultOrganizationID()).Scan(&exists); err != nil || !exists {
 		return PlatformRelease{}, false, err
 	}
 	now := time.Now().UTC()
-	if _, err = tx.Exec(`update platform_releases set status='retired',updated_at=$2 where tenant_id=$1 and status='active' and id<>$3`, DefaultTenantID, now, id); err != nil {
+	if _, err = tx.Exec(`update platform_releases set status='retired',updated_at=$2 where tenant_id=$1 and status='active' and id<>$3`, s.DefaultOrganizationID(), now, id); err != nil {
 		return PlatformRelease{}, false, err
 	}
 	v, err := scanPlatformRelease(tx.QueryRow(`update platform_releases set status='active',published_by=nullif($2,''),published_at=$3,updated_at=$3 where id=$1 returning `+platformReleaseColumns, id, publishedBy, now))
@@ -78,7 +78,7 @@ func scanPlatformJob(row interface{ Scan(...any) error }) (PlatformUpgradeJob, e
 	return j, err
 }
 func (s *PostgresStore) ListPlatformUpgradeJobs() ([]PlatformUpgradeJob, error) {
-	rows, err := s.db.Query(`select `+platformJobColumns+` from platform_upgrade_jobs where tenant_id=$1 order by created_at desc`, DefaultTenantID)
+	rows, err := s.db.Query(`select `+platformJobColumns+` from platform_upgrade_jobs where tenant_id=$1 order by created_at desc`, s.DefaultOrganizationID())
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func (s *PostgresStore) ListPlatformUpgradeJobs() ([]PlatformUpgradeJob, error) 
 func (s *PostgresStore) CreatePlatformUpgradeJob(input PlatformUpgradeJobInput) (PlatformUpgradeJob, error) {
 	r := input.Release
 	now := time.Now().UTC()
-	return scanPlatformJob(s.db.QueryRow(`insert into platform_upgrade_jobs(id,tenant_id,release_id,from_version,target_version,status,step,progress,api_image,api_image_digest,frontend_image,frontend_image_digest,database_schema_version,rollback_supported,previous_api_image,previous_frontend_image,requested_by,created_at,updated_at) values($1,$2,$3,$4,$5,'queued','queued',0,$6,$7,$8,$9,$10,$11,nullif($12,''),nullif($13,''),nullif($14,''),$15,$15) returning `+platformJobColumns, newID(), DefaultTenantID, r.ID, input.FromVersion, r.Version, r.APIImage, r.APIImageDigest, r.FrontendImage, r.FrontendImageDigest, r.DatabaseSchemaVersion, r.RollbackSupported, input.PreviousAPIImage, input.PreviousFrontendImage, input.RequestedBy, now))
+	return scanPlatformJob(s.db.QueryRow(`insert into platform_upgrade_jobs(id,tenant_id,release_id,from_version,target_version,status,step,progress,api_image,api_image_digest,frontend_image,frontend_image_digest,database_schema_version,rollback_supported,previous_api_image,previous_frontend_image,requested_by,created_at,updated_at) values($1,$2,$3,$4,$5,'queued','queued',0,$6,$7,$8,$9,$10,$11,nullif($12,''),nullif($13,''),nullif($14,''),$15,$15) returning `+platformJobColumns, newID(), s.DefaultOrganizationID(), r.ID, input.FromVersion, r.Version, r.APIImage, r.APIImageDigest, r.FrontendImage, r.FrontendImageDigest, r.DatabaseSchemaVersion, r.RollbackSupported, input.PreviousAPIImage, input.PreviousFrontendImage, input.RequestedBy, now))
 }
 func (s *PostgresStore) UpdatePlatformUpgradeJob(input PlatformUpgradeJobUpdate) (PlatformUpgradeJob, bool, error) {
 	now := time.Now().UTC()

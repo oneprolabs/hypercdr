@@ -39,7 +39,12 @@ func TestLiveIsolatedStorageValidation(t *testing.T) {
 	if image == "" {
 		t.Fatal("explicit probe-capable test Agent image required")
 	}
-	result := reader.ValidateStorageClass(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image)
+	var result StorageValidationResult
+	if os.Getenv("HYPERCDR_STORAGE_TEST_SOURCE_ONLY") == "1" {
+		result = reader.ValidateSourceStorageClass(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image)
+	} else {
+		result = reader.ValidateStorageClass(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image)
+	}
 	if err := os.MkdirAll(directory, 0750); err != nil {
 		t.Fatal(err)
 	}

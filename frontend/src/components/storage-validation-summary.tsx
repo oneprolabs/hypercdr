@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiGet } from '../api/client';
 
-type Result = { storageClass: string; status: string; completedAt: string; fingerprint?: string };
+type Result = { sourceOnly?: boolean; storageClass: string; status: string; completedAt: string; fingerprint?: string };
 type Task = { createdAt: string; payload?: { storageValidation?: { classes?: { name: string; fingerprint?: string }[]; results?: Result[] } } };
 
 export function StorageValidationSummary({ clusterId, storageClasses }: { clusterId?: string; storageClasses: string[] }) {
@@ -21,7 +21,7 @@ export function StorageValidationSummary({ clusterId, storageClasses }: { cluste
   const inventory = tasks?.find(task => task.payload?.storageValidation?.classes?.length)?.payload?.storageValidation?.classes || [];
   const counts = { passed: 0, failed: 0, unverified: 0, expired: 0 };
   for (const name of names) {
-    const result = tasks?.flatMap(task => task.payload?.storageValidation?.results || []).find(item => item.storageClass === name);
+    const result = tasks?.flatMap(task => task.payload?.storageValidation?.results || []).find(item => !item.sourceOnly && item.storageClass === name);
     const current = inventory.find(item => item.name === name);
     if (!result) counts.unverified++;
     else if (!current?.fingerprint || current.fingerprint !== result.fingerprint || Date.now() - Date.parse(result.completedAt) > 86400000) counts.expired++;

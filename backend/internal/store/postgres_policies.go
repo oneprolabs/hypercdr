@@ -19,7 +19,7 @@ func (s *PostgresStore) CreatePolicy(input PolicyInput) (Policy, error) {
 	}
 	rulesRaw, _ := json.Marshal(input.RetentionRules)
 	if input.TenantID == "" {
-		input.TenantID = DefaultTenantID
+		input.TenantID = s.DefaultOrganizationID()
 	}
 	now := time.Now().UTC()
 	if input.Composition == "" {

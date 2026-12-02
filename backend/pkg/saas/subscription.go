@@ -62,9 +62,13 @@ func (s *Service) subscription(w http.ResponseWriter, r *http.Request, principal
 		return
 	}
 	plans := s.cfg.SubscriptionPlans
-	if plans == nil {
-		plans = []billing.Plan{}
+	available := []billing.Plan{}
+	for _, plan := range plans {
+		if !plan.LegacyWorkerBusiness() {
+			available = append(available, plan)
+		}
 	}
+	plans = available
 	mode := "online"
 	if !s.cfg.SaaS {
 		mode = "offline"
@@ -96,7 +100,7 @@ func (s *Service) subscriptionCheckout(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	for _, plan := range s.cfg.SubscriptionPlans {
-		if plan.ID == input.PlanID {
+		if plan.ID == input.PlanID && !plan.LegacyWorkerBusiness() {
 			quantity := input.Quantity
 			if quantity == 0 && !plan.PerNode() {
 				quantity = 1
@@ -133,7 +137,7 @@ func (s *Service) subscriptionQuote(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	for _, plan := range billing.WorkerPlans() {
-		if plan.ID != input.PlanID {
+		if plan.ID != input.PlanID || !plan.PerNode() {
 			continue
 		}
 		quote, err := plan.WithQuantity(input.Quantity)
@@ -141,10 +145,10 @@ func (s *Service) subscriptionQuote(w http.ResponseWriter, r *http.Request, prin
 			problem(w, 400, "invalid_quantity", err.Error())
 			return
 		}
-		respond(w, 200, map[string]any{"planId": plan.ID, "quantity": input.Quantity, "unitAmountMinor": plan.AmountMinor, "amountMinor": quote.AmountMinor, "interval": plan.Interval, "currency": plan.Currency, "unlimited": plan.Unlimited, "paymentRequired": true, "checkoutAvailable": false})
+		respond(w, 200, map[string]any{"planId": plan.ID, "quantity": input.Quantity, "unitAmountMinor": plan.AmountMinor, "amountMinor": quote.AmountMinor, "interval": plan.Interval, "currency": plan.Currency, "unlimited": plan.Unlimited, "paymentRequired": true, "checkoutAvailable": s.billingReady() && s.cfg.Stripe.Prices[plan.ID] != ""})
 		return
 	}
-	problem(w, 400, "invalid_plan", "Select Flex or Business.")
+	problem(w, 400, "invalid_plan", "Select Flex for node-based pricing. Contact sales for Enterprise.")
 }
 
 func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, principal platform.Principal) {
@@ -172,9 +176,17 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 		var config struct {
 			ID string `json:"id"`
 		}
+		instance, err := s.billingInstanceID(ctx)
+		if err == nil {
+			err = s.verifyStripeCustomer(ctx, customer, instance, principal.TenantID)
+		}
+		if err != nil {
+			billingProblem(w, err)
+			return
+		}
 		err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where singleton`).Scan(&config.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-sandbox-portal-config-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)
+			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-sandbox-portal-config-"+instance+"-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)
 			if err == nil && config.ID != "" {
 				_, err = s.db.ExecContext(ctx, `insert into stripe_billing_settings(singleton,portal_configuration_id) values(true,$1) on conflict do nothing`, config.ID)
 				if err == nil {
@@ -189,7 +201,7 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 		var session struct {
 			URL string `json:"url"`
 		}
-		err = s.stripe.Request(ctx, "POST", "/billing_portal/sessions", "hcdr-sandbox-portal-"+uuid.NewString(), url.Values{"customer": {customer}, "configuration": {config.ID}, "return_url": {s.cfg.Origin + "/?billing=return"}}, &session)
+		err = s.stripe.Request(ctx, "POST", "/billing_portal/sessions", "hcdr-sandbox-portal-"+instance+"-"+uuid.NewString(), url.Values{"customer": {customer}, "configuration": {config.ID}, "return_url": {s.cfg.Origin + "/?billing=return"}}, &session)
 		if err != nil {
 			billingProblem(w, err)
 			return
@@ -206,12 +218,20 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 }
 
 func billingProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, errStripeOwnership) {
+		problem(w, 409, "billing_identity_mismatch", "This billing account could not be verified for this platform and organization. Ask an administrator to review the existing Stripe association. No subscription was created or changed.")
+		return
+	}
 	var providerError *billing.StripeError
 	if errors.As(err, &providerError) {
 		log.Printf("Stripe sandbox request failed: %s", providerError)
 	}
 	if errors.Is(err, errBillingBusy) {
 		problem(w, 409, "billing_busy", "Another billing operation is in progress. Wait a moment and retry.")
+		return
+	}
+	if errors.Is(err, errExistingStripeSubscription) {
+		problem(w, 409, "subscription_already_exists", "An existing Stripe sandbox subscription is still active. Manage that subscription instead of creating a duplicate. If it is an old test subscription, cancel it immediately in Stripe sandbox before retrying. Your current access has not been changed.")
 		return
 	}
 	problem(w, 503, "billing_request_failed", "Billing could not be completed. Refresh and retry. Your access has not been changed by this request.")

@@ -181,6 +181,7 @@ func (s *Service) Routes() []platform.Route {
 	private("GET /api/v1/saas/subscription", (*Service).subscription)
 	private("POST /api/v1/saas/subscription/checkout", (*Service).subscriptionCheckout)
 	private("POST /api/v1/saas/subscription/quote", (*Service).subscriptionQuote)
+	private("POST /api/v1/saas/subscription/sales-request", (*Service).salesRequest)
 	private("POST /api/v1/saas/subscription/portal", (*Service).subscriptionPortal)
 	private("POST /api/v1/saas/roles", (*Service).roles)
 	private("PATCH /api/v1/saas/roles/{id}", (*Service).roles)

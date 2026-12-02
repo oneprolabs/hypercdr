@@ -9,7 +9,7 @@ import (
 
 func newTestStore(t *testing.T) *store.PostgresStore {
 	t.Helper()
-	repo, err := store.NewPostgresStore(context.Background(), testdb.New(t))
+	repo, err := store.NewPostgresStore(context.Background(), testdb.NewLegacy(t))
 	if err != nil {
 		t.Fatal(err)
 	}

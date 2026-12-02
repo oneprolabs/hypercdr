@@ -17,8 +17,7 @@ func systemPrincipal(t *testing.T, s *Service) platform.Principal {
 	var p platform.Principal
 	p.SystemAdmin = true
 	p.Role = "admin"
-	p.TenantID = store.DefaultTenantID
-	if e := s.db.QueryRow(`select id,username,coalesce(email,'') from users where is_system_admin order by created_at limit 1`).Scan(&p.ID, &p.Username, &p.Email); e != nil {
+	if e := s.db.QueryRow(`select id,tenant_id,username,coalesce(email,'') from users where is_system_admin order by created_at limit 1`).Scan(&p.ID, &p.TenantID, &p.Username, &p.Email); e != nil {
 		t.Fatal(e)
 	}
 	return p

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	corev1 "k8s.io/api/core/v1"
 	"sort"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,17 +15,24 @@ import (
 )
 
 func (r *KubernetesClusterReader) storageValidationFingerprint(ctx context.Context, namespace, source string) (string, error) {
+	return r.storageValidationFingerprintForMode(ctx, namespace, source, false)
+}
+
+func (r *KubernetesClusterReader) storageValidationFingerprintForMode(ctx context.Context, namespace, source string, sourceOnly bool) (string, error) {
 	class, err := r.clientset.StorageV1().StorageClasses().Get(ctx, source, metav1.GetOptions{})
 	if err != nil {
 		return "", err
 	}
-	config, err := r.clientset.CoreV1().ConfigMaps(namespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return "", err
+	var config *corev1.ConfigMap
+	if !sourceOnly {
+		config, err = r.clientset.CoreV1().ConfigMaps(namespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return "", err
+		}
 	}
 	var configData map[string]string
 	temporary := source
-	if config != nil {
+	if config != nil && !sourceOnly {
 		configData = config.Data
 		var settings struct {
 			BackupPVC map[string]struct {
@@ -58,7 +66,7 @@ func (r *KubernetesClusterReader) storageValidationFingerprint(ctx context.Conte
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", err
 	}
-	raw, err := json.Marshal([]any{class, cloneClass, matching, configData, driver})
+	raw, err := json.Marshal([]any{class, cloneClass, matching, configData, driver, sourceOnly})
 	if err != nil {
 		return "", err
 	}

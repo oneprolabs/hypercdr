@@ -15,6 +15,11 @@
 .hc-access-note { margin: 0; padding: 10px 12px; border: 1px solid var(--hc-border); border-radius: 6px; color: var(--hc-text-2); font-size: 12px; line-height: 1.5; background: var(--hc-bg); }
 .hc-access-note-warning { color: var(--hc-warn); }
 .hc-access-note-danger { color: var(--hc-danger, #b42318); border-color: var(--hc-danger, #b42318); }
+.hc-quota-warning { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.hc-quota-warning strong { font-weight: 600; }
+.hc-quota-warning p { margin: 3px 0 0; }
+.hc-quota-warning button { flex-shrink: 0; }
+@media (max-width: 720px) { .hc-quota-warning { flex-wrap: wrap; } }
 .hc-license-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 16px 0; }
 .hc-license-summary > div { display: grid; align-content: start; gap: 6px; }
 .hc-license-summary dt { font-size: 11.5px; color: var(--hc-text-3); }
@@ -118,6 +123,14 @@
 .hc-subscription-page .hc-order-summary .hc-subscription-footnote { margin-bottom: 0; }
 .hc-subscription-page .hc-worker-plans .hc-subscription-plan > p:not(.hc-subscription-price) { font-size: 11.5px; }
 .hc-plan-config-bar { display: flex; align-items: center; gap: 24px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--hc-border); border-radius: 6px; background: var(--hc-bg); }
+.hc-flex-cycle { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; }
+.premium-app .hc-sales-request { width: min(480px, 100vw); }
+.hc-sales-request form { display: grid; gap: 14px; font-size: 12px; }
+.hc-sales-request form > p { margin: 0; color: var(--hc-text-2); }
+.hc-sales-request label { display: grid; gap: 6px; }
+.hc-sales-request label small { color: var(--hc-text-2); }
+.hc-sales-request input, .hc-sales-request textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--hc-border); border-radius: 5px; background: var(--hc-surface); color: var(--hc-text); }
+.hc-sales-request footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .hc-config-plan { display: grid; gap: 5px; min-width: 100px; }
 .hc-config-plan > strong { font-size: 13px; font-weight: 600; }
 .hc-config-plan > span, .hc-config-nodes span, .hc-config-price > span, .hc-config-unlimited { color: var(--hc-text-3); font-size: 11px; }

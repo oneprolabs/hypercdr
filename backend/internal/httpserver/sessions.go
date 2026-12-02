@@ -15,14 +15,15 @@ func agentRequestKey(clusterID, requestID string) string {
 }
 
 type sessionHub struct {
-	mu                 sync.RWMutex
-	sessions           map[string]*websocket.Conn
-	capacity           map[string]bool
-	forceCleanup       map[string]bool
-	taskAbort          map[string]bool
-	consistency        map[string]map[string]bool
-	snapshotBackup     map[string]bool
-	consistencyRestore map[string]bool
+	mu                      sync.RWMutex
+	sessions                map[string]*websocket.Conn
+	capacity                map[string]bool
+	forceCleanup            map[string]bool
+	taskAbort               map[string]bool
+	consistency             map[string]map[string]bool
+	snapshotBackup          map[string]bool
+	sourceStorageValidation map[string]bool
+	consistencyRestore      map[string]bool
 }
 
 func newSessionHub() *sessionHub {
@@ -38,6 +39,7 @@ func (h *sessionHub) set(clusterID string, conn *websocket.Conn) {
 	delete(h.taskAbort, clusterID)
 	delete(h.consistency, clusterID)
 	delete(h.snapshotBackup, clusterID)
+	delete(h.sourceStorageValidation, clusterID)
 	delete(h.consistencyRestore, clusterID)
 }
 
@@ -50,6 +52,23 @@ func (h *sessionHub) setConsistencyRestoreSupport(clusterID string, conn *websoc
 		}
 		h.consistencyRestore[clusterID] = supported
 	}
+}
+
+func (h *sessionHub) setSourceStorageValidationSupport(clusterID string, conn *websocket.Conn, supported bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[clusterID] == conn {
+		if h.sourceStorageValidation == nil {
+			h.sourceStorageValidation = map[string]bool{}
+		}
+		h.sourceStorageValidation[clusterID] = supported
+	}
+}
+
+func (h *sessionHub) supportsSourceStorageValidation(clusterID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.sessions[clusterID] != nil && h.sourceStorageValidation[clusterID]
 }
 
 func (h *sessionHub) supportsConsistencyRestore(clusterID string) bool {

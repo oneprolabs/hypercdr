@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/stripe-config.sh"
 if [[ -r "${SCRIPT_DIR}/scripts/lib/registry-config.sh" ]]; then
   ROOT_DIR="${SCRIPT_DIR}"
   REGISTRY_HELPER="${SCRIPT_DIR}/scripts/lib/registry-config.sh"
@@ -174,6 +175,8 @@ install -m 0644 "$UPSTREAM_CONFIG" "$INSTALL_DIR/nginx/conf.d/upstream.conf"
 #   install -m 0644 "$WEBSITE_CONFIG" "$INSTALL_DIR/nginx/website.conf"
 # fi
 install -m 0755 "$DEPLOY_SCRIPT" "$INSTALL_DIR/deploy-blue-green.sh"
+install -m 0644 "$SCRIPT_DIR/stripe-config.sh" "$INSTALL_DIR/stripe-config.sh"
+ensure_stripe_config_template "$INSTALL_DIR"
 install -m 0644 "$REGISTRY_HELPER" "$INSTALL_DIR/registry-config.sh"
 install -m 0755 "$START_SCRIPT" "$INSTALL_DIR/start-platform.sh"
 install -m 0755 "$STOP_SCRIPT" "$INSTALL_DIR/stop-platform.sh"
@@ -205,6 +208,7 @@ TURNSTILE_SECRET_KEY="$(read_env HCDR_TURNSTILE_SECRET_KEY)"
 
 SAAS_MODE="$(read_env HCDR_DEPLOYMENT_MODE)"; SAAS_MODE="${SAAS_MODE:-${HCDR_DEPLOYMENT_MODE:-saas}}"
 SAAS_SIGNUP="$(read_env HCDR_SAAS_SIGNUP_ENABLED)"; SAAS_SIGNUP="${SAAS_SIGNUP:-${HCDR_SAAS_SIGNUP_ENABLED:-true}}"
+STRIPE_CONFIG="$(read_env HCDR_STRIPE_CONFIG_FILE)"; STRIPE_CONFIG="$(stripe_config_container_path "$INSTALL_DIR" "${STRIPE_CONFIG:-${HCDR_STRIPE_CONFIG_FILE:-}}")"
 GOOGLE_ID="$(read_env HCDR_GOOGLE_CLIENT_ID)"; GOOGLE_ID="${GOOGLE_ID:-${HCDR_GOOGLE_CLIENT_ID:-}}"
 GOOGLE_SECRET="$(read_env HCDR_GOOGLE_CLIENT_SECRET)"; GOOGLE_SECRET="${GOOGLE_SECRET:-${HCDR_GOOGLE_CLIENT_SECRET:-}}"
 
@@ -240,6 +244,7 @@ HCDR_TLS_ENABLED=false
 # Supported values: image (built-in image CAPTCHA) or turnstile (Cloudflare Turnstile).
 HCDR_DEPLOYMENT_MODE=${SAAS_MODE}
 HCDR_SAAS_SIGNUP_ENABLED=${SAAS_SIGNUP}
+HCDR_STRIPE_CONFIG_FILE=${STRIPE_CONFIG}
 HCDR_GOOGLE_CLIENT_ID=${GOOGLE_ID}
 HCDR_GOOGLE_CLIENT_SECRET=${GOOGLE_SECRET}
 HCDR_AUTH_CHALLENGE_MODE=${AUTH_MODE}

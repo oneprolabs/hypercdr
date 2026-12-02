@@ -105,7 +105,7 @@ func (r *Router) createTag(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "tag_name_required"})
 		return
 	}
-	tenantID := store.DefaultTenantID
+	tenantID := r.store.DefaultOrganizationID()
 	if actor, ok := requestUser(req); ok {
 		tenantID = actor.TenantID
 	}

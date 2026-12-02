@@ -17,6 +17,7 @@ import (
 )
 
 var errBillingBusy = errors.New("billing operation already in progress")
+var errExistingStripeSubscription = errors.New("an existing Stripe subscription must be managed before starting another")
 
 func (s *Service) billingReady() bool {
 	return s.cfg.SaaS && s.stripe != nil && s.cfg.Stripe.WebhookSecret != ""
@@ -48,12 +49,14 @@ func (s *Service) billingLock(ctx context.Context, tenant string) (func(), error
 }
 
 type stripeSession struct {
-	ID        string `json:"id"`
-	URL       string `json:"url"`
-	Status    string `json:"status"`
-	Customer  string `json:"customer"`
-	Live      bool   `json:"livemode"`
-	Reference string `json:"client_reference_id"`
+	Subscription string            `json:"subscription"`
+	Metadata     map[string]string `json:"metadata"`
+	ID           string            `json:"id"`
+	URL          string            `json:"url"`
+	Status       string            `json:"status"`
+	Customer     string            `json:"customer"`
+	Live         bool              `json:"livemode"`
+	Reference    string            `json:"client_reference_id"`
 }
 
 func (s *Service) createCheckout(ctx context.Context, tenant string, plan billing.Plan, quantities ...int) (string, error) {
@@ -69,16 +72,21 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 		return "", err
 	}
 	defer unlock()
-	if err = s.stripe.ValidatePrices(ctx, s.cfg.SubscriptionPlans); err != nil {
+	instance, err := s.billingInstanceID(ctx)
+	if err != nil {
 		return "", err
 	}
-	_, err = s.db.ExecContext(ctx, `insert into tenant_stripe_customers(tenant_id) values($1) on conflict do nothing`, tenant)
+	if err = s.stripe.ValidatePrices(ctx, []billing.Plan{plan}); err != nil {
+		return "", err
+	}
+	_, err = s.db.ExecContext(ctx, `insert into tenant_stripe_customers(tenant_id,creation_key) values($1,$2) on conflict do nothing`, tenant, "hcdr-sandbox-customer-"+instance+"-"+tenant)
 	if err != nil {
 		return "", err
 	}
 	var customer sql.NullString
+	var customerKey string
 	var customerCreated time.Time
-	if err = s.db.QueryRowContext(ctx, `select customer_id,created_at from tenant_stripe_customers where tenant_id=$1`, tenant).Scan(&customer, &customerCreated); err != nil {
+	if err = s.db.QueryRowContext(ctx, `select customer_id,created_at,coalesce(creation_key,'hcdr-sandbox-customer-' || tenant_id::text) from tenant_stripe_customers where tenant_id=$1`, tenant).Scan(&customer, &customerCreated, &customerKey); err != nil {
 		return "", err
 	}
 	if !customer.Valid {
@@ -89,7 +97,12 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 			ID   string `json:"id"`
 			Live bool   `json:"livemode"`
 		}
-		err = s.stripe.Request(ctx, "POST", "/customers", "hcdr-sandbox-customer-"+tenant, url.Values{"metadata[hypercdr_tenant_id]": {tenant}}, &created)
+		metadata := url.Values{"metadata[hypercdr_tenant_id]": {tenant}}
+		if customerKey != "hcdr-sandbox-customer-"+tenant {
+			metadata.Set("metadata[instance_id]", instance)
+			metadata.Set("metadata[organization_id]", tenant)
+		}
+		err = s.stripe.Request(ctx, "POST", "/customers", customerKey, metadata, &created)
 		if err != nil {
 			return "", err
 		}
@@ -101,6 +114,9 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 			return "", err
 		}
 		customer.String = created.ID
+	}
+	if err = s.verifyStripeCustomer(ctx, customer.String, instance, tenant); err != nil {
+		return "", err
 	}
 	var subscriptions struct {
 		Data []struct {
@@ -117,14 +133,15 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 	}
 	for _, subscription := range subscriptions.Data {
 		if subscription.Status != "canceled" && subscription.Status != "incomplete_expired" {
-			return "", errors.New("an existing subscription must be managed in the billing portal")
+			return "", errExistingStripeSubscription
 		}
 	}
 	var intent, existingPlan, price, origin string
+	var checkoutKey string
 	var existingQuantity int
 	var sessionID sql.NullString
 	var created time.Time
-	err = s.db.QueryRowContext(ctx, `select id,plan_id,price_id,session_id,created_at,return_origin,quantity from tenant_stripe_checkouts where tenant_id=$1 and state in ('creating','open')`, tenant).Scan(&intent, &existingPlan, &price, &sessionID, &created, &origin, &existingQuantity)
+	err = s.db.QueryRowContext(ctx, `select id,plan_id,price_id,session_id,created_at,return_origin,quantity,coalesce(creation_key,'hcdr-sandbox-checkout-' || id::text) from tenant_stripe_checkouts where tenant_id=$1 and state in ('creating','open')`, tenant).Scan(&intent, &existingPlan, &price, &sessionID, &created, &origin, &existingQuantity, &checkoutKey)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -133,13 +150,13 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 		if err = s.stripe.Request(ctx, "GET", "/checkout/sessions/"+url.PathEscape(sessionID.String), "", nil, &session); err != nil {
 			return "", err
 		}
-		if session.Customer != customer.String || session.Live || session.Reference != tenant {
+		if session.Customer != customer.String || session.Live || session.Reference != tenant || !stripeMetadataMatches(session.Metadata, instance, tenant, true) {
 			return "", errors.New("Stripe checkout ownership mismatch")
 		}
 		if session.Status == "open" {
 			if existingPlan != plan.ID || existingQuantity != quantity {
 				var expired stripeSession
-				if err = s.stripe.Request(ctx, "POST", "/checkout/sessions/"+url.PathEscape(sessionID.String)+"/expire", "hcdr-expire-"+intent, url.Values{}, &expired); err != nil {
+				if err = s.stripe.Request(ctx, "POST", "/checkout/sessions/"+url.PathEscape(sessionID.String)+"/expire", "hcdr-expire-"+instance+"-"+intent, url.Values{}, &expired); err != nil {
 					return "", err
 				}
 				if expired.Status != "expired" || expired.ID != sessionID.String {
@@ -167,25 +184,36 @@ func (s *Service) createCheckout(ctx context.Context, tenant string, plan billin
 	}
 	if intent == "" {
 		intent = uuid.NewString()
+		checkoutKey = "hcdr-sandbox-checkout-" + instance + "-" + intent
 		price = s.cfg.Stripe.Prices[plan.ID]
 		origin = s.cfg.Origin
-		_, err = s.db.ExecContext(ctx, `insert into tenant_stripe_checkouts(id,tenant_id,plan_id,price_id,customer_id,return_origin,expires_at,quantity) values($1,$2,$3,$4,$5,$6,now()+interval '24 hours',$7)`, intent, tenant, plan.ID, price, customer.String, origin, quantity)
+		_, err = s.db.ExecContext(ctx, `insert into tenant_stripe_checkouts(id,tenant_id,plan_id,price_id,customer_id,return_origin,expires_at,quantity,creation_key) values($1,$2,$3,$4,$5,$6,now()+interval '24 hours',$7,$8)`, intent, tenant, plan.ID, price, customer.String, origin, quantity, checkoutKey)
 		if err != nil {
 			return "", err
 		}
 	}
 	var session stripeSession
-	err = s.stripe.Request(ctx, "POST", "/checkout/sessions", "hcdr-sandbox-checkout-"+intent, url.Values{
+	values := url.Values{
 		"mode": {"subscription"}, "customer": {customer.String}, "client_reference_id": {tenant},
 		"adaptive_pricing[enabled]": {"false"},
 		"line_items[0][price]":      {price}, "line_items[0][quantity]": {strconv.Itoa(quantity)},
 		"metadata[hypercdr_tenant_id]": {tenant}, "subscription_data[metadata][hypercdr_tenant_id]": {tenant},
+		"metadata[instance_id]": {instance}, "metadata[organization_id]": {tenant},
+		"subscription_data[metadata][instance_id]": {instance}, "subscription_data[metadata][organization_id]": {tenant},
 		"success_url": {origin + "/?billing=success"}, "cancel_url": {origin + "/?billing=canceled"},
-	}, &session)
+	}
+	legacyCheckout := checkoutKey == "hcdr-sandbox-checkout-"+intent
+	if legacyCheckout {
+		delete(values, "metadata[instance_id]")
+		delete(values, "metadata[organization_id]")
+		delete(values, "subscription_data[metadata][instance_id]")
+		delete(values, "subscription_data[metadata][organization_id]")
+	}
+	err = s.stripe.Request(ctx, "POST", "/checkout/sessions", checkoutKey, values, &session)
 	if err != nil {
 		return "", err
 	}
-	if session.ID == "" || session.Live || session.Customer != customer.String || session.Reference != tenant {
+	if session.ID == "" || session.Live || session.Customer != customer.String || session.Reference != tenant || !stripeMetadataMatches(session.Metadata, instance, tenant, legacyCheckout) {
 		return "", errors.New("Stripe checkout ownership mismatch")
 	}
 	redirect, err := checkedStripeURL(session.URL, "checkout.stripe.com")
@@ -226,8 +254,9 @@ func (s *Service) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		Live bool   `json:"livemode"`
 		Data struct {
 			Object struct {
-				Customer string `json:"customer"`
-				Charge   string `json:"charge"`
+				Metadata map[string]string `json:"metadata"`
+				Customer string            `json:"customer"`
+				Charge   string            `json:"charge"`
 			} `json:"object"`
 		} `json:"data"`
 	}
@@ -256,6 +285,29 @@ func (s *Service) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if event.Data.Object.Customer == "" {
 		problem(w, 400, "invalid_event", "Event customer is missing.")
+		return
+	}
+	instance, err := s.billingInstanceID(r.Context())
+	if err != nil {
+		problem(w, 503, "webhook_unavailable", "Platform identity is unavailable. Retry later.")
+		return
+	}
+	var tenant string
+	err = s.db.QueryRowContext(r.Context(), `select tenant_id from tenant_stripe_customers where customer_id=$1`, event.Data.Object.Customer).Scan(&tenant)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !stripeMetadataMatches(event.Data.Object.Metadata, instance, tenant, true)) {
+		respond(w, 200, map[string]bool{"received": true})
+		return
+	}
+	if err != nil {
+		problem(w, 503, "webhook_unavailable", "Event ownership could not be checked. Retry later.")
+		return
+	}
+	if err = s.verifyStripeCustomer(r.Context(), event.Data.Object.Customer, instance, tenant); err != nil {
+		if errors.Is(err, errStripeOwnership) {
+			respond(w, 200, map[string]bool{"received": true})
+		} else {
+			problem(w, 503, "webhook_unavailable", "Customer ownership could not be verified. Retry later.")
+		}
 		return
 	}
 	_, err = s.db.ExecContext(r.Context(), `insert into stripe_webhook_inbox(event_id,customer_id,event_type) values($1,$2,$3) on conflict do nothing`, event.ID, event.Data.Object.Customer, event.Type)

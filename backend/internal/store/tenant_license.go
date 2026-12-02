@@ -19,6 +19,8 @@ var ErrClusterCapacity = errors.New("the organization's cluster limit has been r
 var ErrWorkerNodeCapacity = errors.New("the organization's worker node subscription is over quota")
 var ErrRegistrationPermission = errors.New("the installation credential owner no longer has cluster registration permission")
 
+const freeWorkerNodeLimit = 5
+
 func (s *PostgresStore) EnableCommunityEntitlements() {
 	s.communityEntitlements = true
 }
@@ -93,7 +95,7 @@ type TenantLicenseReader interface {
 }
 
 func ReadTenantLicenseUsage(ctx context.Context, reader TenantLicenseReader, tenantID string) (TenantLicenseUsage, error) {
-	usage := TenantLicenseUsage{TenantID: tenantID, Plan: "free", Status: "active", MaxClusters: 1, MaxWorkerNodes: 2}
+	usage := TenantLicenseUsage{TenantID: tenantID, Plan: "free", Status: "active", MaxClusters: 1, MaxWorkerNodes: freeWorkerNodeLimit}
 	var licenseID sql.NullString
 	var validFrom, validUntil sql.NullTime
 	var clusters sql.NullInt64
@@ -146,7 +148,7 @@ func ReadTenantLicenseUsage(ctx context.Context, reader TenantLicenseReader, ten
 
 func workerTaskRequiresCapacity(taskType string) bool {
 	switch taskType {
-	case "backup", "drill":
+	case "backup", "drill", "restore", "takeover", "failback":
 		return true
 	default:
 		return false
@@ -161,7 +163,7 @@ func CheckWorkerTaskAdmission(ctx context.Context, tx *sql.Tx, tenantID, taskTyp
 	if err := tx.QueryRowContext(ctx, `select coalesce(sum(greatest(node_count,0)),0) from clusters where tenant_id=$1`, tenantID).Scan(&workerNodes); err != nil {
 		return err
 	}
-	maxNodes := 2
+	maxNodes := freeWorkerNodeLimit
 	var subscriptionStatus string
 	var subscriptionMax int
 	var paidUntil, periodStart sql.NullTime

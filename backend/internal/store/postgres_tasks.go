@@ -66,7 +66,7 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 	}
 	tenantID := input.TenantID
 	if tenantID == "" {
-		tenantID = DefaultTenantID
+		tenantID = s.DefaultOrganizationID()
 	}
 	if input.ProtectionPlanID != "" {
 		var planStatus string

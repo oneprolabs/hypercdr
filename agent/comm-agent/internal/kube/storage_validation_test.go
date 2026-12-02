@@ -17,7 +17,7 @@ import (
 )
 
 func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
-	for _, scenario := range []string{"passed", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
+	for _, scenario := range []string{"passed", "source-only", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
 		t.Run(scenario, func(t *testing.T) {
 			client := fake.NewSimpleClientset(
 				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "source"}, Provisioner: "generic.csi"},
@@ -60,22 +60,35 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				return true, &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"readyToUse": true}}}, nil
 			})
 			reader := NewKubernetesClusterReaderWithClients(client, dynamicClient, nil)
-			result := reader.ValidateStorageClass(context.Background(), "hypercdr-agent", "source", "run", "busybox:1.37.0")
+			var result StorageValidationResult
+			expectedClass, expectedMode := "temporary", corev1.ReadOnlyMany
+			if scenario == "source-only" {
+				result = reader.ValidateSourceStorageClass(context.Background(), "hypercdr-agent", "source", "source-run", "busybox:1.37.0")
+				expectedClass, expectedMode = "source", corev1.ReadWriteOnce
+				if !result.SourceOnly || result.ReadOnly {
+					t.Fatalf("source mode ignored: %+v", result)
+				}
+			} else {
+				result = reader.ValidateStorageClass(context.Background(), "hypercdr-agent", "source", "run", "busybox:1.37.0")
+			}
 			expected := "failed"
-			if scenario == "passed" {
+			if scenario == "passed" || scenario == "source-only" {
 				expected = "passed"
 			}
-			if result.Status != expected || result.CompletedAt.IsZero() || result.TemporaryStorageClass != "temporary" || !result.ReadOnly {
+			if result.Status != expected || result.CompletedAt.IsZero() || result.TemporaryStorageClass != expectedClass || (scenario != "source-only" && !result.ReadOnly) {
 				t.Fatalf("unexpected result: %+v", result)
 			}
 			cleanupCount := 0
 			for _, action := range client.Actions() {
+				if scenario == "source-only" && action.GetResource().Resource == "configmaps" {
+					t.Fatal("source-only validation read the backup mapping")
+				}
 				if action.GetVerb() == "delete" && action.GetResource().Resource == "namespaces" {
 					cleanupCount++
 				}
 				if action.GetVerb() == "create" && action.GetResource().Resource == "persistentvolumeclaims" {
 					claim := action.(clienttesting.CreateAction).GetObject().(*corev1.PersistentVolumeClaim)
-					if claim.Name == "restored" && (*claim.Spec.StorageClassName != "temporary" || claim.Spec.AccessModes[0] != corev1.ReadOnlyMany || claim.Spec.DataSource == nil) {
+					if claim.Name == "restored" && (*claim.Spec.StorageClassName != expectedClass || claim.Spec.AccessModes[0] != expectedMode || claim.Spec.DataSource == nil) {
 						t.Fatalf("mapping ignored: %+v", claim.Spec)
 					}
 				}

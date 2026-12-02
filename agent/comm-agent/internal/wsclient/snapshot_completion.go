@@ -3,6 +3,7 @@ package wsclient
 import (
 	"context"
 	"fmt"
+	"hypercdr-platform/agent/comm-agent/internal/kube"
 	"strings"
 	"time"
 
@@ -11,6 +12,11 @@ import (
 
 func (c *Client) agentCapabilities() []string {
 	capabilities := []string{"plan-capacity-v1", "force-protection-cleanup-v1", "task-abort-v1"}
+	if provider, ok := c.collector.(interface {
+		StorageValidationReader() *kube.KubernetesClusterReader
+	}); ok && provider.StorageValidationReader() != nil {
+		capabilities = append(capabilities, "source-storage-validation-v1")
+	}
 	_, completion := c.applier.(interface {
 		ReadSnapshotBackupCompletion(context.Context, string, string) (map[string]any, error)
 	})

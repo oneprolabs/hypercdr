@@ -35,6 +35,7 @@ Turnstile 同时要求浏览器访问 Cloudflare 控件、API 出站访问校验
 |---|---|
 | `HCDR_DEPLOYMENT_MODE` | `saas`（默认）或 `private`；private 关闭公开注册 |
 | `HCDR_SAAS_SIGNUP_ENABLED` | 是否允许自行注册创建组织，默认 true；关闭后仍可接受明确的邀请 |
+| `HCDR_STRIPE_CONFIG_FILE` | Stripe 私密配置文件的容器内路径；标准安装自动设置为 `/deploy/secrets/stripe.env` |
 | `HCDR_GOOGLE_CLIENT_ID` / `HCDR_GOOGLE_CLIENT_SECRET` | Google OAuth Web 应用凭据；必须同时配置，未配置时隐藏入口 |
 
 邮箱验证和邀请通过平台管理员在 SMTP 页面设置的默认配置发送，未配置时注册页明确显示不可发送邮件。Google 回调填写实际平台访问地址加 `/api/v1/saas/auth/google/callback`，例如 `https://app.hypercdr.com/api/v1/saas/auth/google/callback`。回调必须与 Google Cloud 中登记的地址完全一致；不要将 Client Secret 写入前端或提交到仓库。局域网 IP 不是 Google 常规 Web OAuth 的有效回调域名，开发验证需要域名或 localhost 转发。
@@ -42,6 +43,14 @@ Turnstile 同时要求浏览器访问 Cloudflare 控件、API 出站访问校验
 Google 登录校验签名、issuer、audience、有效期、已验证邮箱、state、nonce、PKCE 和发起浏览器。同邮箱密码账号不会自动绑定 Google；必须登录后在 Sign-in & Security 验证密码再绑定。账号登录邮箱不可通过个人设置直接改为未经验证的邮箱。
 
 新注册用户默认浅色主题；用户主题偏好存储在账号中。登录/注册页保持统一深色风格。
+
+## Stripe 支付配置
+
+Docker 安装及升级会在安装目录自动创建 `secrets/stripe.env`，目录权限为 700、文件权限为 600。模板中的密钥和价格 ID 均为空，空模板表示未启用支付，不影响平台启动。已有文件不会覆盖；旧的 `stripe-sandbox.env` 在目标文件不存在时无损迁移，并更新默认读取路径。显式自定义路径继续保留。
+
+管理员填写 `HCDR_STRIPE_SECRET_KEY`、`HCDR_STRIPE_WEBHOOK_SECRET` 和 Flex 月付/年付 Price ID 后，重启 API 以读取文件。首次设置或修改 Compose 的配置路径时需要重建 API 容器。不要将文件加入 Git、镜像、安装包或日志。
+
+文件名不绑定测试或正式环境，但当前实现仅支持 `HCDR_STRIPE_MODE=test` 和受限测试密钥 `rk_test_…`。`live` 尚未开放，不能仅替换为正式密钥启用收费。每个部署单独配置 `/api/v1/saas/subscription/webhook` 接收端和签名密钥；不同部署可以共享沙箱价格，客户/订阅按实例 ID 与组织 ID 关联。
 
 ## 更改平台访问地址（IP 切换域名）
 

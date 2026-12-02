@@ -25,6 +25,13 @@ func TestStripeConfigPrivateSandbox(t *testing.T) {
 		valid      bool
 	}{
 		{"private", valid, 0600, true},
+		{"empty install template", "HCDR_STRIPE_MODE=test\nHCDR_STRIPE_SECRET_KEY=\nHCDR_STRIPE_WEBHOOK_SECRET=\nHCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=\nHCDR_STRIPE_FLEX_ANNUAL_PRICE_ID=\n", 0600, true},
+		{"flex only", "HCDR_STRIPE_MODE=test\nHCDR_STRIPE_SECRET_KEY=rk_test_example\nHCDR_STRIPE_WEBHOOK_SECRET=whsec_example\nHCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=price_flex_month\nHCDR_STRIPE_FLEX_ANNUAL_PRICE_ID=price_flex_year\n", 0600, true},
+		{"no prices", "HCDR_STRIPE_MODE=test\nHCDR_STRIPE_SECRET_KEY=rk_test_example\n", 0600, false},
+		{"flex", valid + "HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=price_flex_month\nHCDR_STRIPE_FLEX_ANNUAL_PRICE_ID=price_flex_year\n", 0600, true},
+		{"invalid flex", valid + "HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=invalid\n", 0600, false},
+		{"duplicate flex", valid + "HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=price_flex\nHCDR_STRIPE_FLEX_ANNUAL_PRICE_ID=price_flex\n", 0600, false},
+		{"legacy collision", valid + "HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=price_standard\n", 0600, false},
 		{"public", valid, 0644, false},
 		{"live", strings.Replace(valid, "rk_test_", "rk_live_", 1), 0600, false},
 		{"shell", valid + "export SECRET=oops\n", 0600, false},

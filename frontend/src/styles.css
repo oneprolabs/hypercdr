@@ -29792,6 +29792,13 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 #root .premium-app .hbdr-cache-settings { width: min(540px, 100vw); }
 #root .premium-app .hbdr-sync-settings { width: min(460px, 100vw); }
 #root .premium-app .hbdr-storage-validation { width: min(960px, 100vw); }
+#root .premium-app .hbdr-sv-subtle-link { border: 0; background: transparent; box-shadow: none; padding: 0; min-height: 0; height: auto; font-size: 11.5px; font-weight: 400; color: var(--hc-text-2); text-decoration: underline; text-underline-offset: 3px; }
+#root .premium-app .hbdr-sv-subtle-link:hover { color: var(--hc-accent); }
+.hbdr-scoped-storage-validation { margin-top: 8px; }
+.hbdr-resource-create-layer:has(.hbdr-storage-validation.is-scoped) { display: flex; align-items: center; justify-content: center; }
+#root .premium-app .hbdr-storage-validation.is-scoped { position: relative; inset: auto; width: min(960px, calc(100vw - 48px)); height: auto; max-height: min(720px, calc(100dvh - 64px)); border: 1px solid var(--hc-border); border-radius: 8px; overflow: hidden; box-shadow: 0 16px 48px #0003; }
+.hbdr-storage-validation.is-scoped .hbdr-resource-create-body { min-height: 0; padding: 16px 20px; gap: 10px; }
+#root .premium-app .hbdr-storage-validation.is-scoped .hbdr-resource-create-actions button:first-child { background: var(--hc-surface); color: var(--hc-text); border: 1px solid var(--hc-border); box-shadow: none; }
 .hbdr-storage-validation .hbdr-resource-create-body { display: flex; flex-direction: column; gap: 12px; }
 .hbdr-storage-validation .hbdr-sv-intro p { margin: 5px 0 0; font-size: 12px; color: var(--hc-text-muted, #64748b); }
 .hbdr-storage-validation .hbdr-sv-secondary, .hbdr-storage-validation .hbdr-sv-name small, .hbdr-storage-validation .hbdr-sv-config small { display: block; margin-top: 4px; font-size: 11px; line-height: 1.5; font-weight: 400; color: var(--hc-text-muted, #64748b); }
@@ -29799,6 +29806,22 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-storage-validation .hbdr-sv-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hbdr-storage-validation .hbdr-sv-nowrap, .hbdr-storage-validation .hbdr-sv-state { white-space: nowrap; }
 .hbdr-storage-validation .hbdr-sv-scan-meta { font-size: 11px; color: var(--hc-text-muted, #64748b); }
+.hbdr-storage-validation .hbdr-sv-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.hbdr-storage-validation .hbdr-sv-toolbar-selection { color: var(--hc-text-2); }
+#root .premium-app .hbdr-storage-validation .hbdr-sv-refresh { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 9px; background: var(--hc-surface); border: 1px solid var(--hc-border); box-shadow: none; color: var(--hc-text-2); font-weight: 400; }
+.hbdr-storage-validation .hbdr-sv-usage { font-size: 11.5px; font-weight: 400; }
+.hbdr-storage-validation .hbdr-sv-usage summary { cursor: pointer; white-space: nowrap; color: var(--hc-text-2); }
+.hbdr-storage-validation .hbdr-sv-usage ul { list-style: none; padding: 6px 0 0; margin: 0; }
+.hbdr-storage-validation .hbdr-sv-usage li { padding: 4px 0; overflow-wrap: anywhere; }
+.hbdr-storage-validation .hbdr-sv-usage li span, .hbdr-storage-validation .hbdr-sv-usage li small { display: block; font-weight: 400; }
+.hbdr-storage-validation .hbdr-sv-usage li small { color: var(--hc-text-2); }
+.hbdr-storage-validation .hbdr-sv-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+#root .premium-app .hbdr-storage-validation .hbdr-sv-result .hbdr-sv-detail-link { margin-top: 0; }
+.hbdr-storage-validation .hbdr-sv-footnote { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; font-size: 11px; color: var(--hc-text-2); }
+.hbdr-storage-validation .hbdr-sv-about { max-width: 100%; flex: 1; text-align: right; }
+.hbdr-storage-validation .hbdr-sv-about summary { cursor: pointer; display: list-item; list-style-position: inside; }
+.hbdr-storage-validation .hbdr-sv-about p { text-align: left; line-height: 1.6; margin: 8px 0 0; }
+.hbdr-storage-validation.is-scoped .hbdr-resource-create-actions { justify-content: flex-end; }
 .hbdr-storage-validation .hbdr-sv-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 500; }
 .hbdr-storage-validation .hbdr-sv-state.is-ready { color: var(--hc-success, #16805b); }
 .hbdr-storage-validation .hbdr-sv-state.is-warning { color: var(--hc-warning, #b7791f); }

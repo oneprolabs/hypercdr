@@ -3,11 +3,30 @@ package saas
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"hypercdr-platform/platform/backend/pkg/billing"
 )
+
+func TestWorkerCheckoutRejectsExistingStripeSubscription(t *testing.T) {
+	service, mail := newTestService(t)
+	owner := signup(t, service, mail, "worker-existing@example.test", "Existing Stripe subscription")
+	provider := &sandboxProvider{paid: true}
+	service.stripe = provider
+	service.cfg.Stripe = billing.StripeConfig{Prices: map[string]string{"flex-monthly": "price_flex"}}
+	_, err := service.createCheckout(context.Background(), owner.TenantID, billing.WorkerPlans()[0], 6)
+	if !errors.Is(err, errExistingStripeSubscription) || provider.checkouts != 0 {
+		t.Fatalf("duplicate subscription was not blocked: %v, checkouts=%d", err, provider.checkouts)
+	}
+	response := httptest.NewRecorder()
+	billingProblem(response, err)
+	if response.Code != 409 || !strings.Contains(response.Body.String(), "subscription_already_exists") || !strings.Contains(response.Body.String(), "Stripe sandbox") {
+		t.Fatalf("missing actionable subscription error: %d %s", response.Code, response.Body.String())
+	}
+}
 
 func TestWorkerCheckoutQuantityAndReplacement(t *testing.T) {
 	service, mail := newTestService(t)

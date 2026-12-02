@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel } from './subscription-model.ts';
+import { formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, workerQuotaNotice } from './subscription-model.ts';
+
+test('worker quota notices distinguish grace from restrictions and preserve recovery points', () => {
+  assert.equal(workerQuotaNotice({ workerNodesOverLimit: false, workerTasksBlocked: false }), '');
+  const grace = workerQuotaNotice({ workerNodesOverLimit: true, workerTasksBlocked: false }, '2026-12-31 12:00');
+  assert.match(grace, /ends 2026-12-31 12:00/);
+  assert.match(grace, /All tasks remain available/);
+  assert.match(grace, /afterward, new Sync, Drill and recovery tasks will be restricted/);
+  const blocked = workerQuotaNotice({ workerNodesOverLimit: true, workerTasksBlocked: true });
+  assert.match(blocked, /grace period has ended/);
+  assert.match(blocked, /New Sync, Drill and recovery tasks are restricted/);
+  for (const message of [grace, blocked]) {
+    assert.match(message, /Existing recovery points are retained/);
+    assert.match(message, /running tasks are not interrupted/);
+  }
+  assert.match(workerQuotaNotice({ workerNodesOverLimit: true, workerTasksBlocked: false }), /grace period is active/);
+});
 
 test('subscription prices use currency minor units and the configured billing period', () => {
   assert.equal(formatSubscriptionPrice({ amountMinor: 1299, currency: 'usd', interval: 'month' }), '$12.99 / month');

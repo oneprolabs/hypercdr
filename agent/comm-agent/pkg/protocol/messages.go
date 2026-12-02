@@ -415,6 +415,7 @@ type TaskDispatchPayload struct {
 }
 
 type StorageValidationCommand struct {
+	SourceOnly     bool     `json:"sourceOnly,omitempty"`
 	StorageClasses []string `json:"storageClasses,omitempty"`
 	DiscoverOnly   bool     `json:"discoverOnly,omitempty"`
 }

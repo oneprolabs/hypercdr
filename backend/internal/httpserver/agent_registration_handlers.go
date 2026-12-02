@@ -26,7 +26,7 @@ func (r *Router) createAgentToken(w http.ResponseWriter, req *http.Request) {
 	actor, _ := requestUser(req)
 	tenantID := actor.TenantID
 	if tenantID == "" {
-		tenantID = store.DefaultTenantID
+		tenantID = r.store.DefaultOrganizationID()
 	}
 	clusterType := storeClusterType(body.ClusterType)
 	token, err := r.store.CreateAgentToken(tenantID, actor.ID, body.Description, ttl, clusterType)

@@ -12,16 +12,17 @@ import (
 )
 
 type StorageValidationClass struct {
-	Name          string   `json:"name"`
-	Driver        string   `json:"driver"`
-	Usage         string   `json:"usage"`
-	Namespaces    []string `json:"namespaces"`
-	BusinessPVCs  int      `json:"businessPVCs"`
-	SystemPVCs    int      `json:"systemPVCs"`
-	Verification  string   `json:"verification"`
-	Prerequisites string   `json:"prerequisites"`
-	Reason        string   `json:"reason,omitempty"`
-	Fingerprint   string   `json:"fingerprint,omitempty"`
+	Name              string   `json:"name"`
+	Driver            string   `json:"driver"`
+	Usage             string   `json:"usage"`
+	Namespaces        []string `json:"namespaces"`
+	BusinessPVCs      int      `json:"businessPVCs"`
+	SystemPVCs        int      `json:"systemPVCs"`
+	Verification      string   `json:"verification"`
+	Prerequisites     string   `json:"prerequisites"`
+	Reason            string   `json:"reason,omitempty"`
+	Fingerprint       string   `json:"fingerprint,omitempty"`
+	SourceFingerprint string   `json:"sourceFingerprint,omitempty"`
 }
 
 func (r *KubernetesClusterReader) ReadStorageValidationClasses(ctx context.Context, agentNamespace string) ([]StorageValidationClass, error) {
@@ -66,6 +67,7 @@ func (r *KubernetesClusterReader) ReadStorageValidationClasses(ctx context.Conte
 		}
 		if item.Prerequisites == "configured" {
 			item.Fingerprint, _ = r.storageValidationFingerprint(ctx, agentNamespace, class.Name)
+			item.SourceFingerprint, _ = r.storageValidationFingerprintForMode(ctx, agentNamespace, class.Name, true)
 		}
 		namespaces := map[string]bool{}
 		for _, claim := range claims.Items {

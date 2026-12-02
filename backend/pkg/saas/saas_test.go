@@ -47,7 +47,7 @@ func (m *captureMail) token(t *testing.T) string {
 func newTestService(t *testing.T) (*Service, *captureMail) {
 	t.Helper()
 	m := &captureMail{}
-	s, close, e := Open(context.Background(), testdb.New(t), Config{SaaS: true, Signup: true, Origin: "https://platform.test", Mailer: m})
+	s, close, e := Open(context.Background(), testdb.NewLegacy(t), Config{SaaS: true, Signup: true, Origin: "https://platform.test", Mailer: m})
 	if e != nil {
 		t.Fatal(e)
 	}

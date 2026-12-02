@@ -160,7 +160,7 @@ func (r *Router) uploadCCEKubeconfig(w http.ResponseWriter, req *http.Request) {
 	for _, context := range contexts {
 		contextNames = append(contextNames, context.Name)
 	}
-	upload := cceKubeconfigUpload{ID: id, TenantID: registrationTenantID(req), OwnerID: registrationOwnerID(req), Path: path, ExpiresAt: expiresAt, Contexts: contextNames, Inspected: map[string]bool{}, ClusterType: clusterType}
+	upload := cceKubeconfigUpload{ID: id, TenantID: r.registrationTenantID(req), OwnerID: registrationOwnerID(req), Path: path, ExpiresAt: expiresAt, Contexts: contextNames, Inspected: map[string]bool{}, ClusterType: clusterType}
 	r.cceRegistrationMu.Lock()
 	r.cleanupExpiredCCEKubeconfigsLocked(time.Now().UTC())
 	r.cceRegistrationUploads[id] = upload
@@ -183,7 +183,7 @@ func (r *Router) inspectCCEKubeconfig(w http.ResponseWriter, req *http.Request) 
 	if clusterType == "" && strings.Contains(req.URL.Path, "/cce/") {
 		clusterType = "huaweicloud-cce"
 	}
-	allowed := ok && clusterType != "" && upload.ClusterType == clusterType && upload.TenantID == registrationTenantID(req) && upload.OwnerID == registrationOwnerID(req) && slices.Contains(upload.Contexts, body.Context)
+	allowed := ok && clusterType != "" && upload.ClusterType == clusterType && upload.TenantID == r.registrationTenantID(req) && upload.OwnerID == registrationOwnerID(req) && slices.Contains(upload.Contexts, body.Context)
 	r.cceRegistrationMu.Unlock()
 	if !allowed {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "kubeconfig_session_not_found", "message": "The registration session expired, was removed, or does not contain this context."})
@@ -253,7 +253,7 @@ func (r *Router) inspectCCEKubeconfig(w http.ResponseWriter, req *http.Request) 
 	_, _ = w.Write(result)
 	if statusCode >= 200 && statusCode < 300 {
 		r.cceRegistrationMu.Lock()
-		if current, exists := r.cceRegistrationUploads[body.SessionID]; exists && current.TenantID == registrationTenantID(req) && current.OwnerID == registrationOwnerID(req) {
+		if current, exists := r.cceRegistrationUploads[body.SessionID]; exists && current.TenantID == r.registrationTenantID(req) && current.OwnerID == registrationOwnerID(req) {
 			current.Inspected[body.Context] = true
 			r.cceRegistrationUploads[body.SessionID] = current
 		}
@@ -275,7 +275,7 @@ func (r *Router) startCCEDirectRegistration(w http.ResponseWriter, req *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "registration_request_invalid", "message": "A validated session, context, and stable idempotency key are required."})
 		return
 	}
-	tenantID := registrationTenantID(req)
+	tenantID := r.registrationTenantID(req)
 	ownerID := registrationOwnerID(req)
 	if ownerID == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
@@ -443,11 +443,11 @@ func registrationOwnerID(req *http.Request) string {
 	return actor.ID
 }
 
-func registrationTenantID(req *http.Request) string {
+func (r *Router) registrationTenantID(req *http.Request) string {
 	if actor, ok := requestUser(req); ok && actor.TenantID != "" {
 		return actor.TenantID
 	}
-	return store.DefaultTenantID
+	return r.store.DefaultOrganizationID()
 }
 
 func secureRegistrationID() (string, error) {
@@ -464,7 +464,7 @@ func (r *Router) deleteCCEKubeconfig(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	r.cceRegistrationMu.Lock()
 	upload, ok := r.cceRegistrationUploads[id]
-	ok = ok && upload.TenantID == registrationTenantID(req) && upload.OwnerID == registrationOwnerID(req)
+	ok = ok && upload.TenantID == r.registrationTenantID(req) && upload.OwnerID == registrationOwnerID(req)
 	r.cceRegistrationMu.Unlock()
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "kubeconfig_session_not_found"})

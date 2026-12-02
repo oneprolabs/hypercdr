@@ -20,6 +20,22 @@ backups do not depend on an actual storage validation result.
 
 ## Test lifecycle
 
+The Protection wizard exposes an optional subtle text link only in CSI mode.
+Its centered dialog scopes the inventory to PVC storage classes referenced by
+the selected namespaces, deduplicating classes across namespaces. Empty PVC
+scopes never fall back to testing all business classes.
+
+Wizard requests use `sourceOnly: true`: the source and restored test PVC both
+use the business StorageClass with RWO, ignoring `backupPVC` mappings. This mode
+requires the live Agent capability `source-storage-validation-v1`; older Agents
+are rejected with an upgrade instruction rather than silently testing a mapped
+class. Cluster-level tests retain their existing effective-backup-mapping mode.
+Results carry `sourceOnly`, and inventory carries `sourceFingerprint` separately
+from the mapped fingerprint. The UI never reuses results across these modes.
+Passing results are reused for 24 hours while the corresponding configuration
+fingerprint is unchanged; explicit retests remain available. This does not prove
+that a modified dedicated backup class will work or guarantee fast cloning.
+
 The Agent tests selected classes sequentially. It reads the effective Velero
 `backupPVC` mapping, including `readOnly`, rather than changing storage parameters
 for arbitrary CSI drivers. Unknown drivers use standard CSI provisioning.

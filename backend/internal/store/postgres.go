@@ -13,12 +13,15 @@ import (
 
 	"hypercdr-platform/platform/backend/internal/migrations"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
 )
 
 type PostgresStore struct {
 	db                     *sql.DB
+	defaultTenantID        string
 	diagnosticWriter       DiagnosticLogWriter
 	secretKey              string
 	communityEntitlements  bool
@@ -121,6 +124,13 @@ func newPostgresStore(ctx context.Context, databaseURL string, initialize bool) 
 			_ = db.Close()
 			return nil, err
 		}
+	} else {
+		var err error
+		store.defaultTenantID, err = ReadDefaultOrganizationID(ctx, db)
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("load default organization: %w", err)
+		}
 	}
 	return store, nil
 }
@@ -192,7 +202,7 @@ func (s *PostgresStore) UpdateTenant(id string, input TenantInput) (Tenant, bool
 }
 
 func (s *PostgresStore) DeleteTenant(id string) (bool, bool, error) {
-	if id == DefaultTenantID {
+	if id == s.DefaultOrganizationID() {
 		return false, true, nil
 	}
 	var inUse bool
@@ -210,7 +220,7 @@ func (s *PostgresStore) DeleteTenant(id string) (bool, bool, error) {
 
 func (s *PostgresStore) GetPlatformSettings() (PlatformSettings, bool, error) {
 	var item PlatformSettings
-	err := s.db.QueryRow(`select tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,coalesce(public_endpoint,''),created_at,updated_at from platform_settings where tenant_id=$1`, DefaultTenantID).Scan(&item.TenantID, &item.InstanceID, &item.ImageRegistry, &item.AgentNamespace, &item.VeleroVersion, &item.PublicEndpoint, &item.CreatedAt, &item.UpdatedAt)
+	err := s.db.QueryRow(`select tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,coalesce(public_endpoint,''),created_at,updated_at from platform_settings where tenant_id=$1`, s.DefaultOrganizationID()).Scan(&item.TenantID, &item.InstanceID, &item.ImageRegistry, &item.AgentNamespace, &item.VeleroVersion, &item.PublicEndpoint, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PlatformSettings{}, false, nil
 	}
@@ -219,7 +229,7 @@ func (s *PostgresStore) GetPlatformSettings() (PlatformSettings, bool, error) {
 
 func (s *PostgresStore) UpsertPlatformSettings(input PlatformSettingsInput) (PlatformSettings, error) {
 	var item PlatformSettings
-	err := s.db.QueryRow(`insert into platform_settings(tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,public_endpoint) values($1,coalesce(nullif($2,''),md5(random()::text || clock_timestamp()::text)),$3,$4,$5,nullif($6,'')) on conflict(tenant_id) do update set image_registry=excluded.image_registry,agent_namespace=excluded.agent_namespace,velero_version=excluded.velero_version,public_endpoint=excluded.public_endpoint,updated_at=now() returning tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,coalesce(public_endpoint,''),created_at,updated_at`, DefaultTenantID, input.InstanceID, strings.TrimRight(strings.TrimSpace(input.ImageRegistry), "/"), input.AgentNamespace, input.VeleroVersion, strings.TrimRight(strings.TrimSpace(input.PublicEndpoint), "/")).Scan(&item.TenantID, &item.InstanceID, &item.ImageRegistry, &item.AgentNamespace, &item.VeleroVersion, &item.PublicEndpoint, &item.CreatedAt, &item.UpdatedAt)
+	err := s.db.QueryRow(`insert into platform_settings(tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,public_endpoint) values($1,coalesce(nullif($2,''),gen_random_uuid()::text),$3,$4,$5,nullif($6,'')) on conflict(tenant_id) do update set image_registry=excluded.image_registry,agent_namespace=excluded.agent_namespace,velero_version=excluded.velero_version,public_endpoint=excluded.public_endpoint,updated_at=now() returning tenant_id,platform_instance_id,image_registry,agent_namespace,velero_version,coalesce(public_endpoint,''),created_at,updated_at`, s.DefaultOrganizationID(), input.InstanceID, strings.TrimRight(strings.TrimSpace(input.ImageRegistry), "/"), input.AgentNamespace, input.VeleroVersion, strings.TrimRight(strings.TrimSpace(input.PublicEndpoint), "/")).Scan(&item.TenantID, &item.InstanceID, &item.ImageRegistry, &item.AgentNamespace, &item.VeleroVersion, &item.PublicEndpoint, &item.CreatedAt, &item.UpdatedAt)
 	return item, err
 }
 
@@ -236,7 +246,7 @@ func (s *PostgresStore) CreateAuditLog(input AuditLogInput) (AuditLog, error) {
 	if err != nil {
 		return AuditLog{}, err
 	}
-	tenantID := DefaultTenantID
+	tenantID := s.DefaultOrganizationID()
 	if strings.TrimSpace(input.ActorID) != "" {
 		_ = s.db.QueryRow(`select tenant_id from users where id=$1`, input.ActorID).Scan(&tenantID)
 	}
@@ -296,12 +306,57 @@ func firstString(values map[string]any, key, fallback string) string {
 }
 
 func (s *PostgresStore) ensureDefaultTenant(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `select pg_advisory_xact_lock(hashtext('hypercdr-default-organization'))`); err != nil {
+		return err
+	}
+	var tenantID string
+	err = tx.QueryRowContext(ctx, `select tenant_id from platform_organization_identity where singleton`).Scan(&tenantID)
+	if err == nil {
+		s.defaultTenantID = tenantID
+		return tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	generated, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	tenantID = generated.String()
+	_, err = tx.ExecContext(ctx, `
 		insert into resource_scopes (id, name, status)
 		values ($1, 'Admin', 'active')
-		on conflict (id) do nothing
-	`, DefaultTenantID)
-	return err
+	`, tenantID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `insert into platform_organization_identity(singleton,tenant_id) values(true,$1)`, tenantID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.defaultTenantID = tenantID
+	return nil
+}
+
+func (s *PostgresStore) DefaultOrganizationID() string {
+	return s.defaultTenantID
+}
+
+func ReadDefaultOrganizationID(ctx context.Context, reader TenantLicenseReader) (string, error) {
+	var tenantID string
+	err := reader.QueryRowContext(ctx, `select tenant_id from platform_organization_identity where singleton`).Scan(&tenantID)
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) && postgresError.Code == "42P01" {
+		err = reader.QueryRowContext(ctx, `select id from resource_scopes where id=$1`, DefaultTenantID).Scan(&tenantID)
+	}
+	return tenantID, err
 }
 
 func (s *PostgresStore) ensureDefaultAdmin(ctx context.Context) error {
@@ -314,7 +369,7 @@ func (s *PostgresStore) ensureDefaultAdmin(ctx context.Context) error {
 		select $1, $2, $3, $4, 'admin', 'active', true, true, $5, $5
         where not exists(select 1 from users where lower(username)=lower($3))
 		on conflict (tenant_id, username) do nothing
-	`, newID(), DefaultTenantID, DefaultAdminEmail, string(passwordHash), time.Now().UTC())
+	`, newID(), s.DefaultOrganizationID(), DefaultAdminEmail, string(passwordHash), time.Now().UTC())
 	return err
 }
 
@@ -432,7 +487,7 @@ func (s *PostgresStore) ConsumeCommunityMigrationAuthorization(token, targetInst
 		return CommunityMigrationSession{}, errors.New("another community migration is active")
 	}
 	var sourceInstanceID string
-	if err = tx.QueryRow(`select platform_instance_id from platform_settings where tenant_id=$1`, DefaultTenantID).Scan(&sourceInstanceID); err != nil {
+	if err = tx.QueryRow(`select platform_instance_id from platform_settings where tenant_id=$1`, s.DefaultOrganizationID()).Scan(&sourceInstanceID); err != nil {
 		return CommunityMigrationSession{}, err
 	}
 	item := CommunityMigrationSession{ID: newID(), SessionToken: "hcms_" + newID() + newID(), SourceInstanceID: sourceInstanceID, TargetInstanceID: targetInstanceID, ProtocolVersion: protocolVersion, TargetPublicKey: targetPublicKey, State: "prechecking", ExpiresAt: now.Add(ttl), CreatedAt: now, UpdatedAt: now}
@@ -1105,7 +1160,7 @@ func (s *PostgresStore) CreateTag(tenantID, name string) (Tag, error) {
 	var tag Tag
 	now := time.Now().UTC()
 	if tenantID == "" {
-		tenantID = DefaultTenantID
+		tenantID = s.DefaultOrganizationID()
 	}
 	err := s.db.QueryRow(`insert into tags(id,tenant_id,name,created_at,updated_at) values($1,$2,$3,$4,$4) returning id,tenant_id,name,created_at,updated_at`, newID(), tenantID, strings.TrimSpace(name), now).Scan(&tag.ID, &tag.TenantID, &tag.Name, &tag.CreatedAt, &tag.UpdatedAt)
 	return tag, err
@@ -1416,7 +1471,7 @@ func (s *PostgresStore) getCluster(clusterID string) (Cluster, bool, error) {
 
 func (s *PostgresStore) CreateStorageRepository(input StorageRepositoryInput) (StorageRepository, error) {
 	if input.TenantID == "" {
-		input.TenantID = DefaultTenantID
+		input.TenantID = s.DefaultOrganizationID()
 	}
 	input.Region = normalizeStorageRegionValue(input.Region)
 	now := time.Now().UTC()

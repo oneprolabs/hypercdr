@@ -54,6 +54,10 @@ func (plan Plan) PerNode() bool {
 	return plan.ID == "flex-monthly" || plan.ID == "flex-annual"
 }
 
+func (plan Plan) LegacyWorkerBusiness() bool {
+	return plan.ID == "business-monthly" || plan.ID == "business-annual"
+}
+
 func (plan Plan) WithQuantity(quantity int) (Plan, error) {
 	if plan.PerNode() {
 		if quantity < 1 || quantity > 1000000 {

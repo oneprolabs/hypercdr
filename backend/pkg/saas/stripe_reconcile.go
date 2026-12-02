@@ -11,12 +11,13 @@ import (
 )
 
 type stripeSubscription struct {
-	ID       string `json:"id"`
-	Customer string `json:"customer"`
-	Status   string `json:"status"`
-	Live     bool   `json:"livemode"`
-	Cancel   bool   `json:"cancel_at_period_end"`
-	CancelAt int64  `json:"cancel_at"`
+	Metadata map[string]string `json:"metadata"`
+	ID       string            `json:"id"`
+	Customer string            `json:"customer"`
+	Status   string            `json:"status"`
+	Live     bool              `json:"livemode"`
+	Cancel   bool              `json:"cancel_at_period_end"`
+	CancelAt int64             `json:"cancel_at"`
 	Items    struct {
 		Data []struct {
 			Quantity int64 `json:"quantity"`
@@ -86,6 +87,13 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 	if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_id=$1 and customer_id is not null`, tenant).Scan(&customer); err != nil {
 		return err
 	}
+	instance, err := s.billingInstanceID(ctx)
+	if err != nil {
+		return err
+	}
+	if err = s.verifyStripeCustomer(ctx, customer, instance, tenant); err != nil {
+		return err
+	}
 	var list struct {
 		More bool                 `json:"has_more"`
 		Data []stripeSubscription `json:"data"`
@@ -100,6 +108,22 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 	if err != nil {
 		return err
 	}
+	owned := list.Data[:0]
+	for _, subscription := range list.Data {
+		legacy := current != nil && current.SubscriptionID == subscription.ID
+		if !legacy && subscription.Metadata["instance_id"] == "" {
+			legacy, err = s.legacyCheckoutOwnsSubscription(ctx, tenant, customer, subscription.ID, instance)
+			if err != nil {
+				return err
+			}
+		}
+		if stripeMetadataMatches(subscription.Metadata, instance, tenant, legacy) {
+			owned = append(owned, subscription)
+		} else if (current != nil && current.SubscriptionID == subscription.ID) || (subscription.Status != "canceled" && subscription.Status != "incomplete_expired") {
+			return errStripeOwnership
+		}
+	}
+	list.Data = owned
 	var selected *stripeSubscription
 	for index := range list.Data {
 		subscription := &list.Data[index]
@@ -239,7 +263,7 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 		if err = s.stripe.Request(ctx, "GET", "/checkout/sessions/"+url.PathEscape(checkout.session), "", nil, &session); err != nil {
 			return err
 		}
-		if session.Live || session.Customer != customer || session.Reference != tenant {
+		if session.Live || session.Customer != customer || session.Reference != tenant || !stripeMetadataMatches(session.Metadata, instance, tenant, true) {
 			return errors.New("Stripe checkout ownership mismatch")
 		}
 		if session.Status == "complete" || session.Status == "expired" {

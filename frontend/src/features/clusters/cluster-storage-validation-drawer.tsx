@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiGet, apiPost } from '../../api/client';
 import { ResourceCreateDrawer } from '../../components/resource-create-drawer';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
 import { formatLocalDateTime } from '../../lib/date-time';
 
-type StorageClass = { name: string; driver: string; usage: string; namespaces: string[]; businessPVCs: number; systemPVCs: number; prerequisites: string; reason?: string; fingerprint?: string };
-type Result = { storageClass: string; temporaryStorageClass: string; snapshotClass: string; status: string; completedAt: string; fingerprint?: string; error?: string; cleanupError?: string; stages: { name: string; durationMillis: number; error?: string }[] };
-type Task = { id: string; status: string; createdAt: string; errorMessage?: string; payload?: { discoverOnly?: boolean; storageClasses?: string[]; storageValidation?: { classes?: StorageClass[]; results?: Result[] } } };
+type StorageClass = { name: string; driver: string; usage: string; namespaces: string[]; businessPVCs: number; systemPVCs: number; prerequisites: string; reason?: string; fingerprint?: string; sourceFingerprint?: string };
+type Result = { sourceOnly?: boolean; storageClass: string; temporaryStorageClass: string; snapshotClass: string; status: string; completedAt: string; fingerprint?: string; error?: string; cleanupError?: string; stages: { name: string; durationMillis: number; error?: string }[] };
+type Task = { id: string; status: string; createdAt: string; errorMessage?: string; payload?: { sourceOnly?: boolean; discoverOnly?: boolean; storageClasses?: string[]; storageValidation?: { classes?: StorageClass[]; results?: Result[] } } };
 type Response = { tasks: Task[] };
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'cancelled']);
 
@@ -27,7 +27,9 @@ const stageLabels: Record<string, string> = {
   'verify-restored-data': 'Verify restored data', cleanup: 'Clean up test resources',
 };
 
-export function ClusterStorageValidationDrawer({ clusterId, name, onClose }: { clusterId: string; name: string; onClose: () => void }) {
+export type StorageValidationScope = { storageClass: string; namespace: string; pvc: string }[];
+
+export function ClusterStorageValidationDrawer({ clusterId, name, onClose, scope }: { clusterId: string; name: string; onClose: () => void; scope?: StorageValidationScope }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [initialized, setInitialized] = useState(false);
@@ -35,6 +37,7 @@ export function ClusterStorageValidationDrawer({ clusterId, name, onClose }: { c
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [configurationDetail, setConfigurationDetail] = useState<string | null>(null);
+  const initialDiscovery = useRef(false);
   const path = `/api/v1/clusters/${encodeURIComponent(clusterId)}/storage-validation`;
   const refresh = useCallback(async () => {
     const response = await apiGet<Response>(path);
@@ -43,47 +46,74 @@ export function ClusterStorageValidationDrawer({ clusterId, name, onClose }: { c
   useEffect(() => { let disposed = false; void refresh().catch(cause => { if (!disposed) setError(cause instanceof Error ? cause.message : 'Unable to load storage validation.'); }); return () => { disposed = true; }; }, [refresh]);
   const active = tasks.find(task => !terminal.has(task.status));
   useEffect(() => {
+    if (!scope?.length || initialDiscovery.current) return;
+    initialDiscovery.current = true;
+    setBusy(true);
+    void apiGet<Response>(path).then(async response => {
+      if (!response.tasks.some(task => !terminal.has(task.status))) {
+        await apiPost(path, { sourceOnly: true, discoverOnly: true, storageClasses: [] });
+      }
+      await refresh();
+    }).catch(cause => setError(cause instanceof Error ? cause.message : 'Unable to check storage configuration.')).finally(() => setBusy(false));
+  }, [path, refresh, scope]);
+  useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(() => { void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Unable to refresh validation.')); }, 3000);
     return () => window.clearInterval(timer);
   }, [active?.id, refresh]);
-  const classes = tasks.find(task => task.payload?.storageValidation?.classes?.length)?.payload?.storageValidation?.classes || [];
-  useEffect(() => { if (!initialized && classes.length) { setSelected(classes.filter(item => item.businessPVCs > 0 && item.prerequisites === 'configured').map(item => item.name)); setInitialized(true); } }, [classes, initialized]);
+  const inventory = tasks.find(task => task.payload?.storageValidation?.classes?.length)?.payload?.storageValidation?.classes || [];
+  const classes = scope ? inventory.filter(item => scope.some(volume => volume.storageClass === item.name)).map(item => ({ ...item, fingerprint: item.sourceFingerprint })) : inventory;
   const eligibleSelected = selected.filter(name => classes.some(item => item.name === name && item.prerequisites === 'configured'));
   const results = useMemo(() => {
     const latest = new Map<string, Result>();
-    for (const task of tasks) for (const result of task.payload?.storageValidation?.results || []) if (!latest.has(result.storageClass)) latest.set(result.storageClass, result);
+    for (const task of tasks) for (const result of task.payload?.storageValidation?.results || []) if (!!result.sourceOnly === !!scope && !latest.has(result.storageClass)) latest.set(result.storageClass, result);
     return latest;
-  }, [tasks]);
+  }, [tasks, scope]);
+  useEffect(() => {
+    if (!initialized && classes.length) {
+      setSelected(classes.filter(item => {
+        const result = results.get(item.name);
+        const valid = result?.status === 'passed' && !!item.fingerprint && item.fingerprint === result.fingerprint && Date.now() - Date.parse(result.completedAt) <= 86400000;
+        return item.prerequisites === 'configured' && (scope ? !valid : item.businessPVCs > 0);
+      }).map(item => item.name));
+      setInitialized(true);
+    }
+  }, [classes, initialized, results, scope]);
   const submit = async (discoverOnly: boolean) => {
     setBusy(true); setError('');
-    try { if (!discoverOnly && !eligibleSelected.length) return; await apiPost(path, { discoverOnly, storageClasses: discoverOnly ? [] : eligibleSelected }); await refresh(); }
+    try { if (!discoverOnly && !eligibleSelected.length) return; await apiPost(path, { sourceOnly: !!scope, discoverOnly, storageClasses: discoverOnly ? [] : eligibleSelected }); await refresh(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to start storage validation.'); }
     finally { setBusy(false); }
   };
   const columns: HyperTableColumn<StorageClass>[] = [
     { id: 'select', header: '', size: 34, cell: ({ row }) => <input type="checkbox" aria-label={`Select ${row.original.name}`} title={row.original.prerequisites === 'configured' ? 'Select for snapshot and restore testing' : 'Resolve the configuration issue, then refresh storage before testing'} checked={eligibleSelected.includes(row.original.name)} disabled={busy || !!active || row.original.prerequisites !== 'configured'} onChange={event => setSelected(previous => event.target.checked ? [...previous, row.original.name] : previous.filter(value => value !== row.original.name))} /> },
-    { accessorKey: 'name', header: 'Storage class / driver', size: 220, meta: { kind: 'primary' }, cell: ({ row }) => <span className="hbdr-sv-name" title={`${row.original.name}\n${row.original.driver}`}>{row.original.name}<small>{row.original.driver}</small></span> },
-    { id: 'usage', header: 'Current PVCs', size: 170, cell: ({ row }) => <span className="hbdr-sv-nowrap" title={`Current business PVCs: ${row.original.businessPVCs}; system / Agent PVCs: ${row.original.systemPVCs}. Namespaces: ${row.original.namespaces.join(', ') || 'None'}`}>{`${row.original.businessPVCs} business · ${row.original.systemPVCs} system`}</span> },
-    { id: 'prerequisites', header: 'CSI configuration', size: 215, cell: ({ row }) => { const state = configurationState(row.original); const ready = row.original.prerequisites === 'configured'; return <div className="hbdr-sv-config"><span className={`hbdr-sv-state ${ready ? 'is-ready' : 'is-warning'}`}>{ready ? <CheckCircle2 size={13} /> : <CircleAlert size={13} />}{state.label}</span>{!ready && <button type="button" className="hbdr-sv-detail-link" aria-expanded={configurationDetail === row.original.name} onClick={() => { setConfigurationDetail(configurationDetail === row.original.name ? null : row.original.name); setExpanded(null); }}>View reason<ChevronRight size={12} /></button>}</div>; } },
+    { accessorKey: 'name', header: 'Storage class', size: 250, meta: { kind: 'primary' }, cell: ({ row }) => <span className="hbdr-sv-name" title={`${row.original.name}\n${row.original.driver}`}>{row.original.name}<small>{row.original.driver}</small></span> },
+    { id: 'usage', header: scope ? 'Used by' : 'Current PVCs', size: 185, cell: ({ row }) => {
+      if (!scope) return <span className="hbdr-sv-nowrap" title={`Current business PVCs: ${row.original.businessPVCs}; system / Agent PVCs: ${row.original.systemPVCs}. Namespaces: ${row.original.namespaces.join(', ') || 'None'}`}>{`${row.original.businessPVCs} business · ${row.original.systemPVCs} system`}</span>;
+      const volumes = scope.filter(volume => volume.storageClass === row.original.name);
+      const namespaces = [...new Set(volumes.map(volume => volume.namespace))];
+      return <details className="hbdr-sv-usage"><summary>{namespaces.length} namespace{namespaces.length === 1 ? '' : 's'} · {volumes.length} PVC{volumes.length === 1 ? '' : 's'}</summary><ul>{volumes.map(volume => <li key={`${volume.namespace}/${volume.pvc}`}><span>{volume.namespace}</span><small>{volume.pvc}</small></li>)}</ul></details>;
+    } },
+    { id: 'prerequisites', header: 'CSI setup', size: 180, cell: ({ row }) => { const state = configurationState(row.original); const ready = row.original.prerequisites === 'configured'; return <div className="hbdr-sv-config"><span className={`hbdr-sv-state ${ready ? 'is-ready' : 'is-warning'}`}>{ready ? <CheckCircle2 size={13} /> : <CircleAlert size={13} />}{state.label}</span>{!ready && <button type="button" className="hbdr-sv-detail-link" aria-expanded={configurationDetail === row.original.name} onClick={() => { setConfigurationDetail(configurationDetail === row.original.name ? null : row.original.name); setExpanded(null); }}>View reason<ChevronRight size={12} /></button>}</div>; } },
     { id: 'result', header: 'Test result', size: 165, cell: ({ row }) => {
       const result = results.get(row.original.name);
       const stale = result && (!row.original.fingerprint || result.fingerprint !== row.original.fingerprint || Date.now() - Date.parse(result.completedAt) > 86400000);
-      const running = active && !active.payload?.discoverOnly && (active.payload?.storageClasses?.length ? active.payload.storageClasses.includes(row.original.name) : row.original.businessPVCs > 0) && !active.payload?.storageValidation?.results?.some(item => item.storageClass === row.original.name);
+      const running = active && !!active.payload?.sourceOnly === !!scope && !active.payload?.discoverOnly && (active.payload?.storageClasses?.length ? active.payload.storageClasses.includes(row.original.name) : row.original.businessPVCs > 0) && !active.payload?.storageValidation?.results?.some(item => item.storageClass === row.original.name);
       const waitingToStart = active && ['queued', 'dispatched'].includes(active.status);
       const nextClass = classes.find(item => (active?.payload?.storageClasses?.length ? active.payload.storageClasses.includes(item.name) : item.businessPVCs > 0) && !active?.payload?.storageValidation?.results?.some(result => result.storageClass === item.name));
       const label = running ? waitingToStart ? 'Starting…' : nextClass?.name === row.original.name ? 'Testing…' : 'Waiting for turn' : !result ? 'Not tested' : result.status === 'passed' ? 'Passed' : 'Failed';
-      return <div><span className={`hbdr-sv-state ${!running && result?.status === 'passed' ? 'is-ready' : !running && result?.status === 'failed' ? 'is-warning' : ''}`}>{running ? <Loader2 size={13} className="animate-spin" /> : result ? result.status === 'passed' ? <CheckCircle2 size={13} /> : <CircleAlert size={13} /> : <Circle size={13} />}{stale && !running ? `${label} · outdated` : label}</span>{result && <button className="hbdr-sv-detail-link" type="button" aria-expanded={expanded === row.original.name} onClick={() => { setExpanded(expanded === row.original.name ? null : row.original.name); setConfigurationDetail(null); }}>Details{expanded === row.original.name ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>}</div>;
+      return <div className="hbdr-sv-result"><span title={result ? `Last tested: ${formatLocalDateTime(result.completedAt)}` : undefined} className={`hbdr-sv-state ${!running && !stale && result?.status === 'passed' ? 'is-ready' : !running && result?.status === 'failed' ? 'is-warning' : ''}`}>{running ? <Loader2 size={13} className="animate-spin" /> : result ? result.status === 'passed' ? <CheckCircle2 size={13} /> : <CircleAlert size={13} /> : <Circle size={13} />}{stale && !running ? `${label} · outdated` : label}</span>{result && <button className="hbdr-sv-detail-link" type="button" aria-expanded={expanded === row.original.name} onClick={() => { setExpanded(expanded === row.original.name ? null : row.original.name); setConfigurationDetail(null); }}>Details{expanded === row.original.name ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>}</div>;
     } },
   ];
   const detail = expanded ? results.get(expanded) : undefined;
-  return <ResourceCreateDrawer title="Storage validation" kind="cluster" className="hbdr-storage-validation" onClose={onClose} actions={<><button type="button" onClick={onClose}>Close</button><button type="button" title="Refresh storage classes and configuration checks without creating test volumes" disabled={busy || !!active} onClick={() => { void submit(true); }}><RefreshCw size={14} />Refresh storage</button><button type="button" className="is-primary" disabled={busy || !!active || !eligibleSelected.length} onClick={() => { void submit(false); }}><ShieldCheck size={14} />{active && !active.payload?.discoverOnly ? 'Testing…' : `Run test (${eligibleSelected.length})`}</button></>}>
-    <div className="hbdr-sv-intro"><strong>{name}</strong><p>Test CSI snapshot and restore using isolated 1 GiB volumes. Business volumes stay unchanged.</p></div>
-    {classes.length > 0 && <div className="hbdr-sv-scan-meta">Last storage scan: {formatLocalDateTime(tasks.find(task => task.payload?.storageValidation?.classes?.length)?.createdAt)} · Refresh after configuration changes.</div>}
+  return <ResourceCreateDrawer title={scope ? 'Test CSI snapshot capability' : 'Storage validation'} kind="cluster" className={`hbdr-storage-validation ${scope ? 'is-scoped' : ''}`} onClose={onClose} actions={<><button type="button" onClick={onClose}>Close</button><button type="button" className="is-primary" disabled={busy || !!active || !eligibleSelected.length} onClick={() => { void submit(false); }}><ShieldCheck size={14} />{active && !active.payload?.discoverOnly ? 'Testing…' : `Run test (${eligibleSelected.length})`}</button></>}>
+    <div className="hbdr-sv-intro">{!scope && <strong>{name}</strong>}<p>Test snapshot and restore with isolated 1 GiB volumes. Business data stays unchanged.</p></div>
+    <div className="hbdr-sv-toolbar"><span>{classes.length} storage class{classes.length === 1 ? '' : 'es'}<span className="hbdr-sv-toolbar-selection"> · {eligibleSelected.length} selected</span></span><button type="button" className="hbdr-sv-refresh" title="Refresh storage classes and configuration only; no test volumes are created" disabled={busy || !!active || (scope && !scope.length)} onClick={() => { void submit(true); }}><RefreshCw size={13} className={busy || active?.payload?.discoverOnly ? 'animate-spin' : ''} />Refresh</button></div>
     {error && <p role="alert">{error}</p>}
     {active && <p role="status" className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />{['queued', 'dispatched'].includes(active.status) ? 'Preparing storage checks…' : active.payload?.discoverOnly ? 'Checking storage configuration…' : 'Testing selected storage classes one at a time…'}</p>}
     {!active && tasks[0]?.errorMessage && <p role="alert">{tasks[0].errorMessage}</p>}
-    <HyperTable variant="modal" density="compact" columns={columns} data={classes} getRowId={item => item.name} emptyMessage="Refresh storage to list this cluster’s storage classes." />
+    <HyperTable variant="modal" density="compact" pagination={classes.length > 10} columns={columns} data={classes} getRowId={item => item.name} emptyMessage={scope && !scope.length ? 'No PVC storage classes in the selected namespaces. No volume test is needed.' : 'Refresh storage to load storage classes and configuration.'} />
+    <div className="hbdr-sv-footnote">{classes.length > 0 && <span>Updated {formatLocalDateTime(tasks.find(task => task.payload?.storageValidation?.classes?.length)?.createdAt)}</span>}<details className="hbdr-sv-about"><summary>About this test</summary><p>{scope ? 'Tests only storage classes used by the selected namespaces. Snapshot and restore use the same business class, not a dedicated backup class. ' : 'Tests the configured backup storage class mapping. '}Test resources are cleaned up afterwards. Results can be reused for 24 hours if configuration is unchanged. Passing does not guarantee application consistency or fast cloning.</p></details></div>
     {configurationDetail && classes.filter(item => item.name === configurationDetail).map(item => <section className="hbdr-sv-detail" key={item.name}><strong>{item.name} · {configurationState(item).label}</strong><p>{configurationState(item).reason}</p><p className="hbdr-sv-secondary">After fixing the configuration, click Refresh storage. Only classes with ready configuration can be selected for testing.</p>{item.reason && <details><summary>Technical details</summary><p>{item.reason}</p></details>}</section>)}
     {detail && <section className="hbdr-sv-detail"><div className="hbdr-sv-detail-heading"><strong>{detail.storageClass}</strong><span>{formatLocalDateTime(detail.completedAt)}</span></div><dl><div><dt>Snapshot class</dt><dd>{detail.snapshotClass || '—'}</dd></div><div><dt>Temporary volume class</dt><dd>{detail.temporaryStorageClass || '—'}</dd></div></dl>{detail.error && <p role="alert">{detail.error}</p>}{detail.cleanupError && <p role="alert">Cleanup failed: {detail.cleanupError}</p>}<ul>{detail.stages.map(stage => <li key={stage.name}><span>{stage.error ? <CircleAlert size={13} /> : <CheckCircle2 size={13} />}{stageLabels[stage.name] || stage.name}</span><span>{(stage.durationMillis / 1000).toFixed(1)}s</span>{stage.error && <small>{stage.error}</small>}</li>)}</ul><p className="hbdr-sv-secondary">Verifies snapshot creation, volume restore and test-data integrity. Does not certify application consistency, upload performance or fast cloning.</p></section>}
   </ResourceCreateDrawer>;

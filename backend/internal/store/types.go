@@ -42,6 +42,7 @@ func (e *ApplicationAlreadyProtectedError) Error() string {
 // Store composes domain capabilities for the platform router. Consumers that
 // need only one domain should accept the narrower repository interface.
 type Store interface {
+	DefaultOrganizationID() string
 	RestorePointLifecycleRepository
 	ChallengeRepository
 	SchedulerRepository

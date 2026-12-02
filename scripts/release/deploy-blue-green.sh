@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/stripe-config.sh"
 if [[ -r "$SCRIPT_DIR/registry-config.sh" ]]; then
   source "$SCRIPT_DIR/registry-config.sh"
 else
@@ -343,6 +344,9 @@ main() {
   mkdir -p "$INSTALL_DIR"
   acquire_deploy_lock
   load_runtime_env
+  ensure_stripe_config_template "$INSTALL_DIR"
+  export HCDR_STRIPE_CONFIG_FILE="$(stripe_config_container_path "$INSTALL_DIR" "${HCDR_STRIPE_CONFIG_FILE:-}")"
+  set_env_value "$ENV_FILE" HCDR_STRIPE_CONFIG_FILE "$HCDR_STRIPE_CONFIG_FILE"
   sync_auth_challenge_env
   if [[ "${1:-}" == --rollback ]]; then rollback_color; return; fi
   if [[ "${1:-}" == --start-current ]]; then start_current; return; fi

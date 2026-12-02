@@ -13,6 +13,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"hypercdr-platform/platform/backend/internal/migrations"
 )
 
 // New creates a fresh database and cleans it up after the test's stores close.
@@ -56,6 +58,25 @@ func New(t testing.TB) string {
 	q.Set("timezone", "UTC")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func NewLegacy(t testing.TB) string {
+	t.Helper()
+	databaseURL := New(t)
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrations.Run(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `insert into resource_scopes(id,name,status) values('00000000-0000-0000-0000-000000000001','Admin','active'); insert into platform_organization_identity(singleton,tenant_id) values(true,'00000000-0000-0000-0000-000000000001')`); err != nil {
+		t.Fatal(err)
+	}
+	return databaseURL
 }
 
 func validateURL(raw string) (*url.URL, error) {

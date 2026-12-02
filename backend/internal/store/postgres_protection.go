@@ -20,7 +20,7 @@ func (s *PostgresStore) UpdateProtectionPlan(id string, input ProtectionPlanInpu
 
 func (s *PostgresStore) saveProtectionPlan(id string, input ProtectionPlanInput) (ProtectionPlan, error) {
 	if input.TenantID == "" {
-		input.TenantID = DefaultTenantID
+		input.TenantID = s.DefaultOrganizationID()
 	}
 	now := time.Now().UTC()
 	if input.ScopeType == "" {

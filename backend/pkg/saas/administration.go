@@ -73,6 +73,11 @@ func (s *Service) administrationOrganizations(w http.ResponseWriter, r *http.Req
 		respond(w, 201, map[string]string{"id": id})
 		return
 	}
+	defaultID, e := store.ReadDefaultOrganizationID(r.Context(), s.db)
+	if e != nil {
+		internal(w)
+		return
+	}
 	rows, e := s.db.QueryContext(r.Context(), `select t.id,t.name,t.status,coalesce(t.description,''),t.created_at,(select count(*) from users u where u.tenant_id=t.id),(select count(*) from users u where u.tenant_id=t.id and u.is_system_admin),(select count(*) from clusters c where c.tenant_id=t.id),(select count(*) from protection_plans a where a.tenant_id=t.id) from resource_scopes t order by t.created_at,t.id`)
 	if e != nil {
 		internal(w)
@@ -88,7 +93,7 @@ func (s *Service) administrationOrganizations(w http.ResponseWriter, r *http.Req
 			internal(w)
 			return
 		}
-		items = append(items, map[string]any{"id": id, "name": name, "status": status, "description": description, "createdAt": created, "memberCount": members, "platformAdministratorCount": admins, "clusterCount": clusters, "protectedApplicationCount": plans, "systemDefault": id == store.DefaultTenantID})
+		items = append(items, map[string]any{"id": id, "name": name, "status": status, "description": description, "createdAt": created, "memberCount": members, "platformAdministratorCount": admins, "clusterCount": clusters, "protectedApplicationCount": plans, "systemDefault": id == defaultID})
 	}
 	if rows.Err() != nil {
 		internal(w)
@@ -114,7 +119,12 @@ func (s *Service) administrationOrganization(w http.ResponseWriter, r *http.Requ
 		problem(w, 400, "invalid_organization", "Enter a valid name, description and status.")
 		return
 	}
-	if scoped.TenantID == store.DefaultTenantID && in.Status != "active" {
+	defaultID, e := store.ReadDefaultOrganizationID(r.Context(), s.db)
+	if e != nil {
+		internal(w)
+		return
+	}
+	if scoped.TenantID == defaultID && in.Status != "active" {
 		problem(w, 409, "protected_organization", "The system default organization cannot be disabled.")
 		return
 	}

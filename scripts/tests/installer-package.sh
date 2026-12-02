@@ -26,6 +26,7 @@ for script in install-blue-green.sh deploy-blue-green.sh platform-upgrade-runner
   bash -n "$PACKAGE/$script"
 done
 cmp "$ROOT_DIR/backend/internal/registration/csi-upgrade-rbac.sh" "$PACKAGE/upgrade-cluster-csi-rbac.sh"
+cmp "$ROOT_DIR/scripts/release/stripe-config.sh" "$PACKAGE/stripe-config.sh"
 cmp "$WORK/manifest.json" "$PACKAGE/release-manifest.json"
 for service in hypercdr.service hypercdr-upgrade-runner.service; do
   test -s "$PACKAGE/templates/$service"

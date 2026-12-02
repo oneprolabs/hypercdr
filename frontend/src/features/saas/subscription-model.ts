@@ -9,6 +9,14 @@ export type SubscriptionPlan = {
   interval: 'month' | 'year';
 };
 
+export function workerQuotaNotice(usage: { workerNodesOverLimit: boolean; workerTasksBlocked: boolean }, graceEnds = ''): string {
+  if (!usage.workerNodesOverLimit) return '';
+  const restriction = usage.workerTasksBlocked
+    ? 'The 30-day grace period has ended. New Sync, Drill and recovery tasks are restricted.'
+    : `The 30-day grace period${graceEnds ? ` ends ${graceEnds}` : ' is active'}. All tasks remain available until it ends; afterward, new Sync, Drill and recovery tasks will be restricted.`;
+  return `${restriction} Existing recovery points are retained and running tasks are not interrupted.`;
+}
+
 export type SubscriptionSnapshot = {
   provider: string;
   plan: SubscriptionPlan;

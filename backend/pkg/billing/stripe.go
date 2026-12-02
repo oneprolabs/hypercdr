@@ -56,6 +56,8 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 	}
 	values := map[string]string{}
 	allowed := map[string]bool{"HCDR_STRIPE_MODE": true, "HCDR_STRIPE_SECRET_KEY": true, "HCDR_STRIPE_WEBHOOK_SECRET": true, "HCDR_STRIPE_STANDARD_PRICE_ID": true, "HCDR_STRIPE_BUSINESS_PRICE_ID": true}
+	allowed["HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID"] = true
+	allowed["HCDR_STRIPE_FLEX_ANNUAL_PRICE_ID"] = true
 	for _, line := range strings.Split(string(body), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -70,6 +72,15 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 		}
 		values[key] = strings.TrimSpace(value)
 	}
+	empty := true
+	for key, value := range values {
+		if key != "HCDR_STRIPE_MODE" && value != "" {
+			empty = false
+		}
+	}
+	if empty && (values["HCDR_STRIPE_MODE"] == "test" || values["HCDR_STRIPE_MODE"] == "") {
+		return config, nil
+	}
 	if values["HCDR_STRIPE_MODE"] != "test" || !strings.HasPrefix(values["HCDR_STRIPE_SECRET_KEY"], "rk_test_") {
 		return config, errors.New("Stripe sandbox requires test mode and a restricted test key")
 	}
@@ -80,13 +91,34 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 	}
 	for _, plan := range []string{"standard", "business"} {
 		price := values["HCDR_STRIPE_"+strings.ToUpper(plan)+"_PRICE_ID"]
+		if price == "" {
+			continue
+		}
 		if !strings.HasPrefix(price, "price_") || strings.ContainsAny(price, " \t\r\n") {
 			return config, errors.New("Stripe price ID is invalid")
 		}
 		config.Prices[plan] = price
 	}
-	if config.Prices["standard"] == config.Prices["business"] {
+	if config.Prices["standard"] != "" && config.Prices["standard"] == config.Prices["business"] {
 		return config, errors.New("Stripe plans require distinct prices")
+	}
+	for _, interval := range []string{"monthly", "annual"} {
+		price := values["HCDR_STRIPE_FLEX_"+strings.ToUpper(interval)+"_PRICE_ID"]
+		if price == "" {
+			continue
+		}
+		if !strings.HasPrefix(price, "price_") || strings.ContainsAny(price, " \t\r\n") {
+			return config, errors.New("Stripe Flex price ID is invalid")
+		}
+		for _, existing := range config.Prices {
+			if existing == price {
+				return config, errors.New("Stripe plans require distinct prices")
+			}
+		}
+		config.Prices["flex-"+interval] = price
+	}
+	if len(config.Prices) == 0 {
+		return config, errors.New("Stripe sandbox requires at least one configured price")
 	}
 	return config, nil
 }

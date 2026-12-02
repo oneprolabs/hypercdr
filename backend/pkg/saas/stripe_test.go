@@ -29,6 +29,12 @@ type sandboxProvider struct {
 	unavailable          bool
 	start, end           int64
 	lastQuantity         string
+	metadata             map[string]string
+	customerKey          string
+	checkoutKey          string
+	checkoutValues       url.Values
+	subscriptionMetadata map[string]string
+	oldHistory           bool
 }
 
 func (provider *sandboxProvider) ValidatePrices(context.Context, []billing.Plan) error { return nil }
@@ -39,7 +45,11 @@ func (provider *sandboxProvider) Request(ctx context.Context, method, path, key 
 	switch {
 	case path == "/customers":
 		provider.customers++
+		provider.customerKey = key
+		provider.metadata = map[string]string{"instance_id": values.Get("metadata[instance_id]"), "organization_id": values.Get("metadata[organization_id]")}
 		response = map[string]any{"id": "cus_sandbox", "livemode": false}
+	case path == "/customers/cus_sandbox":
+		response = map[string]any{"id": "cus_sandbox", "livemode": false, "metadata": provider.metadata}
 	case path == "/subscriptions":
 		if provider.unavailable {
 			return fmt.Errorf("sandbox provider temporarily unavailable")
@@ -57,9 +67,22 @@ func (provider *sandboxProvider) Request(ctx context.Context, method, path, key 
 			data = append(data, map[string]any{"id": "sub_sandbox", "customer": "cus_sandbox", "status": status, "livemode": false, "cancel_at_period_end": false, "cancel_at": cancelAt, "items": map[string]any{"data": []any{map[string]any{"quantity": 1, "current_period_start": provider.start, "current_period_end": provider.end, "price": map[string]any{"id": "price_standard"}}}}})
 		}
 		response = map[string]any{"data": data, "has_more": false}
+		for _, entry := range data {
+			metadata := provider.metadata
+			if provider.subscriptionMetadata != nil {
+				metadata = provider.subscriptionMetadata
+			}
+			entry.(map[string]any)["metadata"] = metadata
+		}
+		if provider.oldHistory {
+			data = append(data, map[string]any{"id": "sub_old_unlinked", "customer": "cus_sandbox", "status": "canceled"})
+			response = map[string]any{"data": data, "has_more": false}
+		}
 	case path == "/checkout/sessions" || strings.HasPrefix(path, "/checkout/sessions/"):
 		if method == "POST" && path == "/checkout/sessions" {
 			provider.checkouts++
+			provider.checkoutKey = key
+			provider.checkoutValues = values
 			provider.lastQuantity = values.Get("line_items[0][quantity]")
 		}
 		sessionID := fmt.Sprintf("cs_test_sandbox_%d", provider.checkouts)
@@ -77,7 +100,10 @@ func (provider *sandboxProvider) Request(ctx context.Context, method, path, key 
 		if reference == "" {
 			reference = sandboxTenantFromContext(ctx)
 		}
-		response = map[string]any{"id": sessionID, "url": "https://checkout.stripe.com/c/pay/" + sessionID, "customer": "cus_sandbox", "status": status, "client_reference_id": reference, "livemode": false}
+		response = map[string]any{"id": sessionID, "url": "https://checkout.stripe.com/c/pay/" + sessionID, "customer": "cus_sandbox", "status": status, "client_reference_id": reference, "livemode": false, "metadata": provider.metadata}
+		if provider.paid {
+			response.(map[string]any)["subscription"] = "sub_sandbox"
+		}
 	case path == "/invoices":
 		response = map[string]any{"data": []any{map[string]any{"id": "in_sandbox", "customer": "cus_sandbox", "status": "paid", "amount_paid": 10000, "amount_due": 10000, "currency": "usd", "parent": map[string]any{"subscription_details": map[string]any{"subscription": "sub_sandbox"}}, "lines": map[string]any{"has_more": false, "data": []any{map[string]any{"amount": 10000, "quantity": 1, "period": map[string]any{"start": provider.start, "end": provider.end}, "pricing": map[string]any{"price_details": map[string]any{"price": "price_standard"}}}}}}}}
 	case path == "/invoice_payments":
@@ -208,6 +234,13 @@ func TestStripeCheckoutAndReconcile(t *testing.T) {
 
 func TestStripeWebhookDurableDeduplication(t *testing.T) {
 	service, _ := newTestService(t)
+	tenant, err := store.ReadDefaultOrganizationID(context.Background(), service.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.db.Exec(`insert into tenant_stripe_customers(tenant_id,customer_id) values($1,'cus_sandbox')`, tenant); err != nil {
+		t.Fatal(err)
+	}
 	service.stripe = &sandboxProvider{}
 	service.cfg.Stripe.WebhookSecret = "whsec_test"
 	body := `{"id":"evt_sandbox","type":"invoice.paid","livemode":false,"data":{"object":{"customer":"cus_sandbox"}}}`
@@ -248,6 +281,11 @@ func TestStripeWorkerRetriesAndRecoversMissedEvents(t *testing.T) {
 			owner := signup(t, service, mail, "stripe-worker@example.test", "Worker test")
 			provider := &sandboxProvider{paid: true, unavailable: failureFirst, start: time.Now().Add(-time.Minute).Unix(), end: time.Now().Add(time.Hour).Unix()}
 			service.stripe = provider
+			instance, err := service.billingInstanceID(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider.metadata = map[string]string{"instance_id": instance, "organization_id": owner.TenantID}
 			service.cfg.SaaS = true
 			service.cfg.Stripe = billing.StripeConfig{SecretKey: "rk_test_mock", WebhookSecret: "whsec_test", Prices: map[string]string{"standard": "price_standard", "business": "price_business"}}
 			service.cfg.SubscriptionPlans = billing.DefaultPlans()

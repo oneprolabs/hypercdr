@@ -25,6 +25,7 @@ type StorageValidationStage struct {
 }
 
 type StorageValidationResult struct {
+	SourceOnly            bool                     `json:"sourceOnly,omitempty"`
 	StorageClass          string                   `json:"storageClass"`
 	TemporaryStorageClass string                   `json:"temporaryStorageClass"`
 	SnapshotClass         string                   `json:"snapshotClass"`
@@ -39,9 +40,18 @@ type StorageValidationResult struct {
 }
 
 func (r *KubernetesClusterReader) ValidateStorageClass(ctx context.Context, agentNamespace, source, runID, image string) (result StorageValidationResult) {
+	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, false)
+}
+
+func (r *KubernetesClusterReader) ValidateSourceStorageClass(ctx context.Context, agentNamespace, source, runID, image string) StorageValidationResult {
+	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, true)
+}
+
+func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agentNamespace, source, runID, image string, sourceOnly bool) (result StorageValidationResult) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	result = StorageValidationResult{StorageClass: source, TemporaryStorageClass: source, Status: "failed", StartedAt: time.Now().UTC(), Stages: []StorageValidationStage{}}
+	result.SourceOnly = sourceOnly
 	defer func() { result.CompletedAt = time.Now().UTC() }()
 	stage := func(name string, operation func() error) bool {
 		started := time.Now().UTC()
@@ -62,25 +72,27 @@ func (r *KubernetesClusterReader) ValidateStorageClass(ctx context.Context, agen
 		if err != nil {
 			return err
 		}
-		configuration, err := r.clientset.CoreV1().ConfigMaps(agentNamespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		if err == nil {
-			var settings struct {
-				BackupPVC map[string]struct {
-					StorageClass string `json:"storageClass"`
-					ReadOnly     bool   `json:"readOnly"`
-				} `json:"backupPVC"`
+		if !sourceOnly {
+			configuration, err := r.clientset.CoreV1().ConfigMaps(agentNamespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return err
 			}
-			if err := json.Unmarshal([]byte(configuration.Data["node-agent-config.json"]), &settings); err != nil {
-				return fmt.Errorf("invalid node-agent configuration: %w", err)
-			}
-			if mapping, found := settings.BackupPVC[source]; found {
-				if mapping.StorageClass != "" {
-					result.TemporaryStorageClass = mapping.StorageClass
+			if err == nil {
+				var settings struct {
+					BackupPVC map[string]struct {
+						StorageClass string `json:"storageClass"`
+						ReadOnly     bool   `json:"readOnly"`
+					} `json:"backupPVC"`
 				}
-				result.ReadOnly = mapping.ReadOnly
+				if err := json.Unmarshal([]byte(configuration.Data["node-agent-config.json"]), &settings); err != nil {
+					return fmt.Errorf("invalid node-agent configuration: %w", err)
+				}
+				if mapping, found := settings.BackupPVC[source]; found {
+					if mapping.StorageClass != "" {
+						result.TemporaryStorageClass = mapping.StorageClass
+					}
+					result.ReadOnly = mapping.ReadOnly
+				}
 			}
 		}
 		temporary, err := r.clientset.StorageV1().StorageClasses().Get(ctx, result.TemporaryStorageClass, metav1.GetOptions{})
@@ -114,7 +126,7 @@ func (r *KubernetesClusterReader) ValidateStorageClass(ctx context.Context, agen
 			return fmt.Errorf("test requires a Delete snapshot class to avoid retaining test storage")
 		}
 		result.SnapshotClass = snapshot.GetName()
-		result.Fingerprint, err = r.storageValidationFingerprint(ctx, agentNamespace, source)
+		result.Fingerprint, err = r.storageValidationFingerprintForMode(ctx, agentNamespace, source, sourceOnly)
 		return err
 	}) {
 		return

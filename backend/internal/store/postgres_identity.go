@@ -225,7 +225,7 @@ func resetTokenDigest(token string) string { return fmt.Sprintf("%x", sha256.Sum
 func (s *PostgresStore) FindOrCreateGoogleUser(email string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	var u User
-	err := s.db.QueryRow(`select id,tenant_id,email,role,status,coalesce(time_zone,''),theme from users where tenant_id=$1 and email=$2`, DefaultTenantID, email).Scan(&u.ID, &u.TenantID, &u.Email, &u.Role, &u.Status, &u.TimeZone, &u.Theme)
+	err := s.db.QueryRow(`select id,tenant_id,email,role,status,coalesce(time_zone,''),theme from users where tenant_id=$1 and email=$2`, s.DefaultOrganizationID(), email).Scan(&u.ID, &u.TenantID, &u.Email, &u.Role, &u.Status, &u.TimeZone, &u.Theme)
 	if err == nil {
 		return s.GetUserValue(u.ID)
 	}
@@ -233,7 +233,7 @@ func (s *PostgresStore) FindOrCreateGoogleUser(email string) (User, error) {
 		return User{}, err
 	}
 	randomPassword := "google:" + newID() + newID()
-	u, err = s.CreateUser(DefaultTenantID, email, randomPassword)
+	u, err = s.CreateUser(s.DefaultOrganizationID(), email, randomPassword)
 	if err != nil {
 		return User{}, err
 	}

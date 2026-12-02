@@ -16,6 +16,7 @@ HCDR_DOMAIN=hypercdr.com
 HCDR_TLS_DIR=/tmp/tls
 HCDR_HTTPS_PORT=12443
 HCDR_INSTALL_DIR=/srv/hypercdr-custom
+HCDR_STRIPE_CONFIG_FILE=/deploy/secrets/stripe.env
 HCDR_RELEASE_MANIFEST_PATH=/deploy/current-release.json
 HCDR_TLS_CERT_FILE=/tmp/tls.crt
 HCDR_TLS_KEY_FILE=/tmp/tls.key
@@ -66,6 +67,7 @@ for color in blue green; do
   jq -e --arg service "hypercdr-platform-api-${color}" '
     .services[$service] |
     .environment.HCDR_RELEASE_MANIFEST_PATH == "/deploy/current-release.json" and
+    .environment.HCDR_STRIPE_CONFIG_FILE == "/deploy/secrets/stripe.env" and
     any(.volumes[]; .source == "/srv/hypercdr-custom" and .target == "/deploy")
   ' "${RUNTIME_DIR}/compose.json" >/dev/null
 done
