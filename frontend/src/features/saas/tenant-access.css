@@ -189,8 +189,20 @@
 .hc-worker-plans .hc-subscription-plan { gap: 6px; padding: 12px; }
 .hc-worker-plans .hc-subscription-plan { position: relative; }
 .hc-worker-plans footer button { will-change: auto; transform: none; }
+.hc-subscription-page .ee-settings-panel > header > .hc-billing-choice { display: flex; flex-direction: row; gap: 8px; margin: 0; border: 0; overflow: visible; }
+.hc-billing-period { padding: 3px 8px; border: 1px solid var(--hc-border); border-radius: 4px; color: var(--hc-text-3); background: var(--hc-bg); font-size: 11px; }
+.hc-node-adjustment { border: 1px solid var(--hc-border); border-radius: 6px; overflow: hidden; }
+.hc-node-adjustment .hc-plan-config-bar { border: 0; border-radius: 0; margin: 0; gap: 24px; }
+.hc-adjust-input, .hc-adjust-change { display: grid; gap: 6px; min-width: 0; }
+.hc-adjust-input > span, .hc-adjust-change > span { color: var(--hc-text-3); font-size: 11.5px; }
+.hc-adjust-input small, .hc-adjust-change small, .hc-node-adjustment .hc-config-price > small { color: var(--hc-text-3); font-size: 11px; font-weight: 400; }
+.hc-adjust-input input { width: 110px; height: 34px; padding: 4px 8px; border: 1px solid var(--hc-border); border-radius: 4px; background: var(--hc-bg); color: var(--hc-text); font: inherit; font-weight: 600; }
+.hc-adjust-change > strong { font-size: 13px; font-weight: 600; }
+.hc-adjust-explanation { border-top: 1px solid var(--hc-border); padding: 10px 14px; color: var(--hc-text-3); font-size: 11.5px; line-height: 1.5; }
+.hc-adjust-explanation strong { color: var(--hc-text-2); font-weight: 500; }
+.hc-adjust-explanation p { margin: 3px 0 0; }
 .hc-worker-plans .hc-subscription-plan { cursor: pointer; }
-.hc-worker-plans .hc-subscription-plan:has(button:disabled) { cursor: wait; }
+.hc-worker-plans .hc-subscription-plan:has(button:disabled) { cursor: default; }
 .hc-worker-plans .hc-subscription-plan:has(button:focus-visible) { outline: 2px solid var(--hc-accent); outline-offset: 2px; }
 .hc-worker-plans .hc-subscription-plan:has(button:not(:disabled)):hover { border-color: var(--hc-accent); }
 .hc-worker-plans .hc-subscription-plan.is-selected { border-color: var(--hc-accent); background: color-mix(in srgb, var(--hc-accent) 4%, var(--hc-bg)); }

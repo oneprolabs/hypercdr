@@ -27,6 +27,11 @@ export type SubscriptionSnapshot = {
   cancelAtPeriodEnd: boolean;
 };
 
+export function flexConfigurationDefaults(workerNodes: number, subscription: SubscriptionSnapshot | null, commercial: boolean): { nodes: number; interval: 'month' | 'year' } {
+  const current = commercial && subscription?.plan.id.startsWith('flex-') ? subscription : null;
+  return { nodes: Math.max(6, workerNodes, current?.plan.maxClusters ?? 0), interval: current?.plan.interval ?? 'month' };
+}
+
 export function subscriptionStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     active: 'Active', past_due: 'Payment overdue', canceled: 'Canceled', unpaid: 'Unpaid',

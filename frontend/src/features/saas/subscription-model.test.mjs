@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, workerQuotaNotice } from './subscription-model.ts';
+import { flexConfigurationDefaults, formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, workerQuotaNotice } from './subscription-model.ts';
+
+test('Flex configuration preserves paid capacity and billing cycle but ignores expired Free history', () => {
+  const subscription = { plan: { id: 'flex-annual', maxClusters: 40, interval: 'year' } };
+  assert.deepEqual(flexConfigurationDefaults(1, subscription, true), { nodes: 40, interval: 'year' });
+  assert.deepEqual(flexConfigurationDefaults(45, subscription, true), { nodes: 45, interval: 'year' });
+  assert.deepEqual(flexConfigurationDefaults(1, subscription, false), { nodes: 6, interval: 'month' });
+  assert.deepEqual(flexConfigurationDefaults(0, null, false), { nodes: 6, interval: 'month' });
+});
 
 test('worker quota notices distinguish grace from restrictions and preserve recovery points', () => {
   assert.equal(workerQuotaNotice({ workerNodesOverLimit: false, workerTasksBlocked: false }), '');

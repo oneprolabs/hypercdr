@@ -46,6 +46,12 @@ Google 登录校验签名、issuer、audience、有效期、已验证邮箱、st
 
 ## Stripe 支付配置
 
+Flex 付费用户可在订阅页增加节点数，由 Stripe 展示并确认本期补差价；修改原订阅，保留平台变更历史和 Stripe 账单。只有核验付款成功后才增加容量，付款失败时保留原已付费容量。本阶段保持原付款周期，不提供减少节点数或切换付款周期。当前使用不超过 5 个节点时，可申请到期降级 Free；已付费周期内权益不变。「Manage billing」用于账单、支付方式和取消续订。
+
+可选沙箱集成验证：`HCDR_STRIPE_SANDBOX_TEST_CONFIG=/private/path/stripe.env bash scripts/test-backend.sh ./pkg/saas -run TestSubscriptionChangeStripeSandbox -count=1`。只允许测试密钥，使用隔离测试数据库、临时沙箱客户和订阅，结束后清除临时客户和订阅，不修改已安装平台的组织权益。
+
+到期降级生效前，可通过「Resume auto-renewal」确认弹窗撤销取消安排。恢复原订阅的自动续费，不改变节点数或账期，也不立即扣款。Stripe 返回页立即查询订阅状态，随后每秒重试（最多 30 次），核验完成后停止，并在等待时显示确认提示。
+
 Docker 安装及升级会在安装目录自动创建 `secrets/stripe.env`，目录权限为 700、文件权限为 600。模板中的密钥和价格 ID 均为空，空模板表示未启用支付，不影响平台启动。已有文件不会覆盖；旧的 `stripe-sandbox.env` 在目标文件不存在时无损迁移，并更新默认读取路径。显式自定义路径继续保留。
 
 管理员填写 `HCDR_STRIPE_SECRET_KEY`、`HCDR_STRIPE_WEBHOOK_SECRET` 和 Flex 月付/年付 Price ID 后，重启 API 以读取文件。首次设置或修改 Compose 的配置路径时需要重建 API 容器。不要将文件加入 Git、镜像、安装包或日志。

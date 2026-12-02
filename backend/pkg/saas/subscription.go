@@ -184,6 +184,20 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 			billingProblem(w, err)
 			return
 		}
+		if r.ContentLength != 0 {
+			var input struct {
+				Action   string `json:"action"`
+				Quantity int    `json:"quantity"`
+			}
+			if !decode(r, &input) {
+				problem(w, 400, "invalid_request", "Select a billing action.")
+				return
+			}
+			if input.Action != "" {
+				s.subscriptionChangePortal(w, r, principal, customer, instance, input.Action, input.Quantity)
+				return
+			}
+		}
 		err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where singleton`).Scan(&config.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-sandbox-portal-config-"+instance+"-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strconv"
 	"time"
 
 	"hypercdr-platform/platform/backend/internal/store"
@@ -11,18 +12,20 @@ import (
 )
 
 type stripeSubscription struct {
-	Metadata map[string]string `json:"metadata"`
-	ID       string            `json:"id"`
-	Customer string            `json:"customer"`
-	Status   string            `json:"status"`
-	Live     bool              `json:"livemode"`
-	Cancel   bool              `json:"cancel_at_period_end"`
-	CancelAt int64             `json:"cancel_at"`
-	Items    struct {
+	LatestInvoice string            `json:"latest_invoice"`
+	Metadata      map[string]string `json:"metadata"`
+	ID            string            `json:"id"`
+	Customer      string            `json:"customer"`
+	Status        string            `json:"status"`
+	Live          bool              `json:"livemode"`
+	Cancel        bool              `json:"cancel_at_period_end"`
+	CancelAt      int64             `json:"cancel_at"`
+	Items         struct {
 		Data []struct {
-			Quantity int64 `json:"quantity"`
-			Start    int64 `json:"current_period_start"`
-			End      int64 `json:"current_period_end"`
+			ID       string `json:"id"`
+			Quantity int64  `json:"quantity"`
+			Start    int64  `json:"current_period_start"`
+			End      int64  `json:"current_period_end"`
 			Price    struct {
 				ID string `json:"id"`
 			} `json:"price"`
@@ -31,6 +34,7 @@ type stripeSubscription struct {
 }
 
 type stripeInvoice struct {
+	Reason     string `json:"billing_reason"`
 	ID         string `json:"id"`
 	Customer   string `json:"customer"`
 	Status     string `json:"status"`
@@ -83,6 +87,11 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 		return err
 	}
 	defer unlock()
+	return s.reconcileStripeLocked(ctx, tenant)
+}
+
+func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) error {
+	var err error
 	var customer string
 	if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_id=$1 and customer_id is not null`, tenant).Scan(&customer); err != nil {
 		return err
@@ -202,8 +211,11 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 			More bool            `json:"has_more"`
 			Data []stripeInvoice `json:"data"`
 		}
-		if err = s.stripe.Request(ctx, "GET", "/invoices", "", url.Values{"customer": {customer}, "subscription": {selected.ID}, "status": {"paid"}, "limit": {"20"}}, &invoices); err != nil {
+		if err = s.stripe.Request(ctx, "GET", "/invoices", "", url.Values{"customer": {customer}, "subscription": {selected.ID}, "status": {"paid"}, "limit": {"100"}, "created[gte]": {strconv.FormatInt(item.Start-60, 10)}}, &invoices); err != nil {
 			return err
+		}
+		if invoices.More {
+			return errors.New("current-period invoice history requires review; existing entitlement retained")
 		}
 		var paidUntil *time.Time
 		for _, invoice := range invoices.Data {
@@ -221,6 +233,16 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 				}
 				break
 			}
+		}
+		verifiedCapacity := 0
+		if paidUntil == nil && plan.PerNode() {
+			paidUntil, verifiedCapacity, err = s.paidNodeIncreaseChain(ctx, invoices.Data, *selected, plan, item.Price.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if paidUntil == nil && current != nil && current.SubscriptionID == selected.ID && current.PaidUntil != nil && current.PaidUntil.After(time.Now()) && current.Plan.ID == plan.ID && current.Plan.MaxClusters < plan.MaxClusters && verifiedCapacity >= current.Plan.MaxClusters {
+			return errors.New("node increase is awaiting verified payment; existing paid capacity retained")
 		}
 		revision := int64(1)
 		if current != nil {
