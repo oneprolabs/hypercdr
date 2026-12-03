@@ -1,9 +1,53 @@
 package httpserver
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+func TestCCEInstallerKubernetesVersionAlignment(t *testing.T) {
+	for _, scenario := range []struct {
+		name, server, client, download string
+		rejected                       bool
+	}{
+		{"aligned 136", "v1.36.2-r0-36.0.13.6", "v1.36.0", "", false},
+		{"vendor suffix", "v1.36.2-r0-36.0.13.6", "v1.35.0", "v1.36.2", false},
+		{"existing 135", "v1.35.3", "v1.35.0", "", false},
+		{"future version", "v1.37.0", "v1.37.0", "", true},
+		{"old version", "v1.26.9", "v1.26.9", "", true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			script := `set -euo pipefail
+source installers/huaweicloud-cce.sh
+fail() { echo "$*" >&2; exit 1; }
+log_ok() { :; }
+log_info() { :; }
+kubectl() {
+  if [[ "$*" == *--client* ]]; then
+    printf '{"clientVersion":{"gitVersion":"%s"}}\n' "$CLIENT"
+  else
+    printf '{"serverVersion":{"gitVersion":"%s"}}\n' "$SERVER"
+  fi
+}
+provider_huaweicloud_cce_download_kubectl() { printf 'download=%s\n' "$1"; }
+SERVER="$1"
+CLIENT="$2"
+provider_huaweicloud_cce_align_kubectl_version
+`
+			output, err := exec.Command("bash", "-c", script, "test", scenario.server, scenario.client).CombinedOutput()
+			if (err != nil) != scenario.rejected {
+				t.Fatalf("unexpected result: %v: %s", err, output)
+			}
+			if scenario.download != "" && !strings.Contains(string(output), "download="+scenario.download+"\n") {
+				t.Fatalf("wrong kubectl download version: %s", output)
+			}
+			if scenario.download == "" && strings.Contains(string(output), "download=") {
+				t.Fatalf("unexpected kubectl download: %s", output)
+			}
+		})
+	}
+}
 
 func TestInstallerProviderModulesExposeContractWithoutNativeCCELeakage(t *testing.T) {
 	modules, err := assembledInstallerModules()

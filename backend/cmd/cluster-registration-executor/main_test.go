@@ -293,12 +293,12 @@ func TestSchedulableCapacityExcludesUnreadyAndCordonNodes(t *testing.T) {
 }
 
 func TestValidateKubernetesVersionUsesQualifiedRange(t *testing.T) {
-	for _, version := range []string{"v1.27.0", "v1.35.3", "1.33.7-cce"} {
+	for _, version := range []string{"v1.27.0", "v1.35.3", "1.33.7-cce", "v1.36.0", "v1.36.2-r0-36.0.13.6"} {
 		if err := validateKubernetesVersion(version); err != nil {
 			t.Fatalf("expected %s to be supported: %v", version, err)
 		}
 	}
-	for _, version := range []string{"v1.26.9", "v1.36.0", "v2.0.0", "unknown"} {
+	for _, version := range []string{"v1.26.9", "v1.37.0", "v2.0.0", "unknown"} {
 		if err := validateKubernetesVersion(version); err == nil {
 			t.Fatalf("expected %s to be rejected", version)
 		}

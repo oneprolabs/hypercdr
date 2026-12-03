@@ -60,7 +60,10 @@ provider_huaweicloud_cce_align_kubectl_version() {
   server_version="$(kubectl version -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | tail -n1 | cut -d'"' -f4)"
   [[ "$server_version" =~ ^v([0-9]+)\.([0-9]+)\. ]] || fail "Unable to determine the CCE Kubernetes server version."
   server_major="${BASH_REMATCH[1]}"; server_minor_number="${BASH_REMATCH[2]}"
-  [[ "$server_major" == "1" && "$server_minor_number" -ge 27 && "$server_minor_number" -le 35 ]] || fail "CCE Kubernetes ${server_version} is outside the qualified range v1.27-v1.35."
+  [[ "$server_major" == "1" && "$server_minor_number" -ge 27 && "$server_minor_number" -le 36 ]] || fail "CCE Kubernetes ${server_version} is outside the allowed registration range v1.27-v1.36."
+  if [[ "$server_minor_number" == "36" ]]; then
+    log_info "CCE Kubernetes v1.36 registration is enabled for compatibility testing; validate CSI backup and restore before production use."
+  fi
   server_minor="v${server_major}.${server_minor_number}"
   client_version="$(kubectl version --client -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | head -n1 | cut -d'"' -f4)"
   client_minor="$(sed -E 's/^(v[0-9]+\.[0-9]+).*/\1/' <<<"$client_version")"
@@ -68,7 +71,7 @@ provider_huaweicloud_cce_align_kubectl_version() {
     # Kubernetes publishes every patch release at a stable, immutable URL.  Do
     # not rely on the undocumented stable-vX.Y alias; CCE may run a patch that
     # has no such alias.  The API's full server version is the source of truth.
-    compatible="$server_version"
+    compatible="$(sed -E 's/^(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/' <<<"$server_version")"
     provider_huaweicloud_cce_download_kubectl "$compatible"
   fi
   log_ok "kubectl client is aligned with CCE Kubernetes ${server_minor}"

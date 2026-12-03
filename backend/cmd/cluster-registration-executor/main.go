@@ -41,7 +41,7 @@ const (
 	minimumRegistrationMilliCPU       = int64(500)
 	minimumRegistrationMemoryBytes    = int64(512 * 1024 * 1024)
 	minimumSupportedKubernetesMinor   = 27
-	maximumSupportedKubernetesMinor   = 35
+	maximumSupportedKubernetesMinor   = 36
 )
 
 type kubectlRunner interface {
@@ -719,7 +719,7 @@ func validateKubernetesVersion(value string) error {
 	major, _ := strconv.Atoi(match[1])
 	minor, _ := strconv.Atoi(match[2])
 	if major != 1 || minor < minimumSupportedKubernetesMinor || minor > maximumSupportedKubernetesMinor {
-		return fmt.Errorf("Kubernetes %s is outside the qualified range v1.%d-v1.%d; use command-based registration only after compatibility qualification", value, minimumSupportedKubernetesMinor, maximumSupportedKubernetesMinor)
+		return fmt.Errorf("Kubernetes %s is outside the allowed registration range v1.%d-v1.%d; compatibility validation is required before enabling additional versions", value, minimumSupportedKubernetesMinor, maximumSupportedKubernetesMinor)
 	}
 	return nil
 }
