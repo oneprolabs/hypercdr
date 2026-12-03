@@ -28,6 +28,11 @@ func TestVolumeProgressIncludesSourceAndStartTimestamp(t *testing.T) {
 	if progress.Volume != "claim-a" || progress.Namespace != "demo" {
 		t.Fatalf("unexpected upload source: %#v", progress)
 	}
+	item.Object["spec"] = map[string]any{"sourceNamespace": "original", "targetVolume": map[string]any{"pvc": "postgres-data", "namespace": "restored"}}
+	progress = volumeProgressFromItem("DataDownload", item)
+	if progress.Volume != "postgres-data" || progress.Namespace != "restored" || progress.Pod != "pvb-a" {
+		t.Fatalf("unexpected download target: %#v", progress)
+	}
 }
 
 func TestRestoreVolumeProgressObservesEmptyPhaseDuringGracePeriod(t *testing.T) {

@@ -19,6 +19,7 @@ type sessionHub struct {
 	sessions                map[string]*websocket.Conn
 	capacity                map[string]bool
 	forceCleanup            map[string]bool
+	recoveryOwnership       map[string]bool
 	taskAbort               map[string]bool
 	consistency             map[string]map[string]bool
 	snapshotBackup          map[string]bool
@@ -36,6 +37,7 @@ func (h *sessionHub) set(clusterID string, conn *websocket.Conn) {
 	h.sessions[clusterID] = conn
 	delete(h.capacity, clusterID)
 	delete(h.forceCleanup, clusterID)
+	delete(h.recoveryOwnership, clusterID)
 	delete(h.taskAbort, clusterID)
 	delete(h.consistency, clusterID)
 	delete(h.snapshotBackup, clusterID)
@@ -170,6 +172,23 @@ func (h *sessionHub) setForceCleanupSupport(clusterID string, conn *websocket.Co
 	}
 }
 
+func (h *sessionHub) setRecoveryOwnershipSupport(clusterID string, conn *websocket.Conn, supported bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[clusterID] == conn {
+		if h.recoveryOwnership == nil {
+			h.recoveryOwnership = map[string]bool{}
+		}
+		h.recoveryOwnership[clusterID] = supported
+	}
+}
+
+func (h *sessionHub) supportsRecoveryOwnership(clusterID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.sessions[clusterID] != nil && h.recoveryOwnership[clusterID]
+}
+
 func (h *sessionHub) supportsForceCleanup(clusterID string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -197,6 +216,7 @@ func (h *sessionHub) remove(clusterID string, conn *websocket.Conn) {
 		delete(h.sessions, clusterID)
 		delete(h.capacity, clusterID)
 		delete(h.forceCleanup, clusterID)
+		delete(h.recoveryOwnership, clusterID)
 		delete(h.taskAbort, clusterID)
 		delete(h.consistency, clusterID)
 		delete(h.snapshotBackup, clusterID)
@@ -226,6 +246,7 @@ func (h *sessionHub) close(clusterID string) {
 		delete(h.sessions, clusterID)
 		delete(h.capacity, clusterID)
 		delete(h.forceCleanup, clusterID)
+		delete(h.recoveryOwnership, clusterID)
 		delete(h.taskAbort, clusterID)
 		delete(h.consistency, clusterID)
 	}

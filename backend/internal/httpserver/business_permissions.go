@@ -48,6 +48,8 @@ func businessPermission(method, path string) string {
 		}
 		if len(parts) == 3 {
 			switch parts[2] {
+			case "takeover-confirmation", "retire-takeover":
+				return "recovery.execute"
 			case "cancel", "retry", "cleanup-drill":
 				return "task-operation"
 			case "abort":
@@ -114,6 +116,9 @@ func (r *Router) authorizeBusinessRequest(w http.ResponseWriter, req *http.Reque
 		operation := taskOperationPermission(task.Type)
 		if task.Type == "protection-cleanup" && task.Payload["cleanupMode"] == "drill" {
 			operation = "drill.execute"
+		}
+		if task.Type == "protection-cleanup" && task.Payload["cleanupMode"] == "takeover" {
+			operation = "recovery.execute"
 		}
 		if permission == "task-operation" || hasBusinessPermission(user, permission) {
 			permission = operation

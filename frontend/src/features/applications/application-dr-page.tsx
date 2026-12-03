@@ -1,4 +1,6 @@
 import { useDrTaskEvents } from './use-dr-task-events';
+import { takeoverPresentation } from '../recovery/takeover-lifecycle-model';
+import { isDRInternalNamespace } from './dr-namespace-visibility';
 import { recoveryNamespaceMappings } from '../../lib/drill-wizard';
 import { getRestorePointContents } from '../../api/restore-points';
 import { RecoveryTaskContext } from '../recovery/recovery-task-context';
@@ -99,7 +101,8 @@ export default function ApplicationDrPage(props: {
   liveRestorePoints: ApiRestorePointView[];
   platformTasks: ApiTask[];
 }) {
-  const { apps, clusters, currentCluster, storage, policies, protectionPlans, setProtectionPlans, tags, stage, setStage, currentClusterId, updateAppTags, openStorage, openClusters, openPolicies, toast, refreshPlatformData, loadApplicationRecoveryData, liveAppTasks, setLiveAppTasks, liveRecoveryTasks, setLiveRecoveryTasks, liveRestorePoints } = props;
+  const { apps: inventoryApps, clusters, currentCluster, storage, policies, protectionPlans, setProtectionPlans, tags, stage, setStage, currentClusterId, updateAppTags, openStorage, openClusters, openPolicies, toast, refreshPlatformData, loadApplicationRecoveryData, liveAppTasks, setLiveAppTasks, liveRecoveryTasks, setLiveRecoveryTasks, liveRestorePoints } = props;
+  const apps = useMemo(() => inventoryApps.filter(app => !isDRInternalNamespace(app, clusters, currentCluster)), [inventoryApps, clusters, currentCluster]);
   const [platformTasks, setPlatformTasks] = useState<ApiTask[]>([]);
   const canManageSync = useBusinessPermission('sync.manage');
   const canExecuteDrill = useBusinessPermission('drill.execute');
@@ -704,11 +707,7 @@ export default function ApplicationDrPage(props: {
   const drSupportForApp = (app: AppItem): DRSupportSummary | undefined => app.resourceSummary?.drSupport;
   const drSupportStatus = (app: AppItem): string => (drSupportForApp(app)?.status || '').toLowerCase();
   const isDRSupportUnknown = (app: AppItem): boolean => unitMembers(app).some(member => !drSupportStatus(member));
-  const isAgentNamespace = (app: AppItem): boolean => unitMembers(app).some(member => {
-    const cluster = clusters.find(item => item.id === (member.clusterId || currentClusterId)) || currentCluster;
-    const reservedNamespace = cluster?.clusterType === 'openshift' ? 'openshift-adp' : 'hypercdr-agent';
-    return (member.namespace || member.name) === reservedNamespace;
-  });
+  const isAgentNamespace = (app: AppItem): boolean => unitMembers(app).some(member => isDRInternalNamespace(member, clusters, currentCluster));
   const isDRUnsupported = (app: AppItem): boolean => isAgentNamespace(app) || unitMembers(app).some(member => drSupportStatus(member) === 'unsupported');
   const formatUnsupportedStorageSummary = (support: DRSupportSummary): string => {
     const checks = (support.checks || []).filter(check => (check.status || '').toLowerCase() === 'unsupported');
@@ -1857,6 +1856,7 @@ export default function ApplicationDrPage(props: {
         [immediateTask.id]: prev[immediateTask.id] || [],
       }));
       setRestoreAction(null);
+      if (action.mode === 'takeover') setSyncTaskDetail({ app: action.app, task: immediateTask });
       toast(submittedMessage);
       void refreshPlatformData();
     } catch (error) {
@@ -1870,14 +1870,16 @@ export default function ApplicationDrPage(props: {
     detail,
     progress,
     onDetails,
+    waiting = false,
   }: {
     stage: string;
     detail: string;
     progress?: number;
+    waiting?: boolean;
     onDetails: (event: React.MouseEvent<HTMLButtonElement>) => void;
   }) => (
-    <button type="button" className="hbdr-task-status-summary is-progress hbdr-task-status-clickable" aria-label={`View task details: ${stage}`} onClick={onDetails}>
-      <strong className="hbdr-task-status-stage" title={stage}><i className="hbdr-task-status-running" aria-hidden="true" />{stage}</strong>
+    <button type="button" className={`hbdr-task-status-summary is-progress hbdr-task-status-clickable${waiting ? ' hbdr-takeover-handover-status' : ''}`} aria-label={`View task details: ${stage}`} onClick={onDetails}>
+      <strong className="hbdr-task-status-stage" title={stage}>{waiting ? <Clock size={12} aria-hidden="true" /> : <i className="hbdr-task-status-running" aria-hidden="true" />}{stage}</strong>
       <span className="hbdr-task-status-detail" title={detail}>
         {progress !== undefined && <i className="hbdr-task-status-inline-track"><b style={{ width: `${progress}%` }} /></i>}
         <em>{progress !== undefined ? `${formatPercent(progress)}% · ${detail}` : detail}</em>
@@ -1971,6 +1973,16 @@ export default function ApplicationDrPage(props: {
     const task = recoveryTaskForUnit(app);
     if (!task) return <span className="hbdr-dr-task-neutral">No recovery task</span>;
 
+    const takeover = takeoverPresentation(task);
+    if (takeover?.state === 'awaiting_confirmation') {
+      return renderTaskStatusCell({
+        stage: 'Business handover',
+        detail: 'Awaiting manual confirmation',
+        waiting: true,
+        onDetails: event => { event.stopPropagation(); setSyncTaskDetail({ app, task }); },
+      });
+    }
+
     const actionText = recoveryActionText(task.type);
     const targetNamespace = recoveryNamespaces(task, 'target').join(', ') || app.namespace || app.name;
     const targetClusterId = String(task.clusterId || task.payload?.targetClusterId || '');
@@ -1996,8 +2008,8 @@ export default function ApplicationDrPage(props: {
       const completedTitle = recoveryCompletedTargetTitle(restorePointLabel, task.completedAt, targetClusterName, targetNamespace, actionText.complete);
       const targetLabel = recoveryCompletedTargetLabel(targetClusterName, targetNamespace);
       return (
-        <button type="button" className="hbdr-recovery-task-complete hbdr-task-status-clickable" aria-label="View recovery process" onPointerDown={event => { event.stopPropagation(); setSyncTaskDetail({ app, task }); }} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-          <strong title={completedTitle}>[{restorePointLabel}] {task.type === 'drill' ? 'drilled' : actionText.complete.toLowerCase()}</strong>
+        <button type="button" className={`hbdr-recovery-task-complete hbdr-task-status-clickable${takeover ? ` hbdr-takeover-status is-${takeover.tone}` : ''}`} aria-label="View recovery process" onPointerDown={event => { event.stopPropagation(); setSyncTaskDetail({ app, task }); }} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+          <strong title={takeover ? takeover.detail : completedTitle}>[{restorePointLabel}] {takeover ? takeover.label : task.type === 'drill' ? 'drilled' : actionText.complete.toLowerCase()}</strong>
           <em title={completedTitle}>{targetLabel}</em>
         </button>
       );
@@ -3174,7 +3186,7 @@ export default function ApplicationDrPage(props: {
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSyncTaskDetail(null)} className="absolute inset-0 bg-slate-900/15" />
             <motion.aside initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 34 }} transition={{ duration: 0.18, ease: 'easeOut' }} className="hbdr-filter-drawer hbdr-dr-task-log-drawer" role="dialog" aria-modal="true" aria-labelledby="dr-config-error-title">
               <div className="hbdr-filter-drawer-head">
-                <div><strong id="dr-config-error-title">{syncTaskDetail.task.type === 'storage-sync' ? 'DR Configuration Details' : ['drill', 'restore', 'takeover'].includes(syncTaskDetail.task.type) ? 'Recovery Details' : 'Sync Details'}</strong><span>{syncTaskDetail.app.name} · {syncTaskDetail.task.id}</span></div>
+                <div><strong id="dr-config-error-title">{syncTaskDetail.task.type === 'storage-sync' ? 'DR Configuration Details' : syncTaskDetail.task.type === 'drill' ? 'Drill Details' : syncTaskDetail.task.type === 'takeover' ? 'Takeover Details' : syncTaskDetail.task.type === 'backup' ? 'Sync Details' : 'Task Details'}</strong><span>Plan: {unitNamespaces(syncTaskDetail.app).join(', ') || 'Unavailable'}</span></div>
                 <button type="button" onClick={() => setSyncTaskDetail(null)} aria-label="Close task details"><X size={18} /></button>
               </div>
               <div className="hbdr-filter-drawer-body">
@@ -3189,7 +3201,10 @@ export default function ApplicationDrPage(props: {
                   {taskDetailLoadError && <p className="hbdr-task-detail-empty" role="alert">Unable to refresh details. Showing the last available information.</p>}
                   {taskDetailLoading && events.length === 0 && <p className="hbdr-task-detail-empty" role="status">Loading task events…</p>}
                   {isActiveTaskStatus(syncTaskDetail.task.status) && progressIsStale(syncTaskDetail.task, clusters.find(cluster => cluster.id === syncTaskDetail.task.clusterId)) && <p className="hbdr-task-detail-empty" role="status">{progressFreshnessDetail(syncTaskDetail.task, clusters.find(cluster => cluster.id === syncTaskDetail.task.clusterId), '')}</p>}
-                  <TaskProcessTimeline task={syncTaskDetail.task} events={events} />
+                  <TaskProcessTimeline task={syncTaskDetail.task} events={events} onTaskChange={latest => {
+                    setRefreshedDrTasks(previous => ({ ...previous, [latest.id]: preferTaskSnapshot(previous[latest.id], latest) }));
+                    updateSyncTaskDetail(previous => previous?.task.id === latest.id ? { ...previous, task: preferTaskSnapshot(previous.task, latest) } : previous);
+                  }} />
                   {showError && <TaskErrorDetailBlock failure={failure} details={details} />}
                   <TaskFinalResult task={syncTaskDetail.task} events={events} />
                 </div>

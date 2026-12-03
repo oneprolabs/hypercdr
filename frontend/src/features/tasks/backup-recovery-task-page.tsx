@@ -2,7 +2,7 @@ import PageTitleBar from '../../components/page-title-bar';
 import { RecoveryTaskContext } from '../recovery/recovery-task-context';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, Archive, ArrowDown, CheckCircle2, ChevronDown, Clock, DatabaseBackup, Eye, Filter, HardDrive, History, MoreVertical, Play, RefreshCw, Search, Server, X, Zap } from 'lucide-react';
+import { AlertCircle, Archive, ArrowDown, CheckCircle2, ChevronDown, Clock, DatabaseBackup, Eye, Filter, HardDrive, History, MoreVertical, Play, RefreshCw, Search, Server, ShieldCheck, X, Zap } from 'lucide-react';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
 import { SearchBar } from '../../components/search-bar';
 import ListToolbarControls from '../../components/list-toolbar-controls';
@@ -15,6 +15,7 @@ import type { Cluster } from '../clusters/types';
 import type { ApiCluster, ApiStorageRepo } from '../recovery/platform-types';
 import { listItems, type ApiApplication, type ApiList, type ApiRestorePoint, type ApiTask, type ApiTaskEvent } from '../recovery/types';
 import { isActiveTaskStatus, isFailedStatus, isSucceededStatus, taskHasWarning } from '../recovery/task-status';
+import { takeoverPresentation } from '../recovery/takeover-lifecycle-model';
 import {
   TaskErrorDetailBlock, TaskErrorStatus, TaskFinalResult, TaskProcessTimeline,
   eventRestoreResultErrors, formatBytes, formatPercent, taskDetailLabel,
@@ -345,6 +346,11 @@ export default function BackupRecoveryTaskPage({
   ], taskToolbarColumns, visibleColumns);
 
   const renderTaskStatus = (row: Row) => {
+	const takeover = takeoverPresentation(row.task);
+	if (takeover) {
+      const Icon = takeover.state === 'awaiting_confirmation' ? Clock : ShieldCheck;
+      return <span className={`hbdr-task-ledger-status is-${takeover.tone}`} title={takeover.detail}><Icon size={14} aria-hidden="true" />{takeover.label}</span>;
+    }
     const tone = isSucceededStatus(row.status) ? 'ok' : isFailedStatus(row.status) ? 'fail' : isActiveTaskStatus(row.status) ? 'running' : 'muted';
     const StatusIcon = tone === 'ok' ? CheckCircle2 : tone === 'fail' ? AlertCircle : tone === 'running' ? RefreshCw : Clock;
     const title = isFailedStatus(row.status)
@@ -504,7 +510,7 @@ export default function BackupRecoveryTaskPage({
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-[0.16em] text-blue-600">Backup &amp; Recovery</p>
                   <h3 id="backup-task-detail-title" className="mt-1 flex items-center gap-2 text-lg font-black text-slate-950">
-                    <History size={18} /> Task Details
+                    <History size={18} /> {selectedRow.task.type === 'takeover' ? 'Takeover Details' : selectedRow.task.type === 'drill' ? 'Drill Details' : 'Task Details'}
                   </h3>
                   <p className="mt-1 text-xs font-semibold text-slate-500">{selectedRow.operation} / {selectedRow.namespace}</p>
                 </div>
@@ -525,6 +531,7 @@ export default function BackupRecoveryTaskPage({
               </div>
 
               <RecoveryTaskContext task={selectedRow.task} point={selectedRow.point} clusters={clusters} events={selectedTaskEvents} />
+			  {selectedRow.task.type === 'takeover' && <><TaskProcessTimeline task={selectedRow.task} events={selectedTaskEvents} onTaskChange={latest => setTasks(previous => previous.map(task => task.id === latest.id ? preferTaskSnapshot(task, latest) : task))} /><TaskFinalResult task={selectedRow.task} events={selectedTaskEvents} /></>}
               <div className="hbdr-task-detail-grid">
                 <Info label="Cluster" value={selectedRow.cluster} />
                 <Info label="Repository" value={selectedRow.repository} />

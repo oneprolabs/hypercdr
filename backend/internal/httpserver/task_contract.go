@@ -22,11 +22,18 @@ type backupTaskResponse struct {
 	Reused  any          `json:"reused,omitempty"`
 }
 type drillCleanupRequest struct {
-	Namespaces []string `json:"namespaces,omitempty"`
+	Namespaces           []string `json:"namespaces,omitempty"`
+	ConfirmNamespaces    []string `json:"confirmNamespaces,omitempty"`
+	BusinessMoved        bool     `json:"businessMoved,omitempty"`
+	TrafficRemoved       bool     `json:"trafficRemoved,omitempty"`
+	DataLossAcknowledged bool     `json:"dataLossAcknowledged,omitempty"`
 }
 
 func taskPayloadContract(pattern string) (payloadContract, int, bool) {
 	contracts := map[string]payloadContract{
+		"POST /api/v1/tasks/{id}/retire-takeover":           {Request: reflect.TypeFor[drillCleanupRequest](), Response: reflect.TypeFor[taskActionResponse]()},
+		"GET /api/v1/tasks/{id}/takeover-confirmation":      {Response: reflect.TypeFor[takeoverConfirmationResponse]()},
+		"POST /api/v1/tasks/{id}/takeover-confirmation":     {Request: reflect.TypeFor[takeoverConfirmationRequest](), Response: reflect.TypeFor[takeoverConfirmationResponse](), Required: []string{"sourceIsolated", "businessValidated", "trafficSwitched"}},
 		"GET /api/v1/tasks":                                 {Response: reflect.TypeFor[listResponse[store.Task]]()},
 		"GET /api/v1/tasks/{id}":                            {Response: reflect.TypeFor[store.Task]()},
 		"GET /api/v1/tasks/{id}/events":                     {Response: reflect.TypeFor[listResponse[store.TaskEvent]]()},
@@ -44,7 +51,7 @@ func taskPayloadContract(pattern string) (payloadContract, int, bool) {
 	c, ok := contracts[pattern]
 	status := 200
 	switch pattern {
-	case "POST /api/v1/tasks/{id}/cancel", "POST /api/v1/tasks/{id}/abort", "POST /api/v1/tasks/{id}/cleanup-drill":
+	case "POST /api/v1/tasks/{id}/cancel", "POST /api/v1/tasks/{id}/abort", "POST /api/v1/tasks/{id}/cleanup-drill", "POST /api/v1/tasks/{id}/retire-takeover":
 		status = 202
 	case "POST /api/v1/tasks/{id}/retry", "POST /api/v1/tasks/backup", "POST /api/v1/tasks/restore", "POST /api/v1/tasks/drill", "POST /api/v1/tasks/takeover":
 		status = 201

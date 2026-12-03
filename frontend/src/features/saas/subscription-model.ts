@@ -25,11 +25,13 @@ export type SubscriptionSnapshot = {
   periodEnd: string;
   paidUntil?: string;
   cancelAtPeriodEnd: boolean;
+  pendingQuantity?: number;
+  pendingEffectiveAt?: string;
 };
 
 export function flexConfigurationDefaults(workerNodes: number, subscription: SubscriptionSnapshot | null, commercial: boolean): { nodes: number; interval: 'month' | 'year' } {
   const current = commercial && subscription?.plan.id.startsWith('flex-') ? subscription : null;
-  return { nodes: Math.max(6, workerNodes, current?.plan.maxClusters ?? 0), interval: current?.plan.interval ?? 'month' };
+  return { nodes: current ? Math.max(1, workerNodes, current.plan.maxClusters) : Math.max(6, workerNodes), interval: current?.plan.interval ?? 'month' };
 }
 
 export function subscriptionStatusLabel(status: string): string {
@@ -38,6 +40,13 @@ export function subscriptionStatusLabel(status: string): string {
     incomplete: 'Payment incomplete', incomplete_expired: 'Payment expired', trialing: 'Trial', paused: 'Paused',
   };
   return labels[status] || 'Status unavailable';
+}
+
+export function subscriptionStatusTone(status: string, cancelAtPeriodEnd = false): 'success' | 'warning' | 'danger' | 'neutral' {
+  if (['past_due', 'unpaid', 'incomplete_expired'].includes(status)) return 'danger';
+  if (cancelAtPeriodEnd || ['incomplete', 'paused'].includes(status)) return 'warning';
+  if (['active', 'trialing'].includes(status)) return 'success';
+  return 'neutral';
 }
 
 export function subscriptionCheckoutAvailable(subscription: SubscriptionSnapshot | null): boolean {

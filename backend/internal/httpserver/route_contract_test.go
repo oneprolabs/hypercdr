@@ -169,7 +169,7 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 			t.Fatalf("error contract absent: %s", route.Pattern)
 		}
 	}
-	if count != 130 {
+	if count != 133 {
 		t.Fatalf("route count changed (%d); review new route payload/security coverage", count)
 	}
 }

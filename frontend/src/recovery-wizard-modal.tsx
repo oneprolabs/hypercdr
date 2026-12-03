@@ -19,6 +19,7 @@ import { ApiRequestError } from './api/client';
 import { apiGet } from './api/client';
 import { clusterCompatibilityMessage } from './lib/cluster-compatibility';
 import { ClusterCacheSettingsDrawer } from './features/clusters/cluster-cache-settings-drawer';
+import './features/recovery/takeover-preparation.css';
 import { confirmedCacheObservation, type CacheSettings } from './features/clusters/cache-settings-state';
 
 export type RecoveryWizardMode = 'drill' | 'takeover';
@@ -184,14 +185,14 @@ function recoverySubmissionError(error: unknown): string {
 function sourceMeta(type: RecoveryWizardConfig['sourceType']) {
   if (type === 'snapshot') {
     return {
-      title: 'Local Snapshot',
-      desc: 'Fast validation path from the source cluster snapshot chain.',
+      title: 'Recovery point',
+      desc: 'Restore application resources and data from a recovery point.',
       icon: ShieldCheck,
     };
   }
   return {
-    title: 'Remote Snapshot',
-    desc: 'Repository based snapshot path that validates off-cluster recovery media.',
+    title: 'Recovery point',
+    desc: 'Restore application resources and data from the backup repository.',
     icon: Cloud,
   };
 }
@@ -266,10 +267,14 @@ export function RecoveryWizardModal(props: Props) {
     loadContents,
   } = props;
 
-  const [drillStep, setDrillStep] = React.useState(0);
+  const [wizardStep, setWizardStep] = React.useState(0);
+  const [preparation, setPreparation] = React.useState([false, false, false]);
+  const preparationReady = preparation.every(Boolean);
+  const drillStep = wizardStep - (mode === 'takeover' ? 1 : 0);
+  const wizardSteps = mode === 'takeover' ? [['Preparation', 'Operational readiness'], ['Restore', 'Point and scope'], ['Target', 'Cluster and namespace'], ['Review', 'Confirm recovery']] : drillSteps;
   const contentRequest = React.useRef(0);
   const inspectedPoint = React.useRef('');
-  useEffect(() => { if (open) { setDrillStep(0); inspectedPoint.current = ''; } return () => { contentRequest.current++; }; }, [open]);
+  useEffect(() => { if (open) { setWizardStep(0); setPreparation([false, false, false]); inspectedPoint.current = ''; } return () => { contentRequest.current++; }; }, [open]);
 
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [contents, setContents] = React.useState<BackupContentResource[]>([]);
@@ -288,7 +293,7 @@ export function RecoveryWizardModal(props: Props) {
     if (open) {
       setImageMappingHistory(readImageMappingHistory());
       setSubmitError('');
-      if (mode === 'drill') { setContents([]); setContentsLoading(false); setContentsError(''); setAdvancedOpen(false); }
+      { setContents([]); setContentsLoading(false); setContentsError(''); setAdvancedOpen(false); }
     }
   }, [open]);
 
@@ -360,7 +365,7 @@ export function RecoveryWizardModal(props: Props) {
   const sourcePoints = pointsBySource[config.sourceType];
 
   useEffect(() => {
-    if ((mode === 'drill' && !advancedOpen) || !config.contentCatalogLoaded || backupStorageClasses.length === 0) return;
+    if (!advancedOpen || !config.contentCatalogLoaded || backupStorageClasses.length === 0) return;
     const targetStorageClasses = new Set((targetClusterOption?.storageClasses || []).map(item => item.name));
     const next = { ...(config.storageClassMappings || {}) };
     let changed = false;
@@ -449,11 +454,11 @@ export function RecoveryWizardModal(props: Props) {
   };
 
   const choosePoint = (point: RecoveryPoint) => {
-    if (mode === 'drill' && point.id !== config.pointId) {
+    if (point.id !== config.pointId) {
       contentRequest.current++; inspectedPoint.current = ''; setContents([]); setContentsError(''); setContentsLoading(false);
     }
     updateConfig({
-      ...(mode === 'drill' && point.id !== config.pointId ? { contentCatalogLoaded:false, resourceSelection:{mode:'all' as const, namespaceScoped:[], clusterScoped:[]}, excludedResources:[], includedResources:[], storageClassMappings:{}, imageMappings:{}, serviceNodePortMappings:{} } : {}),
+      ...(point.id !== config.pointId ? { contentCatalogLoaded:false, resourceSelection:{mode:'all' as const, namespaceScoped:[], clusterScoped:[]}, excludedResources:[], includedResources:[], storageClassMappings:{}, imageMappings:{}, serviceNodePortMappings:{} } : {}),
       pointId: point.id,
       sourceType: pointSourceType(point),
       storageProfileMode: pointSourceType(point) === 'snapshot' ? 'original' : config.storageProfileMode,
@@ -461,18 +466,8 @@ export function RecoveryWizardModal(props: Props) {
     });
   };
 
-  const chooseSourceType = (sourceType: RecoveryWizardConfig['sourceType']) => {
-    const nextPoint = pointsBySource[sourceType][0];
-    updateConfig({
-      sourceType,
-      pointId: nextPoint?.id || '',
-      storageProfileMode: sourceType === 'snapshot' ? 'original' : config.storageProfileMode,
-      alternateProfileId: sourceType === 'snapshot' ? '' : config.alternateProfileId,
-    });
-  };
-
   useEffect(() => {
-    if (mode !== 'drill' || config.sourceType !== 'snapshot') return;
+    if (config.sourceType !== 'snapshot') return;
     const nextPoint = points.find(point => pointSourceType(point) === 'export');
     updateConfig({
       sourceType: 'export',
@@ -484,7 +479,7 @@ export function RecoveryWizardModal(props: Props) {
     const targetMode = inferTargetMode(targetCluster, config.namespaceMode, currentTargetClusterName);
     updateConfig({
       targetCluster,
-      ...(mode === 'drill' ? { storageClassMappings:{} } : {}),
+      storageClassMappings:{},
       targetMode,
       originalNamespaceConfirmed: false,
       ...targetBehaviorPatch(targetMode, config.namespaceMode),
@@ -543,14 +538,14 @@ export function RecoveryWizardModal(props: Props) {
   };
 
   useEffect(() => {
-    if (!open || mode !== 'drill' || drillStep < 0 || !config.pointId || inspectedPoint.current === config.pointId) return;
+    if (!open || drillStep < 0 || !config.pointId || inspectedPoint.current === config.pointId) return;
     inspectedPoint.current = config.pointId;
     void loadCustomResources();
   }, [open, mode, drillStep, config.pointId]);
 
   const scopeBlocker = mergedRestorePackage ? '' : drillScopeError(restoreSelection.mode, restoreSelection.namespaceScoped, restoreNamespaceOptions.map(item => item.key), config.contentCatalogLoaded, contentsLoading, contentsError);
   const namespaceBlocker = availableRestoreNamespaces.length > 0 && selectedRestoreNamespaces.length === 0 ? 'Select at least one namespace to restore.' : '';
-  const stepBlocker = drillStep === 0
+  const stepBlocker = drillStep < 0 ? (preparationReady ? '' : 'Confirm all takeover preparation items before continuing.') : drillStep === 0
     ? (!config.pointId || !sourcePoints.some(point => point.id === config.pointId)
       ? 'Select an available restore point.'
       : namespaceBlocker || scopeBlocker || (nodePortError ? 'Each NodePort must be unique and between 30000 and 32767.' : ''))
@@ -562,18 +557,18 @@ export function RecoveryWizardModal(props: Props) {
             ? 'Confirm the original namespace restore risk.'
             : ''))
       : '';
-  const goNext = () => { if (stepBlocker) { setSubmitError(stepBlocker); return; } setSubmitError(''); setDrillStep(step => Math.min(2, step + 1)); };
+  const goNext = () => { if (stepBlocker) { setSubmitError(stepBlocker); return; } setSubmitError(''); setWizardStep(step => Math.min(wizardSteps.length - 1, step + 1)); };
   const selectedPoint = points.find(point => point.id === config.pointId);
   const excludedTypes = restoreNamespaceOptions.filter(item => restoreSelection.namespaceScoped.includes(item.key));
 
-  const submitLabel = mode === 'drill' ? 'Start Drill' : 'Start Takeover';
+  const submitLabel = mode === 'drill' ? 'Start Drill' : 'Start takeover';
   const title = mode === 'drill' ? 'DR Drill' : 'DR Takeover';
   const HeaderIcon = mode === 'drill' ? ShieldCheck : Target;
 
   return (
     <AnimatePresence>
       {open && (
-        <div className={`hbdr-protect-modal ${mode === 'drill' ? 'hbdr-protect-wizard-backdrop' : ''}`}>
+        <div className="hbdr-protect-modal hbdr-protect-wizard-backdrop">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -586,9 +581,9 @@ export function RecoveryWizardModal(props: Props) {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 32 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className={mode === 'drill' ? 'hbdr-protect-wizard hbdr-recovery-dialog hbdr-drill-wizard' : 'hbdr-filter-drawer hbdr-protect-dialog hbdr-protect-dialog-v2 hbdr-protect-drawer hbdr-recovery-dialog'} role="dialog" aria-modal="true" aria-label={title}
+            className="hbdr-protect-wizard hbdr-recovery-dialog hbdr-drill-wizard" role="dialog" aria-modal="true" aria-label={title}
           >
-            <div className={mode === 'drill' ? 'hbdr-protect-wizard-header' : 'hbdr-protect-header'}>
+            <div className="hbdr-protect-wizard-header">
               <div className="hbdr-protect-title-wrap">
                 <div className="hbdr-protect-title-icon"><HeaderIcon size={22} /></div>
                 <div>
@@ -601,36 +596,27 @@ export function RecoveryWizardModal(props: Props) {
               </div>
             </div>
 
-            <div className={mode === 'drill' ? 'hbdr-protect-wizard-body' : 'hbdr-recovery-legacy-body'}>
-              {mode === 'drill' && <nav className="hbdr-protect-wizard-steps" aria-label="Drill steps">{drillSteps.map(([label,detail],index) => <button key={label} type="button" className={drillStep === index ? 'is-current' : ''} disabled={submitting || index > drillStep} onClick={() => {setDrillStep(index);setSubmitError('');}} aria-current={drillStep === index ? 'step' : undefined}><span>{index+1}</span><span><strong>{label}</strong><small>{detail}</small></span></button>)}</nav>}
-            <div className={mode === 'drill' ? 'hbdr-protect-wizard-content hbdr-recovery-body' : 'hbdr-protect-body hbdr-recovery-body'}>
-              {mode === 'drill' && drillStep !== 0 && <div className="hbdr-drill-step-heading"><h3>{drillSteps[drillStep][0]}</h3><p>{['Choose the backup and restore scope.','Choose where to restore the application.','Confirm the settings before starting the drill.'][drillStep]}</p></div>}
-              <div className={`hbdr-recovery-single-page${mode === 'drill' && drillStep === 0 ? ' hbdr-drill-restore-content' : ''}`}>
-                <div className="hbdr-protect-section" hidden={mode === 'drill' && drillStep !== 0}>
+            <div className="hbdr-protect-wizard-body">
+              {<nav className="hbdr-protect-wizard-steps" aria-label={`${mode === 'drill' ? 'Drill' : 'Takeover'} steps`}>{wizardSteps.map(([label,detail],index) => <button key={label} type="button" className={wizardStep === index ? 'is-current' : ''} disabled={submitting || index > wizardStep} onClick={() => {setWizardStep(index);setSubmitError('');}} aria-current={wizardStep === index ? 'step' : undefined}><span>{index+1}</span><span><strong>{label}</strong><small>{detail}</small></span></button>)}</nav>}
+            <div className="hbdr-protect-wizard-content hbdr-recovery-body">
+              {drillStep > 0 && <div className="hbdr-drill-step-heading"><h3>{drillSteps[drillStep][0]}</h3><p>{['Choose the backup and restore scope.','Choose where to restore the application.','Confirm the settings before starting recovery.'][drillStep]}</p></div>}
+              {mode === 'takeover' && drillStep < 0 && <section className="hbdr-takeover-preparation">
+                <div className="hbdr-takeover-preparation-heading"><h3>Prepare for takeover</h3><span>Operations · Required</span></div>
+                <p>Complete the safety checks and prepare the handover plan before restoring the application.</p>
+                <div className="hbdr-takeover-preparation-checks">{[
+                  ['Isolate the source', 'Stop or fence the source application to prevent dual writes. An unreachable cluster does not prove the source business has stopped.'],
+                  ['Check the target environment', 'Confirm compute, storage, networking and application dependencies. Recovered workloads must not unintentionally access active production dependencies.'],
+                  ['Prepare validation and traffic switching', 'Assign operators, prepare business checks, and confirm DNS / load balancer access and rollback steps. Validate and switch traffic only after recovery.'],
+                ].map(([label, detail], index) => <label key={label}><input type="checkbox" checked={preparation[index]} disabled={submitting} onChange={event => setPreparation(previous => previous.map((value, position) => position === index ? event.target.checked : value))} /><span><strong>{label}</strong><small>{detail}</small></span></label>)}</div>
+                <div className="hbdr-takeover-preparation-notice"><strong>Manual confirmation, not automatic detection</strong><span>Operations performs source isolation, business validation and traffic switching. HyperCDR restores the environment. Do not switch traffic yet.</span></div>
+              </section>}
+              <div className={`hbdr-recovery-single-page${drillStep === 0 ? ' hbdr-drill-restore-content' : ''}`}>
+                <div className="hbdr-protect-section" hidden={drillStep !== 0}>
                   <div className="hbdr-protect-section-title">
                     <strong>Restore point</strong>
                   </div>
 
                   <div className="hbdr-recovery-point-picker">
-                    {mode !== 'drill' && <label>
-                      <span>Snapshot type</span>
-                      <div className="hbdr-recovery-source-tabs">
-                        {(['export', 'snapshot'] as const).map(sourceType => {
-                          const meta = sourceMeta(sourceType);
-                          return (
-                            <button
-                              key={sourceType}
-                              type="button"
-                              className={config.sourceType === sourceType ? 'is-active' : ''}
-                              aria-label={meta.title}
-                              onClick={() => chooseSourceType(sourceType)}
-                            >
-                              <span>{meta.title}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </label>}
                     <label>
                       <RecoverySelect
                         aria-label="Restore point"
@@ -652,9 +638,9 @@ export function RecoveryWizardModal(props: Props) {
                   </div>
                 </div>
 
-                {mode === 'drill' && drillStep === 0 && availableRestoreNamespaces.length > 0 && <section className="hbdr-protect-section hbdr-drill-namespace-selection"><div className="hbdr-protect-section-title"><strong>Namespaces</strong><span aria-live="polite">{selectedRestoreNamespaces.length} selected</span></div><div className="hbdr-drill-namespace-choices">{availableRestoreNamespaces.map(namespace => <label key={namespace}><input type="checkbox" checked={selectedRestoreNamespaces.includes(namespace)} disabled={availableRestoreNamespaces.length === 1} onChange={event => updateConfig({ restoreNamespaces: event.target.checked ? [...selectedRestoreNamespaces, namespace] : selectedRestoreNamespaces.filter(item => item !== namespace) })} /><span>{namespace}</span></label>)}</div></section>}
+                {drillStep === 0 && availableRestoreNamespaces.length > 0 && <section className="hbdr-protect-section hbdr-drill-namespace-selection"><div className="hbdr-protect-section-title"><strong>Namespaces</strong><span aria-live="polite">{selectedRestoreNamespaces.length} selected</span></div><div className="hbdr-drill-namespace-choices">{availableRestoreNamespaces.map(namespace => <label key={namespace}><input type="checkbox" checked={selectedRestoreNamespaces.includes(namespace)} disabled={availableRestoreNamespaces.length === 1} onChange={event => updateConfig({ restoreNamespaces: event.target.checked ? [...selectedRestoreNamespaces, namespace] : selectedRestoreNamespaces.filter(item => item !== namespace) })} /><span>{namespace}</span></label>)}</div></section>}
 
-                <div className="hbdr-protect-section" hidden={mode === 'drill' && drillStep !== 1}>
+                <div className="hbdr-protect-section" hidden={drillStep !== 1}>
                   <div className="hbdr-protect-section-title">
                     <strong>Target</strong>
                   </div>
@@ -678,7 +664,7 @@ export function RecoveryWizardModal(props: Props) {
                               ))}
                             </RecoverySelect>
                           </label>
-                        <div className="hbdr-recovery-cluster-cache" aria-live="polite">
+                        {mode === 'drill' && <div className="hbdr-recovery-cluster-cache" aria-live="polite">
                           <div className="hbdr-recovery-cluster-cache-content">
                             {cachePreviewLoading ? <span className="hbdr-recovery-cluster-cache-loading">Loading Drill data cache status…</span> : targetCacheSettings?.drillEnabled ? <>
                               <span className="hbdr-recovery-cluster-cache-copy"><strong>Drill data cache <em className="is-enabled">· Enabled</em></strong><span className="hbdr-recovery-cluster-cache-details">{targetCacheSettings.drillMaxGiB} GB per node · {targetCacheSettings.drillPath}</span></span>
@@ -688,7 +674,7 @@ export function RecoveryWizardModal(props: Props) {
                               <button type="button" className="hbdr-recovery-cluster-cache-action is-primary" onClick={() => setCacheSettingsOpen(true)}>Enable cache</button>
                             </>}
                           </div>
-                        </div>
+                        </div>}
                         </div>
                         {clusterOptions.some(cluster => !cluster.compatible) && <p id="hbdr-recovery-target-compatibility" className="hbdr-config-compatibility-note"><span aria-hidden="true">!</span><span><strong>Some targets are unavailable.</strong> {clusterCompatibilityMessage(currentClusterOption?.clusterType)}</span></p>}
                       </div>
@@ -746,14 +732,14 @@ export function RecoveryWizardModal(props: Props) {
                   </div>
                 </div>
 
-                <div className="hbdr-protect-section hbdr-recovery-scope-section" hidden={mode === 'drill' && drillStep !== 0}>
+                <div className="hbdr-protect-section hbdr-recovery-scope-section" hidden={drillStep !== 0}>
                   <div className="hbdr-protect-section-title">
                     <strong>Restore scope</strong>
                     {mode !== 'drill' && <span>Choose the Kubernetes resource types restored from this point.</span>}
                   </div>
                   {mergedRestorePackage ? <div className="hbdr-drill-full-scope"><ShieldCheck size={16} /><span>All supported resources</span></div> : <ScopedResourceSelector
-                    key={mode === 'drill' ? config.pointId : undefined}
-                    detailedRestore={mode === 'drill'}
+                    key={config.pointId}
+                    detailedRestore
                     purpose="restore"
                     value={restoreSelection}
                     onChange={updateRestoreSelection}
@@ -762,7 +748,7 @@ export function RecoveryWizardModal(props: Props) {
                     customResourcesLoaded={config.contentCatalogLoaded}
                     onRequestCustomResources={loadCustomResources}
                   />}
-                  <div className={`hbdr-recovery-content-status-slot${contentsLoading ? ' is-loading' : ''}`} hidden={mode === 'drill' && !contentsLoading} aria-live="polite">
+                  <div className={`hbdr-recovery-content-status-slot${contentsLoading ? ' is-loading' : ''}`} hidden={!contentsLoading && !contentsError} aria-live="polite">
                     {contentsLoading && <p className="hbdr-recovery-inline-status"><RefreshCw size={13} className="animate-spin" /> Reading the selected restore point…</p>}
                   </div>
                   {contentsError && (
@@ -775,7 +761,7 @@ export function RecoveryWizardModal(props: Props) {
                   )}
                 </div>
 
-                <div className="hbdr-protect-section hbdr-recovery-advanced" hidden={mode === 'drill' && drillStep !== 0}>
+                <div className="hbdr-protect-section hbdr-recovery-advanced" hidden={drillStep !== 0}>
                   <label className="hbdr-recovery-advanced-toggle">
                     <span><strong>Advanced options</strong>{mode !== 'drill' && <em>Mappings and conflict handling</em>}</span>
                     <input
@@ -785,7 +771,7 @@ export function RecoveryWizardModal(props: Props) {
                       onChange={event => {
                         const nextOpen = event.target.checked;
                         setAdvancedOpen(nextOpen);
-                        if (mode === 'drill' && !nextOpen) updateConfig({ storageClassMappings:{}, imageMappings:{}, serviceNodePortMappings:{} });
+                        if (!nextOpen) updateConfig({ storageClassMappings:{}, imageMappings:{}, serviceNodePortMappings:{} });
                         // Advanced mappings depend on the restore-point catalog, but
                         // keep that inspection lazy so opening the wizard stays fast.
                         if (nextOpen && !config.contentCatalogLoaded && !contentsLoading) {
@@ -848,7 +834,8 @@ export function RecoveryWizardModal(props: Props) {
 
                 {cacheSettingsOpen && targetClusterOption && <ClusterCacheSettingsDrawer clusterId={targetClusterOption.id} name={targetClusterOption.name} onClose={() => setCacheSettingsOpen(false)} onSaved={() => { setCacheRefreshKey(value => value + 1); }} />}
 
-                {mode === 'drill' && drillStep === 2 && <div className="hbdr-protect-review-groups hbdr-drill-review">
+                {mode === 'takeover' && drillStep === 2 && <div className="hbdr-takeover-preparation-notice"><strong>Preparation confirmed · Recovery only</strong><span>After recovery, open Recovery Status to complete business validation, traffic switching and source isolation recheck, then complete takeover. This does not switch traffic automatically.</span></div>}
+                {drillStep === 2 && <div className="hbdr-protect-review-groups hbdr-drill-review">
                   <section><h4><span>1</span>Restore</h4><dl><div><dt>Source cluster</dt><dd>{currentClusterName}</dd></div><div><dt>Namespace{selectedRestoreNamespaces.length > 1 ? 's' : ''}</dt><dd>{selectedRestoreNamespaces.join(', ') || sourceNamespace}</dd></div><div><dt>Restore point</dt><dd>{selectedPoint?.time || config.pointId}</dd></div><div><dt>Restore scope</dt><dd>{restoreSelection.mode === 'all' ? 'Default' : 'Custom'}<small>{restoreSelection.mode === 'all' ? 'Restore all namespace-scoped resource types. Cluster-scoped resources are excluded.' : `Restore namespace-scoped resource types except the ${excludedTypes.length} excluded types below. Cluster-scoped resources are excluded.`}</small>{restoreSelection.mode !== 'all' && <small>Excluded types: {excludedTypes.map(item => item.label).join(', ') || 'None'}</small>}</dd></div><div><dt>Advanced options</dt><dd>{advancedOpen ? <>Enabled
                       <div className="hbdr-review-mapping-group"><small>StorageClass mappings</small>{backupStorageClasses.length ? backupStorageClasses.map(source => <small className="hbdr-review-mapping-entry" key={source}>{source} → {config.storageClassMappings[source] || source}</small>) : <small className="hbdr-review-mapping-entry">None in backup</small>}</div>
                       <div className="hbdr-review-mapping-group"><small>Business image mappings</small>{backupImages.length ? backupImages.map(source => <small className="hbdr-review-mapping-entry" key={source}>{source} → {config.imageMappings[source] || 'Keep original'}</small>) : <small className="hbdr-review-mapping-entry">None in backup</small>}</div>
@@ -871,25 +858,25 @@ export function RecoveryWizardModal(props: Props) {
             </div>
 
             </div>
-            <div className={mode === 'drill' ? 'hbdr-protect-wizard-footer' : 'hbdr-protect-footer'}>
-              {readinessBlockers > 0 && (mode !== 'drill' || drillStep === 2) && (
+            <div className="hbdr-protect-wizard-footer">
+              {readinessBlockers > 0 && drillStep === 2 && (
 				<label className="hbdr-recovery-confirm-check" title={`${readinessBlockers} blocking readiness finding${readinessBlockers === 1 ? '' : 's'}`}>
 				  <input type="checkbox" checked={config.forceProceed} onChange={event => updateConfig({ forceProceed: event.target.checked })} />
 				  <span>I understand the identified risks and want to proceed anyway.</span>
 				</label>
 			  )}
-              {mode === 'drill' && <span className="hbdr-drill-step-counter">Step {drillStep+1} of 3</span>}
+              <span className="hbdr-drill-step-counter">Step {wizardStep + 1} of {wizardSteps.length}</span>
               <div className="hbdr-recovery-footer-actions">
               <button type="button" onClick={onClose} disabled={submitting}>Cancel</button>
-              {mode === 'drill' && drillStep > 0 && <button type="button" disabled={submitting} onClick={() => {setDrillStep(step => step-1);setSubmitError('');}}>Back</button>}
-              {mode === 'drill' && drillStep < 2 ? <button type="button" className="hbdr-protect-primary is-primary" disabled={submitting || contentsLoading} onClick={goNext}>Next</button> : <button
+              {wizardStep > 0 && <button type="button" disabled={submitting} onClick={() => {setWizardStep(step => step - 1);setSubmitError('');}}>Back</button>}
+              {drillStep < 2 ? <button type="button" className="hbdr-protect-primary is-primary" disabled={submitting || contentsLoading || (drillStep < 0 && !preparationReady)} onClick={goNext}>Next</button> : <button
                 type="button"
-                className={mode === 'drill' ? 'hbdr-protect-primary is-primary' : 'hbdr-protect-primary'}
+                className="hbdr-protect-primary is-primary"
                 disabled={submitting}
                 onClick={async () => {
                   if (submitting || submittingRef.current) return;
-                  if (submissionBlocker || (mode === 'drill' && (scopeBlocker || namespaceBlocker || namespaceMappingError))) {
-                    setSubmitError(submissionBlocker || scopeBlocker || namespaceBlocker || namespaceMappingError);
+                  if ((mode === 'takeover' && !preparationReady) || submissionBlocker || (scopeBlocker || namespaceBlocker || namespaceMappingError)) {
+                    setSubmitError((mode === 'takeover' && !preparationReady ? 'Confirm all takeover preparation items.' : '') || submissionBlocker || scopeBlocker || namespaceBlocker || namespaceMappingError);
                     window.requestAnimationFrame(() => submitErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
                     return;
                   }

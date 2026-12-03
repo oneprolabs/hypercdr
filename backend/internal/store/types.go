@@ -242,6 +242,10 @@ type RestorePointRepository interface {
 
 // TaskRepository defines the persisted task operations.
 type TaskRepository interface {
+	GetTakeoverConfirmation(taskID, tenantID string) (TakeoverConfirmation, bool, error)
+	ConfirmTakeover(taskID, tenantID, actorID string) (TakeoverConfirmation, error)
+	GetTakeoverSteps(taskID, tenantID string) ([]TakeoverStep, error)
+	ConfirmTakeoverStep(taskID, tenantID, actorID, step string) (TakeoverStep, error)
 	CreateTask(input TaskInput) (Task, error)
 	ClaimQueuedTask(taskType string, executorID string) (Task, bool, error)
 	ClaimQueuedTaskByID(taskID string, taskType string, executorID string) (Task, bool, error)

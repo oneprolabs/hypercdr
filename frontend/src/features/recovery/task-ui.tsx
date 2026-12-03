@@ -1,4 +1,6 @@
 import React from 'react';
+import { TakeoverLifecyclePanel } from './takeover-lifecycle-panel';
+import { takeoverPresentation } from './takeover-lifecycle-model';
 import { SYNC_ERROR_CATALOG } from './sync-error-catalog';
 import { AlertTriangle, Boxes, Calendar, ClipboardList, Clock, FileCog, Gauge, HardDrive, KeyRound, MoreVertical, Network, RefreshCw, Settings2, User, X } from 'lucide-react';
 import { formatLocalDateTime, parseUTCInstant } from '../../lib/date-time';
@@ -483,8 +485,16 @@ export const ERROR_MESSAGE_CATALOG: ErrorMessageDefinition[] = [
     code: '140010',
     aliases: ['RESTORE_VOLUME_DATA_PATH_FAILED'],
     title: 'Persistent volume restoration failed',
-    description: 'Kopia could not finish restoring data to the target persistent volume.',
-    detail: 'Inspect the original Kopia/Velero error, the target PVC and Longhorn volume, object-storage connectivity, and the target node before retrying.',
+    description: 'Velero could not complete restoration of persistent volume data.',
+    detail: 'Check the affected namespace, volume, node and original error below. Resolve target storage or object-storage errors before retrying. This message alone does not establish a Kopia failure.',
+  },
+  {
+    code: '140014',
+    aliases: ['RESTORE_VOLUME_EXPOSING_POD_FAILED'],
+    title: 'Temporary restore Pod terminated',
+    description: 'Volume restoration was canceled after the temporary data-mover Pod became abnormal.',
+    detail: 'Inspect the volume and node events below. DetachedUnexpectedly indicates a storage engine interruption: repair the storage engine and node iSCSI service before retrying. For OOMKilled or Evicted, resolve node resource pressure. Pod termination alone does not identify the root cause; do not delete business volumes.',
+    match: message => message.toLowerCase().includes('exposing pod') && message.toLowerCase().includes('abnormal'),
   },
   {
     code: '140011',
@@ -574,8 +584,12 @@ export function volumeFailureDetails(payload: any): string[] {
       if (!message) return '';
       const name = String(record.name || '').trim();
       const phase = String(record.phase || '').trim();
-      const prefix = ['Volume backup', name, phase].filter(Boolean).join(' ');
-      return `${prefix}: ${humanizeBackupFailureMessage(message)}`;
+      const prefix = ['Volume operation', name, phase].filter(Boolean).join(' ');
+      const context = ['namespace', 'volume', 'pod', 'node']
+        .map(field => record[field] ? `${field}: ${String(record[field])}` : '')
+        .filter(Boolean);
+      const diagnostics = Array.isArray(record.diagnostics) ? record.diagnostics.filter(value => typeof value === 'string') : [];
+      return [`${prefix}: ${humanizeBackupFailureMessage(message)}`, ...context, ...diagnostics].join(' · ');
     })
     .filter(Boolean);
 }
@@ -702,7 +716,7 @@ function taskFailureSolution(code: string, details: string[], fallback: string):
     return 'Inspect the target Longhorn volume and run an appropriate filesystem repair while it is safely detached, or remove the failed Drill target so HyperCDR can create a clean writable volume. Confirm the volume is writable before retrying.';
   }
   if (code === '140010' || code === '140012') {
-    return 'Inspect the PodVolumeRestore hosting Pod and its Kopia/Velero logs, then verify target Longhorn health and Kubernetes API/etcd stability. Resolve the reported root cause and retry the Drill.';
+    return 'Inspect the DataDownload or PodVolumeRestore, its hosting Pod and storage events. Verify target storage health, object-storage connectivity and Kubernetes API availability, then retry after resolving the reported error.';
   }
   if (code === '140013') {
     return 'Inspect the PVC and Longhorn attachment on the target node. Repair the filesystem or recreate the failed Drill volume, confirm it mounts read-write, and retry.';
@@ -710,7 +724,7 @@ function taskFailureSolution(code: string, details: string[], fallback: string):
   return productTaskMessage(fallback);
 }
 
-export function TaskProcessTimeline({ task, events }: { task: ApiTask; events: ApiTaskEvent[] }) {
+export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiTask; events: ApiTaskEvent[]; onTaskChange?: (task: ApiTask) => void }) {
   const timelineRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (timelineRef.current) return followTimeline(timelineRef.current);
@@ -739,7 +753,7 @@ export function TaskProcessTimeline({ task, events }: { task: ApiTask; events: A
           <TimelineItem
             key={stage.id}
             status={stage.status}
-            title={stage.name}
+            title={task.type === 'takeover' ? stage.name.replace(/Drill/gi, 'Restore') : stage.name}
             className="hbdr-task-stage-group"
           >
             {stage.id === transferStage && stage.status !== 'not_started' && transferStage === 'backing_up_data' && <SyncVolumeProgress task={task} events={events} completed={transferCompleted} />}
@@ -763,6 +777,9 @@ export function TaskProcessTimeline({ task, events }: { task: ApiTask; events: A
           </TimelineItem>
           );
         })}
+        {task.type === 'takeover' && task.status === 'succeeded' && <>
+          <TakeoverLifecyclePanel key={task.id} task={task} timeline onTaskChange={onTaskChange} />
+        </>}
         {reachedStages.length === 0 && <p className="hbdr-task-detail-empty">Waiting for task events...</p>}
       </div>
     </div>
@@ -814,6 +831,8 @@ export type TaskStatusDisplay = {
 
 /** Stable two-line status model: stage title on line one, event/data on line two. */
 export function taskStatusDisplay(task: ApiTask, events: ApiTaskEvent[]): TaskStatusDisplay {
+	const takeover = takeoverPresentation(task);
+	if (takeover && !isActiveTaskStatus(task.status)) return { stage: takeover.label, detail: takeover.detail, dataTransfer: false };
 	if (task.type === 'backup' && task.status === 'queued' && !(Date.parse(task.dispatchedAt || '') > 0) && !(Date.parse(task.startedAt || '') > 0)) {
 		return { stage: 'Queued', detail: 'Waiting for cluster capacity, configuration, or agent availability.', dataTransfer: false };
 	}
@@ -909,6 +928,7 @@ export function productTaskMessage(message: string): string {
 }
 
 export function TaskFinalResult({ task, events }: { task: ApiTask; events: ApiTaskEvent[] }) {
+  if (task.type === 'takeover' && task.status === 'succeeded') return null;
   if (isActiveTaskStatus(task.status)) return null;
   const failed = isFailedStatus(task.status);
   const warning = taskHasWarning(task);
@@ -929,6 +949,7 @@ export function TaskFinalResult({ task, events }: { task: ApiTask; events: ApiTa
       <strong>{title}</strong>
       <span>{message}</span>
       {backupRestorePointChanges(task).map(point => <span key={`${point.label}:${point.value}`}>{point.label}: {point.value}</span>)}
+      {task.type === 'takeover' && failed && <TakeoverLifecyclePanel key={task.id} task={task} />}
     </div>
   );
 }
@@ -955,8 +976,8 @@ export function recoveryActionText(taskType: string): { label: string; dispatchi
     return {
       label: 'Takeover',
       dispatching: 'Dispatching takeover task...',
-      running: 'Taking over...',
-      complete: 'Takeover complete',
+      running: 'Restoring takeover environment...',
+      complete: 'Restore complete · awaiting takeover confirmation',
     };
   }
   return {

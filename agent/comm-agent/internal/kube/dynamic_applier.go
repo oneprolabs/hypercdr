@@ -145,6 +145,10 @@ func (a *DynamicManifestApplier) DeleteObject(ctx context.Context, object Applie
 }
 
 func (a *DynamicManifestApplier) ReplaceNamespaceAndWait(ctx context.Context, namespace string) error {
+	return a.replaceNamespaceAndWait(ctx, namespace, nil)
+}
+
+func (a *DynamicManifestApplier) replaceNamespaceAndWait(ctx context.Context, namespace string, labels map[string]string) error {
 	if namespace == "" {
 		return fmt.Errorf("namespace is required")
 	}
@@ -156,7 +160,12 @@ func (a *DynamicManifestApplier) ReplaceNamespaceAndWait(ctx context.Context, na
 	} else if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to inspect target namespace %q: %w", namespace, err)
 	}
-	err = resource.Delete(ctx, namespace, v1.DeleteOptions{})
+	deleteOptions := v1.DeleteOptions{}
+	if oldUID != "" {
+		uid := oldNamespace.GetUID()
+		deleteOptions.Preconditions = &v1.Preconditions{UID: &uid}
+	}
+	err = resource.Delete(ctx, namespace, deleteOptions)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to delete target namespace %q: %w", namespace, err)
 	}
@@ -181,11 +190,13 @@ func (a *DynamicManifestApplier) ReplaceNamespaceAndWait(ctx context.Context, na
 		}
 	}
 
-	created, err := resource.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+	namespaceObject := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
 		"metadata":   map[string]any{"name": namespace},
-	}}, v1.CreateOptions{})
+	}}
+	namespaceObject.SetLabels(labels)
+	created, err := resource.Create(ctx, namespaceObject, v1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to recreate target namespace %q: %w", namespace, err)
 	}

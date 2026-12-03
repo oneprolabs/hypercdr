@@ -27,19 +27,20 @@ type taskLedger struct {
 }
 
 type taskLedgerRecord struct {
-	AbortRequested    bool                 `json:"abortRequested,omitempty"`
-	CacheTransition   cacheTransitionState `json:"cacheTransition,omitempty"`
-	TaskID            string               `json:"taskId"`
-	CommandID         string               `json:"commandId,omitempty"`
-	Type              string               `json:"type"`
-	PlanID            string               `json:"planId,omitempty"`
-	Task              json.RawMessage      `json:"task,omitempty"`
-	Object            taskLedgerObject     `json:"object"`
-	TerminalAcked     bool                 `json:"terminalAcked,omitempty"`
-	CleanupPending    bool                 `json:"cleanupPending,omitempty"`
-	SubmissionPending bool                 `json:"submissionPending,omitempty"`
-	CreatedAt         string               `json:"createdAt,omitempty"`
-	UpdatedAt         string               `json:"updatedAt,omitempty"`
+	NamespaceOwnership []protocol.RecoveryNamespaceOwnership `json:"namespaceOwnership,omitempty"`
+	AbortRequested     bool                                  `json:"abortRequested,omitempty"`
+	CacheTransition    cacheTransitionState                  `json:"cacheTransition,omitempty"`
+	TaskID             string                                `json:"taskId"`
+	CommandID          string                                `json:"commandId,omitempty"`
+	Type               string                                `json:"type"`
+	PlanID             string                                `json:"planId,omitempty"`
+	Task               json.RawMessage                       `json:"task,omitempty"`
+	Object             taskLedgerObject                      `json:"object"`
+	TerminalAcked      bool                                  `json:"terminalAcked,omitempty"`
+	CleanupPending     bool                                  `json:"cleanupPending,omitempty"`
+	SubmissionPending  bool                                  `json:"submissionPending,omitempty"`
+	CreatedAt          string                                `json:"createdAt,omitempty"`
+	UpdatedAt          string                                `json:"updatedAt,omitempty"`
 }
 
 type taskLedgerObject struct {
@@ -149,6 +150,38 @@ func (l *taskLedger) ensureMaps() {
 	if l.Records == nil {
 		l.Records = map[string]taskLedgerRecord{}
 	}
+}
+
+func (l *taskLedger) recordNamespaceOwnership(taskID string, proof protocol.RecoveryNamespaceOwnership) error {
+	if l == nil {
+		return fmt.Errorf("persistent task ledger is required for namespace ownership")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	record, found := l.Records[taskID]
+	if !found {
+		return fmt.Errorf("recovery task is missing from ledger")
+	}
+	for _, existing := range record.NamespaceOwnership {
+		if existing.Namespace == proof.Namespace {
+			if existing != proof {
+				return fmt.Errorf("namespace identity changed during recovery")
+			}
+			return nil
+		}
+	}
+	record.NamespaceOwnership = append(record.NamespaceOwnership, proof)
+	l.Records[taskID] = record
+	return l.flushLocked()
+}
+
+func (l *taskLedger) recoveryNamespaceOwnership(taskID string) []protocol.RecoveryNamespaceOwnership {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]protocol.RecoveryNamespaceOwnership(nil), l.Records[taskID].NamespaceOwnership...)
 }
 
 func (l *taskLedger) recordTask(taskID string, commandID string, planID string, task any, object taskLedgerObject) error {

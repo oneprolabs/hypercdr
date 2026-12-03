@@ -606,19 +606,29 @@ type RetentionRestorePoint struct {
 	Namespace        string `json:"namespace,omitempty"`
 }
 
+type RecoveryNamespaceOwnership struct {
+	Namespace string `json:"namespace"`
+	UID       string `json:"uid"`
+	TaskID    string `json:"taskId"`
+	Type      string `json:"type"`
+	Created   bool   `json:"created"`
+}
+
 type ProtectionCleanupCommand struct {
-	PlanID               string                  `json:"planId"`
-	CleanupMode          string                  `json:"cleanupMode,omitempty"`
-	ScheduleName         string                  `json:"scheduleName,omitempty"`
-	BackupNamePrefix     string                  `json:"backupNamePrefix,omitempty"`
-	Namespace            string                  `json:"namespace,omitempty"`
-	SourceNamespaces     []string                `json:"sourceNamespaces,omitempty"`
-	StorageRepo          string                  `json:"storageRepo,omitempty"`
-	CleanupObjectStorage bool                    `json:"cleanupObjectStorage,omitempty"`
-	Force                bool                    `json:"force,omitempty"`
-	RestorePoints        []RetentionRestorePoint `json:"restorePoints,omitempty"`
-	RestoreNames         []string                `json:"restoreNames,omitempty"`
-	DrillNamespaces      []string                `json:"drillNamespaces,omitempty"`
+	RecoveryTaskID       string                       `json:"recoveryTaskId,omitempty"`
+	NamespaceOwnership   []RecoveryNamespaceOwnership `json:"namespaceOwnership,omitempty"`
+	PlanID               string                       `json:"planId"`
+	CleanupMode          string                       `json:"cleanupMode,omitempty"`
+	ScheduleName         string                       `json:"scheduleName,omitempty"`
+	BackupNamePrefix     string                       `json:"backupNamePrefix,omitempty"`
+	Namespace            string                       `json:"namespace,omitempty"`
+	SourceNamespaces     []string                     `json:"sourceNamespaces,omitempty"`
+	StorageRepo          string                       `json:"storageRepo,omitempty"`
+	CleanupObjectStorage bool                         `json:"cleanupObjectStorage,omitempty"`
+	Force                bool                         `json:"force,omitempty"`
+	RestorePoints        []RetentionRestorePoint      `json:"restorePoints,omitempty"`
+	RestoreNames         []string                     `json:"restoreNames,omitempty"`
+	DrillNamespaces      []string                     `json:"drillNamespaces,omitempty"`
 }
 
 type RestoreCommand struct {

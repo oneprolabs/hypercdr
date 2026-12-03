@@ -103,8 +103,9 @@ type Client struct {
 }
 
 type volumeProgressSample struct {
-	bytesDone int64
-	observed  time.Time
+	bytesDone      int64
+	observed       time.Time
+	volumeEvidence map[string]kube.VolumeProgressItem
 }
 
 func New(cfg config.Config, logger *slog.Logger) *Client {
@@ -1724,6 +1725,14 @@ func (c *Client) executeRestoreTask(task protocol.TaskDispatchPayload) {
 			},
 		}, 0, cache.Message)
 	}
+	if c.statusReader != nil {
+		manifest.RecordNamespaceOwnership = func(proof protocol.RecoveryNamespaceOwnership) error {
+			if err := c.ledger.recordNamespaceOwnership(task.TaskID, proof); err != nil {
+				return err
+			}
+			return c.sendTaskProgress(task, map[string]any{"namespaceOwnership": c.ledger.recoveryNamespaceOwnership(task.TaskID)}, 0, "Target namespace ownership recorded")
+		}
+	}
 	if err := c.restoreExec.SubmitRestore(c.taskContext(task), manifest); err != nil {
 		_ = c.sendTaskFailed(task, restoreSubmitErrorCode(err), err.Error())
 		return
@@ -1947,6 +1956,10 @@ func (c *Client) executeProtectionCleanupTask(task protocol.TaskDispatchPayload)
 	if mode == "" {
 		mode = "source"
 	}
+	if !slices.Contains([]string{"source", "target", "drill", "takeover"}, mode) {
+		_ = c.sendTaskFailed(task, "CLEANUP_MODE_UNSUPPORTED", "unsupported cleanup mode")
+		return
+	}
 	cleanupWarnings := []string{}
 	skipRemoteCleanup := false
 	ignoreRemoteError := func(operation string, err error) bool {
@@ -1975,9 +1988,10 @@ func (c *Client) executeProtectionCleanupTask(task protocol.TaskDispatchPayload)
 			return
 		}
 	}
-	if mode == "drill" {
+	if mode == "drill" || mode == "takeover" {
 		waiter, ok := c.applier.(interface {
-			DeleteNamespaceAndWait(context.Context, string) error
+			VerifyRecoveryNamespaceOwnership(context.Context, kube.RecoveryNamespaceOwnership, string) error
+			DeleteOwnedRecoveryNamespace(context.Context, kube.RecoveryNamespaceOwnership, string) error
 		})
 		if !ok {
 			_ = c.sendTaskFailed(task, "DRILL_CLEANUP_UNAVAILABLE", "namespace cleanup is not supported by this agent")
@@ -1986,6 +2000,17 @@ func (c *Client) executeProtectionCleanupTask(task protocol.TaskDispatchPayload)
 		if len(task.ProtectionCleanup.DrillNamespaces) == 0 {
 			_ = c.sendTaskFailed(task, "DRILL_CLEANUP_TARGET_REQUIRED", "at least one drill namespace is required")
 			return
+		}
+		proofs, err := validateRecoveryCleanupCommand(task.ProtectionCleanup, mode, namespace)
+		if err != nil {
+			_ = c.sendTaskFailed(task, "RECOVERY_CLEANUP_UNSAFE", err.Error())
+			return
+		}
+		for _, proof := range proofs {
+			if err := waiter.VerifyRecoveryNamespaceOwnership(c.taskContext(task), proof, mode); err != nil {
+				_ = c.sendTaskFailed(task, "RECOVERY_OWNERSHIP_UNVERIFIED", err.Error())
+				return
+			}
 		}
 		deletedRestores := []string{}
 		for _, restoreName := range uniqueStrings(task.ProtectionCleanup.RestoreNames) {
@@ -2001,13 +2026,14 @@ func (c *Client) executeProtectionCleanupTask(task protocol.TaskDispatchPayload)
 			deletedRestores = append(deletedRestores, restoreName)
 		}
 		deletedNamespaces := []string{}
-		for _, targetNamespace := range task.ProtectionCleanup.DrillNamespaces {
+		for _, proof := range proofs {
+			targetNamespace := proof.Namespace
 			targetNamespace = strings.TrimSpace(targetNamespace)
 			if targetNamespace == "" || targetNamespace == namespace || slices.Contains(task.ProtectionCleanup.SourceNamespaces, targetNamespace) {
 				_ = c.sendTaskFailed(task, "DRILL_CLEANUP_TARGET_UNSAFE", "refusing to delete an empty, agent, or source namespace")
 				return
 			}
-			if err := waiter.DeleteNamespaceAndWait(c.taskContext(task), targetNamespace); err != nil {
+			if err := waiter.DeleteOwnedRecoveryNamespace(c.taskContext(task), proof, mode); err != nil {
 				_ = c.sendTaskFailedWithDetails(task, "DRILL_NAMESPACE_DELETE_FAILED", err.Error(), map[string]any{"targetNamespace": targetNamespace})
 				return
 			}
@@ -2699,11 +2725,9 @@ func (c *Client) failRestoreTask(task protocol.TaskDispatchPayload, object kube.
 		source = strings.TrimSpace(task.Restore.SourceNamespace)
 	}
 	if cleanup["cancelConfirmed"] == true && task.Type == "drill" && target != "" && target != source && target != c.cfg.Namespace {
-		if waiter, ok := c.applier.(interface {
-			DeleteNamespaceAndWait(context.Context, string) error
-		}); ok {
+		{
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := waiter.DeleteNamespaceAndWait(ctx, target)
+			err := c.deleteFailedOwnedDrillNamespace(ctx, task, target)
 			cancel()
 			if err != nil {
 				cleanup["cleanupWarning"] = err.Error()
@@ -2761,11 +2785,9 @@ func (c *Client) finishFailedDrillCleanup(task protocol.TaskDispatchPayload, obj
 		source = strings.TrimSpace(task.Restore.SourceNamespace)
 	}
 	if task.Type == "drill" && target != "" && target != source && target != c.cfg.Namespace {
-		if waiter, ok := c.applier.(interface {
-			DeleteNamespaceAndWait(context.Context, string) error
-		}); ok {
+		{
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := waiter.DeleteNamespaceAndWait(ctx, target)
+			err := c.deleteFailedOwnedDrillNamespace(ctx, task, target)
 			cancel()
 			if err != nil {
 				c.logger.Warn("deferred Drill namespace cleanup failed", "task_id", task.TaskID, "namespace", target, "error", err)
@@ -3257,8 +3279,9 @@ func (c *Client) buildVolumeProgressPayload(ctx context.Context, object kube.App
 		return nil, 0, "", false
 	}
 
+	evidence := preserveRestoreVolumeEvidence(&progress, *samples)
 	now := time.Now().UTC()
-	*samples = append(*samples, volumeProgressSample{bytesDone: progress.BytesDone, observed: now})
+	*samples = append(*samples, volumeProgressSample{bytesDone: progress.BytesDone, observed: now, volumeEvidence: evidence})
 	cutoff := now.Add(-60 * time.Second)
 	kept := (*samples)[:0]
 	for _, sample := range *samples {
@@ -3294,6 +3317,8 @@ func (c *Client) buildVolumeProgressPayload(ctx context.Context, object kube.App
 			"kind":                 item.Kind,
 			"volume":               item.Volume,
 			"pod":                  item.Pod,
+			"node":                 item.Node,
+			"diagnostics":          item.Diagnostics,
 			"namespace":            item.Namespace,
 			"startedAt":            item.StartedAt,
 			"name":                 item.Name,
@@ -3335,13 +3360,38 @@ func (c *Client) buildVolumeProgressPayload(ctx context.Context, object kube.App
 	return payload, taskProgress, volumeProgressMessage(operation, progress, speedBytesPerSecond, etaSeconds, percent), ready
 }
 
+func preserveRestoreVolumeEvidence(progress *kube.VolumeProgress, samples []volumeProgressSample) map[string]kube.VolumeProgressItem {
+	evidence := map[string]kube.VolumeProgressItem{}
+	if len(samples) > 0 {
+		for name, item := range samples[len(samples)-1].volumeEvidence {
+			evidence[name] = item
+		}
+	}
+	for index := range progress.Items {
+		item := &progress.Items[index]
+		if item.Kind != "DataDownload" {
+			continue
+		}
+		if previous, ok := evidence[item.Name]; ok {
+			if item.Node == "" {
+				item.Node = previous.Node
+			}
+			if len(item.Diagnostics) < len(previous.Diagnostics) {
+				item.Diagnostics = previous.Diagnostics
+			}
+		}
+		evidence[item.Name] = *item
+	}
+	return evidence
+}
+
 func restoreVolumeFailureDetails(volumePayload map[string]any) (string, string) {
 	code := "RESTORE_VOLUME_DATA_PATH_FAILED"
 	message := "Volume data restore validation failed."
 	if items, ok := volumePayload["items"].([]map[string]any); ok {
 		for _, item := range items {
 			phase := strings.TrimSpace(fmt.Sprint(item["phase"]))
-			if phase != "" && phase != "<nil>" && !strings.EqualFold(phase, "Failed") && !strings.EqualFold(phase, "FailedValidation") {
+			if phase != "" && phase != "<nil>" && !strings.EqualFold(phase, "Failed") && !strings.EqualFold(phase, "FailedValidation") && !strings.EqualFold(phase, "Canceled") && !strings.EqualFold(phase, "PartiallyFailed") {
 				continue
 			}
 			if itemCode := strings.TrimSpace(fmt.Sprint(item["errorCode"])); itemCode != "" && itemCode != "<nil>" {
@@ -3351,6 +3401,17 @@ func restoreVolumeFailureDetails(volumePayload map[string]any) (string, string) 
 				message = detail
 				if strings.Contains(strings.ToLower(detail), "read-only file system") {
 					code = "RESTORE_VOLUME_FILESYSTEM_READ_ONLY"
+				}
+				if code == "RESTORE_VOLUME_DATA_PATH_FAILED" && strings.Contains(strings.ToLower(detail), "exposing pod") {
+					code = "RESTORE_VOLUME_EXPOSING_POD_FAILED"
+				}
+				for _, field := range []string{"namespace", "volume", "pod", "node"} {
+					if value := strings.TrimSpace(fmt.Sprint(item[field])); value != "" && value != "<nil>" {
+						message += fmt.Sprintf(" · %s: %s", field, value)
+					}
+				}
+				if details, ok := item["diagnostics"].([]string); ok && len(details) > 0 {
+					message += " · " + strings.Join(details, " · ")
 				}
 				break
 			}
@@ -4203,6 +4264,7 @@ func (c *Client) sendTaskAccepted(task protocol.TaskDispatchPayload) error {
 }
 
 func (c *Client) sendTaskProgress(task protocol.TaskDispatchPayload, veleroPayload map[string]any, progress int, text string) error {
+	veleroPayload = c.withNamespaceOwnership(task, veleroPayload)
 	if c.ledger.abortRequested(task.TaskID) {
 		return context.Canceled
 	}
@@ -4308,6 +4370,7 @@ func taskProgressMetrics(veleroPayload map[string]any) taskProgressMetricSet {
 }
 
 func (c *Client) sendTaskCompleted(task protocol.TaskDispatchPayload, veleroPayload map[string]any, text string) error {
+	veleroPayload = c.withNamespaceOwnership(task, veleroPayload)
 	if c.ledger.abortRequested(task.TaskID) {
 		return context.Canceled
 	}
@@ -4398,6 +4461,7 @@ func (c *Client) sendTaskFailed(task protocol.TaskDispatchPayload, code string, 
 }
 
 func (c *Client) sendTaskFailedWithDetails(task protocol.TaskDispatchPayload, code string, text string, details map[string]any) error {
+	details = c.withNamespaceOwnership(task, details)
 	c.taskRunMu.Lock()
 	sessionClosed := c.taskRunsClosed
 	c.taskRunMu.Unlock()

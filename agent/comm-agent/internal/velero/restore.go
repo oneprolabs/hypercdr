@@ -11,14 +11,15 @@ import (
 )
 
 type RestoreManifest struct {
-	APIVersion           string                               `json:"apiVersion"`
-	Kind                 string                               `json:"kind"`
-	Metadata             ManifestMetadata                     `json:"metadata"`
-	Spec                 RestoreManifestSpec                  `json:"spec"`
-	StorageClassMappings map[string]string                    `json:"-"`
-	ImageMappings        map[string]string                    `json:"-"`
-	ConsistencyRules     string                               `json:"-"`
-	ConsistencyEvidence  *protocol.ConsistencyRestoreEvidence `json:"-"`
+	RecordNamespaceOwnership func(protocol.RecoveryNamespaceOwnership) error `json:"-"`
+	APIVersion               string                                          `json:"apiVersion"`
+	Kind                     string                                          `json:"kind"`
+	Metadata                 ManifestMetadata                                `json:"metadata"`
+	Spec                     RestoreManifestSpec                             `json:"spec"`
+	StorageClassMappings     map[string]string                               `json:"-"`
+	ImageMappings            map[string]string                               `json:"-"`
+	ConsistencyRules         string                                          `json:"-"`
+	ConsistencyEvidence      *protocol.ConsistencyRestoreEvidence            `json:"-"`
 }
 
 type RestoreManifestSpec struct {

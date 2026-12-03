@@ -75,7 +75,7 @@ func TestSubscriptionChangePortal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, quantity := range []int{0, 5, 6, 1000001} {
+	for _, quantity := range []int{0, -1, 6, 1000001} {
 		response := call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "quantity", "quantity": quantity}, principal(owner))
 		if response.Code != 400 {
 			t.Fatalf("quantity %d: %d %s", quantity, response.Code, response.Body.String())
@@ -91,6 +91,10 @@ func TestSubscriptionChangePortal(t *testing.T) {
 	unchanged, err := store.ReadTenantSubscription(context.Background(), service.db, owner.TenantID)
 	if err != nil || unchanged.Plan.MaxClusters != 6 {
 		t.Fatal(fmt.Sprint("opening portal must not change capacity: ", err))
+	}
+	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "quantity", "quantity": 4}, principal(owner))
+	if response.Code != 200 || provider.values.Get("flow_data[subscription_update_confirm][items][0][quantity]") != "4" || provider.configuration.Get("features[subscription_update][schedule_at_period_end][conditions][0][type]") != "decreasing_item_amount" {
+		t.Fatalf("scheduled reduction: %d %s %v", response.Code, response.Body.String(), provider.configuration)
 	}
 	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "cancel"}, principal(owner))
 	if response.Code != 200 || provider.values.Get("flow_data[type]") != "subscription_cancel" || provider.configuration.Get("features[subscription_cancel][mode]") != "at_period_end" {

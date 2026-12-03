@@ -1,0 +1,36 @@
+.hbdr-takeover-lifecycle { margin-top:12px; padding:10px 12px; border:1px solid var(--hc-border); border-radius:4px; background:var(--hc-surface); color:var(--hc-text); font-size:12px; }
+.hbdr-takeover-lifecycle header { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+.hbdr-takeover-lifecycle header strong { font-size:12px; font-weight:600; }
+.hbdr-takeover-lifecycle p { margin:7px 0; color:var(--hc-text-3); line-height:1.45; overflow-wrap:anywhere; }
+.hbdr-takeover-state { margin-left:auto; border:1px solid var(--hc-border); border-radius:3px; padding:2px 6px; font-size:11px; }
+.hbdr-takeover-state.is-awaiting_confirmation,.hbdr-takeover-state.is-retiring { color:var(--hc-warn); background:color-mix(in srgb,var(--hc-warn) 9%,transparent); }
+.hbdr-takeover-state.is-taken_over { color:var(--hc-ok); background:color-mix(in srgb,var(--hc-ok) 9%,transparent); }
+.hbdr-takeover-state.is-restore_failed,.hbdr-takeover-state.is-retirement_failed { color:var(--hc-crit); background:color-mix(in srgb,var(--hc-crit) 8%,transparent); }
+.hbdr-takeover-confirmed { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.hbdr-takeover-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:9px; }
+.hbdr-takeover-actions button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:28px; padding:4px 9px; background:var(--hc-surface); border:1px solid var(--hc-border); border-radius:4px; color:var(--hc-text); font-size:12px; font-weight:500; cursor:pointer; }
+.hbdr-takeover-actions button.is-danger { color:var(--hc-crit); border-color:color-mix(in srgb,var(--hc-crit) 35%,transparent); }
+.hbdr-takeover-actions button:disabled { opacity:.5; cursor:not-allowed; }
+.hbdr-takeover-confirmation { margin-top:10px; padding-top:10px; border-top:1px solid var(--hc-border); }
+.hbdr-takeover-confirmation > label { display:flex; align-items:flex-start; gap:6px; margin-top:8px; font-size:11.5px; }
+.hbdr-takeover-confirmation label:has(input:not([type=checkbox])) { flex-direction:column; }
+.hbdr-takeover-confirmation input:not([type=checkbox]) { width:100%; box-sizing:border-box; min-height:29px; padding:5px 8px; background:var(--hc-surface); color:var(--hc-text); border:1px solid var(--hc-border); border-radius:4px; font-size:12px; }
+.hbdr-takeover-lifecycle [role=alert] { color:var(--hc-crit); }
+#root .premium-app.hbdr-workspace .hbdr-task-ledger-status.is-warn { color:var(--hc-warn); }
+.hbdr-handover-steps { list-style:none; padding:0; margin:10px 0; border-top:1px solid var(--hc-border); }
+.hbdr-handover-steps > li { display:flex; gap:9px; padding:10px 0; border-bottom:1px solid var(--hc-border); }
+.hbdr-handover-number { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:21px; height:21px; border:1px solid var(--hc-border); border-radius:50%; font-size:11px; color:var(--hc-text-3); }
+.hbdr-handover-steps .is-completed .hbdr-handover-number { color:var(--hc-ok); }
+.hbdr-handover-steps .is-current .hbdr-handover-number { color:var(--hc-accent); border-color:currentColor; }
+.hbdr-handover-steps strong { font-size:12px; font-weight:500; }
+.hbdr-handover-steps small { color:var(--hc-text-3); font-size:11px; overflow-wrap:anywhere; }
+.hbdr-handover-steps label { display:flex; align-items:flex-start; gap:6px; font-size:11.5px; margin:8px 0; }
+.hbdr-handover-steps input { margin-top:3px; }
+.hbdr-handover-steps button { background:var(--hc-surface); color:var(--hc-text); border:1px solid var(--hc-border); border-radius:4px; padding:5px 9px; font-size:11.5px; cursor:pointer; }
+.hbdr-handover-steps button:disabled { opacity:.5; cursor:not-allowed; }
+.hbdr-takeover-actions button.is-primary { color:var(--hc-accent); border-color:currentColor; }
+#root .premium-app.hbdr-workspace .hbdr-takeover-status.is-warn > strong { color:var(--hc-warn); }
+#root .premium-app.hbdr-workspace .hbdr-takeover-status.is-fail > strong { color:var(--hc-crit); }
+#root .premium-app.hbdr-workspace .hbdr-takeover-status.is-muted > strong { color:var(--hc-text-3); }
+#root .premium-app.hbdr-workspace .hbdr-takeover-handover-status > strong { color:var(--hc-warn) !important; }
+#root .premium-app.hbdr-workspace .hbdr-takeover-handover-status .hbdr-task-status-detail { color:var(--hc-text-3); }

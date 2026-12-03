@@ -51,7 +51,7 @@ test('drill keeps three steps and a compact restore screen without duplicate met
   const wizard = readFileSync(new URL('../recovery-wizard-modal.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(wizard, /hbdr-drill-point-meta/);
   assert.match(wizard, /hbdr-drill-namespace-choices/);
-  assert.match(wizard, /drillStep !== 0 && <div className="hbdr-drill-step-heading"/);
+  assert.match(wizard, /drillStep > 0 && <div className="hbdr-drill-step-heading"/);
   assert.match(wizard, /useState\(false\)/);
   assert.match(wizard, /aria-expanded=\{advancedOpen\}/);
   assert.match(wizard, /type="checkbox"\s+checked=\{advancedOpen\}/);

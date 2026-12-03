@@ -189,6 +189,36 @@
 .hc-worker-plans .hc-subscription-plan { gap: 6px; padding: 12px; }
 .hc-worker-plans .hc-subscription-plan { position: relative; }
 .hc-worker-plans footer button { will-change: auto; transform: none; }
+.hc-subscription-page .is-success { --billing-tone: var(--hc-success, #16805b); }
+.hc-subscription-page .is-warning { --billing-tone: var(--hc-warning, #a66b13); }
+.hc-subscription-page .is-danger { --billing-tone: var(--hc-danger, #c83232); }
+.hc-subscription-page .is-info { --billing-tone: var(--hc-accent); }
+.hc-subscription-page .is-neutral { --billing-tone: var(--hc-text-2); }
+html[data-theme='dark'] .hc-subscription-page .is-success { --billing-tone: #57c9a1; }
+html[data-theme='dark'] .hc-subscription-page .is-warning { --billing-tone: #edbc63; }
+html[data-theme='dark'] .hc-subscription-page .is-danger { --billing-tone: #f38b85; }
+html #root .premium-app.hbdr-workspace .hc-subscription-page .hbdr-dr-action-primary:disabled { background: var(--hc-bg) !important; color: var(--hc-text-3) !important; border-color: var(--hc-border) !important; opacity: 1 !important; cursor: not-allowed; box-shadow: none; }
+.hc-billing-status { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--billing-tone) 20%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--billing-tone) 8%, var(--hc-bg)); color: var(--billing-tone); font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.hc-subscription-page .hc-billing-notice { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; margin: 12px 0 0; border: 1px solid color-mix(in srgb, var(--billing-tone) 22%, var(--hc-border)); border-left: 3px solid var(--billing-tone); border-radius: 5px; background: color-mix(in srgb, var(--billing-tone) 5%, var(--hc-bg)); color: var(--hc-text-2); font-size: 11.5px; line-height: 1.5; }
+.hc-billing-notice > svg { flex: 0 0 auto; margin-top: 1px; color: var(--billing-tone); }
+.hc-billing-notice > div { min-width: 0; flex: 1; }
+.hc-subscription-page .hc-billing-notice strong { color: var(--billing-tone); font-size: 12px; font-weight: 600; }
+.hc-subscription-page .hc-billing-notice p { margin: 3px 0 0; font-size: 11.5px; color: var(--hc-text-2); }
+.hc-billing-notice > button { align-self: center; flex-shrink: 0; }
+.hc-subscription-page .hc-usage-health progress { accent-color: var(--billing-tone); }
+.hc-subscription-page .hc-usage-health progress::-webkit-progress-value { background: var(--billing-tone); }
+.hc-subscription-page .hc-usage-health > small { color: var(--billing-tone); }
+.hc-subscription-page .hc-member-overview { padding: 14px 0 2px; }
+.hc-subscription-page .hc-member-overview > div + div { border-left: 1px solid var(--hc-border); padding-left: 22px; }
+.hc-subscription-page .hc-member-identity strong { font-size: 21px; }
+.hc-subscription-page .hc-member-overview strong > small { font-size: 12px; font-weight: 400; color: var(--hc-text-3); }
+.hc-subscription-page .hc-worker-plans .hc-subscription-plan.is-current { border-color: color-mix(in srgb, var(--hc-accent) 35%, var(--hc-border)); }
+.hc-subscription-page .hc-worker-plans .hc-subscription-plan.is-selected { border-color: var(--hc-accent); background: color-mix(in srgb, var(--hc-accent) 3%, var(--hc-bg)); }
+.hc-subscription-page .hc-subscription-plan:focus-within { outline: 2px solid color-mix(in srgb, var(--hc-accent) 35%, transparent); outline-offset: 2px; }
+.hc-subscription-page .hc-config-price > span { font-size: 11.5px; color: var(--hc-text-2); }
+.hc-subscription-page .hc-adjust-explanation { display: flex; align-items: flex-start; gap: 7px; }
+.hc-subscription-page .hc-adjust-explanation > svg { flex-shrink: 0; margin-top: 2px; }
+@media (max-width: 720px) { .hc-subscription-page .hc-member-overview > div + div { border-left: 0; padding-left: 0; } .hc-subscription-page .hc-billing-notice { flex-wrap: wrap; } .hc-billing-notice > button { margin-left: 25px; } }
 .hc-subscription-page .ee-settings-panel > header > .hc-billing-choice { display: flex; flex-direction: row; gap: 8px; margin: 0; border: 0; overflow: visible; }
 .hc-billing-period { padding: 3px 8px; border: 1px solid var(--hc-border); border-radius: 4px; color: var(--hc-text-3); background: var(--hc-bg); font-size: 11px; }
 .hc-node-adjustment { border: 1px solid var(--hc-border); border-radius: 6px; overflow: hidden; }
@@ -197,6 +227,7 @@
 .hc-adjust-input > span, .hc-adjust-change > span { color: var(--hc-text-3); font-size: 11.5px; }
 .hc-adjust-input small, .hc-adjust-change small, .hc-node-adjustment .hc-config-price > small { color: var(--hc-text-3); font-size: 11px; font-weight: 400; }
 .hc-adjust-input input { width: 110px; height: 34px; padding: 4px 8px; border: 1px solid var(--hc-border); border-radius: 4px; background: var(--hc-bg); color: var(--hc-text); font: inherit; font-weight: 600; }
+html #root .premium-app .hc-subscription-page .hc-node-adjustment .hc-adjust-input input { background: var(--hc-bg) !important; color: var(--hc-text) !important; border-color: var(--hc-border) !important; color-scheme: inherit; }
 .hc-adjust-change > strong { font-size: 13px; font-weight: 600; }
 .hc-adjust-explanation { border-top: 1px solid var(--hc-border); padding: 10px 14px; color: var(--hc-text-3); font-size: 11.5px; line-height: 1.5; }
 .hc-adjust-explanation strong { color: var(--hc-text-2); font-weight: 500; }

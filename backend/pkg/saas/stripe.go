@@ -265,6 +265,7 @@ func (s *Service) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch event.Type {
+	case "subscription_schedule.created", "subscription_schedule.updated", "subscription_schedule.released", "subscription_schedule.completed", "subscription_schedule.canceled", "subscription_schedule.aborted":
 	case "checkout.session.completed", "checkout.session.expired", "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed", "invoice.voided", "charge.refunded", "charge.dispute.created", "charge.dispute.closed":
 	default:
 		respond(w, 200, map[string]bool{"received": true})

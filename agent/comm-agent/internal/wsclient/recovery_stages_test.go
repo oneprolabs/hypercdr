@@ -3,6 +3,7 @@ package wsclient
 import (
 	"errors"
 	"hypercdr-platform/agent/comm-agent/internal/kube"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,6 +140,30 @@ func TestRestoreVolumeFailureDetailsClassifiesDataPathErrors(t *testing.T) {
 		if code != scenario.code || message != scenario.message {
 			t.Fatalf("got (%q, %q), want (%q, %q)", code, message, scenario.code, scenario.message)
 		}
+	}
+}
+
+func TestRestoreVolumeFailureDetailsPreservesCanceledEvidence(t *testing.T) {
+	code, message := restoreVolumeFailureDetails(map[string]any{"items": []map[string]any{
+		{"phase": "Completed", "message": "completed successfully"},
+		{"phase": "Canceled", "message": "Cancel datadownload because the exposing pod is in abnormal status", "namespace": "demo-nextcloud", "volume": "postgres-data", "pod": "restore-a", "node": "node-a", "diagnostics": []string{"DetachedUnexpectedly: engine dead unexpectedly"}},
+	}})
+	if code != "RESTORE_VOLUME_EXPOSING_POD_FAILED" {
+		t.Fatalf("code = %q", code)
+	}
+	for _, evidence := range []string{"demo-nextcloud", "postgres-data", "restore-a", "node-a", "DetachedUnexpectedly"} {
+		if !strings.Contains(message, evidence) {
+			t.Fatalf("missing %q in %q", evidence, message)
+		}
+	}
+}
+
+func TestRestoreVolumeEvidenceSurvivesTemporaryResourceCleanup(t *testing.T) {
+	previous := kube.VolumeProgressItem{Kind: "DataDownload", Name: "download-a", Node: "node-a", Diagnostics: []string{"Pod Failed", "DetachedUnexpectedly"}}
+	progress := kube.VolumeProgress{Items: []kube.VolumeProgressItem{{Kind: "DataDownload", Name: "download-a", Phase: "Canceled", Diagnostics: []string{"Pod Failed"}}}}
+	preserved := preserveRestoreVolumeEvidence(&progress, []volumeProgressSample{{volumeEvidence: map[string]kube.VolumeProgressItem{"download-a": previous}}})
+	if progress.Items[0].Node != "node-a" || len(progress.Items[0].Diagnostics) != 2 || len(preserved["download-a"].Diagnostics) != 2 {
+		t.Fatalf("lost evidence after cleanup: %#v", progress.Items[0])
 	}
 }
 

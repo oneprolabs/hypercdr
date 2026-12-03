@@ -38,7 +38,7 @@ func TestTaskContractsCoverAllMountedTaskRoutes(t *testing.T) {
 			}
 		}
 	}
-	if count != 13 {
+	if count != 16 {
 		t.Fatalf("task route coverage %d", count)
 	}
 }
@@ -109,6 +109,7 @@ func TestTaskActualReadCancelRetryCleanupMatchContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("GET /api/v1/protection-plans/{id}/latest-recovery", "", plan.ID, r.latestPlanRecoveryTask, 200)
+	recordTestRecoveryOwnership(t, repo, drill, "demo-drill")
 	run("POST /api/v1/tasks/{id}/cleanup-drill", "", drill.ID, r.tenantGuard("task", r.cleanupDrillTask), 202)
 	run("POST /api/v1/tasks/{id}/cleanup-drill", "", drill.ID, r.tenantGuard("task", r.cleanupDrillTask), 200)
 	run("POST /api/v1/tasks/{id}/retry", "", drill.ID, r.tenantGuard("task", r.retryRecoveryTask), 409)

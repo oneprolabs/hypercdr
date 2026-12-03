@@ -428,6 +428,9 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 		payload.RetentionCleanup = command
 	case "protection-cleanup":
 		command := protectionCleanupCommandFromPayload(task.Payload)
+		if (command.CleanupMode == "drill" || command.CleanupMode == "takeover") && !r.hub.supportsRecoveryOwnership(task.ClusterID) {
+			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("upgrade the target Comm-agent before recovery cleanup")
+		}
 		if command.Force && !r.hub.supportsForceCleanup(task.ClusterID) {
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("upgrade the source Comm-agent before force cleanup")
 		}

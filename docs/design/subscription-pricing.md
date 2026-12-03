@@ -38,3 +38,32 @@ The existing 30-day over-quota grace remains. New Sync, Drill and recovery tasks
 points are retained and running tasks are not interrupted. Registration, cleanup
 and other management operations remain available. The subscription page shows
 usage, grace status and an explicit Flex upgrade action when over quota.
+
+## Adjusting an active Flex subscription
+
+Node increases use Stripe's hosted confirmation flow with `always_invoice`:
+only verified prorated payment activates additional capacity. Node decreases
+use the same subscription and billing cycle, with the portal configuration's
+`schedule_at_period_end.conditions` set to `decreasing_item_amount`. Stripe
+creates the schedule after confirmation. There is no immediate refund or quota
+reduction; the lower quantity and recurring price apply at the next renewal.
+Requested capacity must be a positive whole number, not below current worker
+usage. Moving to Free uses the separate period-end cancellation flow.
+
+Reconciliation validates the customer, platform instance, subscription, price,
+schedule and next phase before persisting the scheduled quantity/effective date.
+This pending change is historical subscription data, not effective entitlement.
+The subscription page shows current and scheduled capacity separately. To edit
+a pending change, cancel it with confirmation and choose a new quantity. This
+releases (never cancels) the schedule, retaining the existing subscription and
+current capacity. Other subscription changes are blocked while a schedule is
+attached, preventing conflicting changes. Unknown/complex schedules require
+review instead of being silently overwritten. A later usage increase does not
+silently rewrite the scheduled quantity; normal over-quota grace applies.
+Once a previously recorded reduction takes effect, reconciliation releases its
+remaining schedule without changing the subscription. This avoids blocking
+further node adjustments for another billing period.
+
+Webhook endpoints should include `subscription_schedule.created`, `.updated`,
+`.released`, `.completed`, `.canceled` and `.aborted`, in addition to existing
+subscription and invoice events. Periodic reconciliation remains the fallback.

@@ -3,6 +3,13 @@ import test from 'node:test';
 import { preferTaskSnapshot, transferPercent } from './progress-snapshot.ts';
 import './sync-volume-model.test.mjs';
 
+test('confirmed takeover wins over stale execution snapshots in either merge order', () => {
+  const awaiting = { id: 'takeover', type: 'takeover', status: 'succeeded', completedAt: '2026-12-03T01:17:50Z', payload: { takeoverLifecycle: { state: 'awaiting_confirmation' } } };
+  const confirmed = { ...awaiting, payload: { takeoverLifecycle: { state: 'taken_over', confirmedAt: '2026-12-03T02:09:43Z' } } };
+  assert.equal(preferTaskSnapshot(awaiting, confirmed), confirmed);
+  assert.equal(preferTaskSnapshot(confirmed, awaiting), confirmed);
+});
+
 test('byte progress does not reset when percent is missing or rounded to zero', () => {
   for (const percent of [undefined, 0, 99]) {
     assert.equal(transferPercent({ knownTotal: true, allTotalsKnown: true, bytesDone: 80, totalBytes: 100, percent }), 80);

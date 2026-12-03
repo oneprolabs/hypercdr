@@ -174,6 +174,9 @@ func taskFailurePayloadPatch(details map[string]any) map[string]any {
 	// payload updates merge recursively, so the explicit nil is required even
 	// when the agent has no additional failure details.
 	patch := map[string]any{"sizeProgressV2": nil}
+	if proofs := details["namespaceOwnership"]; proofs != nil {
+		patch["namespaceOwnership"] = proofs
+	}
 	if velero := mapFromAny(details["velero"]); len(velero) > 0 {
 		if stages := sliceFromAny(velero["recoveryStages"]); len(stages) > 0 {
 			patch["recoveryStages"] = stages
@@ -284,6 +287,9 @@ func backupTaskPayloadPatch(velero map[string]any) map[string]any {
 		return nil
 	}
 	patch := map[string]any{}
+	if proofs := velero["namespaceOwnership"]; proofs != nil {
+		patch["namespaceOwnership"] = proofs
+	}
 	if velero["kind"] == "StorageValidation" {
 		patch["storageValidation"] = map[string]any{"classes": velero["classes"], "results": velero["results"]}
 	}
@@ -1263,7 +1269,7 @@ func (r *Router) finishRetentionCleanupTask(task store.Task, veleroPayload map[s
 }
 
 func (r *Router) finishProtectionCleanupTask(task store.Task, veleroPayload map[string]any) {
-	if stringPayload(task.Payload, "cleanupMode") == "drill" {
+	if mode := stringPayload(task.Payload, "cleanupMode"); mode == "drill" || mode == "takeover" {
 		return
 	}
 	planID := firstNonEmptyString(task.ProtectionPlanID, stringPayload(task.Payload, "planId"))
@@ -1401,6 +1407,9 @@ func (r *Router) markRetentionCleanupFailed(task store.Task, message string) {
 }
 
 func (r *Router) markProtectionCleanupFailed(task store.Task, message string) {
+	if mode := stringPayload(task.Payload, "cleanupMode"); mode == "drill" || mode == "takeover" {
+		return
+	}
 	planID := firstNonEmptyString(task.ProtectionPlanID, stringPayload(task.Payload, "planId"))
 	if planID != "" {
 		if _, _, err := r.store.UpdateProtectionPlanStatus(planID, "cleanup_failed"); err != nil {

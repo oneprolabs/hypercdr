@@ -202,6 +202,7 @@ func (r *Router) agentWebSocket(w http.ResponseWriter, req *http.Request) {
 	r.hub.set(cluster.ID, conn)
 	r.hub.setCapacitySupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "plan-capacity-v1"))
 	r.hub.setForceCleanupSupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "force-protection-cleanup-v1"))
+	r.hub.setRecoveryOwnershipSupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "recovery-ownership-v1"))
 	r.hub.setTaskAbortSupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "task-abort-v1"))
 	r.hub.setSnapshotBackupSupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "snapshot-backup-evidence-v1"))
 	r.hub.setSourceStorageValidationSupport(cluster.ID, conn, slices.Contains(register.Payload.Agent.Capabilities, "source-storage-validation-v1"))

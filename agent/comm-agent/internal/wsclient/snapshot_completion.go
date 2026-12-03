@@ -12,6 +12,11 @@ import (
 
 func (c *Client) agentCapabilities() []string {
 	capabilities := []string{"plan-capacity-v1", "force-protection-cleanup-v1", "task-abort-v1"}
+	if _, supported := c.applier.(interface {
+		VerifyRecoveryNamespaceOwnership(context.Context, kube.RecoveryNamespaceOwnership, string) error
+	}); supported && c.ledger != nil && c.outbox != nil {
+		capabilities = append(capabilities, "recovery-ownership-v1")
+	}
 	if provider, ok := c.collector.(interface {
 		StorageValidationReader() *kube.KubernetesClusterReader
 	}); ok && provider.StorageValidationReader() != nil {

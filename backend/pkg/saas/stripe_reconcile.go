@@ -20,6 +20,7 @@ type stripeSubscription struct {
 	Live          bool              `json:"livemode"`
 	Cancel        bool              `json:"cancel_at_period_end"`
 	CancelAt      int64             `json:"cancel_at"`
+	Schedule      string            `json:"schedule"`
 	Items         struct {
 		Data []struct {
 			ID       string `json:"id"`
@@ -211,7 +212,8 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 			More bool            `json:"has_more"`
 			Data []stripeInvoice `json:"data"`
 		}
-		if err = s.stripe.Request(ctx, "GET", "/invoices", "", url.Values{"customer": {customer}, "subscription": {selected.ID}, "status": {"paid"}, "limit": {"100"}, "created[gte]": {strconv.FormatInt(item.Start-60, 10)}}, &invoices); err != nil {
+		invoiceStart := min(item.Start, time.Now().Unix()) - 60
+		if err = s.stripe.Request(ctx, "GET", "/invoices", "", url.Values{"customer": {customer}, "subscription": {selected.ID}, "status": {"paid"}, "limit": {"100"}, "created[gte]": {strconv.FormatInt(invoiceStart, 10)}}, &invoices); err != nil {
 			return err
 		}
 		if invoices.More {
@@ -253,8 +255,26 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 		}
 		cancelAtPeriodEnd := selected.Status != "canceled" && selected.Status != "incomplete_expired" && (selected.Cancel || selected.CancelAt == item.End)
 		snapshot := store.TenantSubscription{TenantID: tenant, Provider: "stripe", CustomerID: customer, SubscriptionID: selected.ID, Plan: plan, Status: selected.Status, PeriodStart: time.Unix(item.Start, 0).UTC(), PeriodEnd: time.Unix(item.End, 0).UTC(), PaidUntil: paidUntil, CancelAtPeriodEnd: cancelAtPeriodEnd, Revision: revision}
+		if selected.Schedule != "" && selected.Status == "active" && !cancelAtPeriodEnd {
+			pending, pendingErr := s.readPendingReduction(ctx, *selected)
+			if pendingErr != nil {
+				return pendingErr
+			}
+			if pending != nil {
+				snapshot.PendingScheduleID = pending.ID
+				snapshot.PendingQuantity = pending.Quantity
+				effective := time.Unix(pending.EffectiveAt, 0).UTC()
+				snapshot.PendingEffectiveAt = &effective
+			} else if current != nil && current.PendingScheduleID == selected.Schedule && current.PendingQuantity == plan.MaxClusters && current.PendingEffectiveAt != nil && current.PendingEffectiveAt.Unix() == item.Start && current.Plan.ID == plan.ID {
+				var released stripeSchedule
+				if err = s.stripe.Request(ctx, "POST", "/subscription_schedules/"+url.PathEscape(selected.Schedule)+"/release", "hcdr-release-"+instance+"-"+selected.Schedule, url.Values{"preserve_cancel_date": {"true"}}, &released); err != nil {
+					return err
+				}
+			}
+		}
 		preservePaidPrevious := current != nil && current.SubscriptionID != selected.ID && paidUntil == nil && current.PaidUntil != nil && current.PaidUntil.After(time.Now())
 		unchanged := current != nil && current.SubscriptionID == selected.ID && current.Plan.ID == plan.ID && current.Plan.MaxClusters == plan.MaxClusters && current.Plan.AmountMinor == plan.AmountMinor && current.Plan.Currency == plan.Currency && current.Status == snapshot.Status && current.PeriodStart.Equal(snapshot.PeriodStart) && current.PeriodEnd.Equal(snapshot.PeriodEnd) && current.CancelAtPeriodEnd == snapshot.CancelAtPeriodEnd && samePaidUntil(current.PaidUntil, paidUntil)
+		unchanged = unchanged && current.PendingScheduleID == snapshot.PendingScheduleID && current.PendingQuantity == snapshot.PendingQuantity && samePaidUntil(current.PendingEffectiveAt, snapshot.PendingEffectiveAt)
 		if !preservePaidPrevious && !unchanged {
 			if _, err = store.ApplyTenantSubscription(ctx, s.db, snapshot); err != nil {
 				return err

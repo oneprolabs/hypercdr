@@ -398,6 +398,23 @@ func (r *Router) cancelTask(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) cleanupDrillTask(w http.ResponseWriter, req *http.Request) {
+	r.cleanupRecoveryTask(w, req, "drill")
+}
+
+func (r *Router) retireTakeoverTask(w http.ResponseWriter, req *http.Request) {
+	actor, ok := req.Context().Value(requestUserContextKey{}).(store.User)
+	if !ok || actor.ID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
+		return
+	}
+	if !hasBusinessPermission(actor, "recovery.execute") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "permission_denied"})
+		return
+	}
+	r.cleanupRecoveryTask(w, req, "takeover")
+}
+
+func (r *Router) cleanupRecoveryTask(w http.ResponseWriter, req *http.Request, mode string) {
 	taskID := req.PathValue("id")
 	if taskID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task_id_required"})
@@ -408,22 +425,35 @@ func (r *Router) cleanupDrillTask(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "get_task_failed", "message": err.Error()})
 		return
 	}
-	if !ok {
+	if !ok || !tenantVisible(req, drill.TenantID) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "task_not_found"})
 		return
 	}
-	if drill.Type != "drill" {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "drill_cleanup_unsupported", "message": "Only DR drill tasks can be cleaned up."})
+	if drill.Type != mode {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "recovery_cleanup_type_mismatch", "message": "Use the cleanup operation matching the recovery type."})
 		return
 	}
 	if isActiveTaskStatus(drill.Status) {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "drill_still_running", "message": "Wait for the drill to finish before cleaning up its resources."})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "recovery_still_running", "message": "Wait for recovery to finish before deleting its resources."})
 		return
 	}
 	targetNamespaces := uniqueNonEmptyStrings(append(
 		[]string{stringPayload(drill.Payload, "targetNamespace")},
 		mapStringValues(stringMapPayload(drill.Payload, "targetNamespaces"))...,
 	))
+	if mode == "takeover" {
+		owned := []string{}
+		for _, proof := range recoveryNamespaceOwnershipFromAny(drill.Payload["namespaceOwnership"]) {
+			if proof.Created && proof.TaskID == drill.ID && proof.Type == mode && proof.UID != "" && slices.Contains(targetNamespaces, proof.Namespace) {
+				owned = append(owned, proof.Namespace)
+			}
+		}
+		targetNamespaces = uniqueNonEmptyStrings(owned)
+		if len(targetNamespaces) == 0 {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "recovery_ownership_unverified", "message": "No namespaces have verified creation ownership. Inspect legacy or pre-existing resources manually."})
+			return
+		}
+	}
 	var body drillCleanupRequest
 	if err := decodeJSON(req, &body); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json"})
@@ -435,9 +465,26 @@ func (r *Router) cleanupDrillTask(w http.ResponseWriter, req *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_drill_cleanup_namespaces"})
 			return
 		}
+		if mode == "takeover" && len(requested) != len(targetNamespaces) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "retire_all_owned_namespaces_required"})
+			return
+		}
 		targetNamespaces = requested
 	}
 	slices.Sort(targetNamespaces)
+	if mode == "takeover" {
+		confirmed := uniqueNonEmptyStrings(body.ConfirmNamespaces)
+		slices.Sort(confirmed)
+		if !body.BusinessMoved || !body.TrafficRemoved || !body.DataLossAcknowledged || !slices.Equal(confirmed, targetNamespaces) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "takeover_retirement_confirmation_required", "message": "Confirm each namespace name, business migration, traffic removal, and PVC data-loss risk."})
+			return
+		}
+	}
+	proofs, ownershipErr := recoveryCleanupOwnership(drill, targetNamespaces, mode)
+	if ownershipErr != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "recovery_ownership_unverified", "message": ownershipErr.Error()})
+		return
+	}
 	sourceNamespaces := uniqueNonEmptyStrings(append(
 		[]string{stringPayload(drill.Payload, "sourceNamespace")},
 		stringSlicePayload(drill.Payload, "sourceNamespaces")...,
@@ -469,7 +516,7 @@ func (r *Router) cleanupDrillTask(w http.ResponseWriter, req *http.Request) {
 		if item.TenantID != drill.TenantID {
 			continue
 		}
-		if item.Type == "protection-cleanup" && stringPayload(item.Payload, "cleanupMode") == "drill" && stringPayload(item.Payload, "drillTaskId") == drill.ID {
+		if item.Type == "protection-cleanup" && stringPayload(item.Payload, "cleanupMode") == mode && stringPayload(item.Payload, "drillTaskId") == drill.ID {
 			cleanedNamespaces := uniqueNonEmptyStrings(stringSlicePayload(item.Payload, "drillNamespaces"))
 			slices.Sort(cleanedNamespaces)
 			if !slices.Equal(cleanedNamespaces, targetNamespaces) {
@@ -489,11 +536,13 @@ func (r *Router) cleanupDrillTask(w http.ResponseWriter, req *http.Request) {
 		Status:           "queued",
 		CommandID:        commandID,
 		Payload: map[string]any{
-			"planId":           drill.ProtectionPlanID,
-			"cleanupMode":      "drill",
-			"drillTaskId":      drill.ID,
-			"namespace":        r.dataProtectionNamespaceForCluster(drill.ClusterID),
-			"sourceNamespaces": sourceNamespaces,
+			"planId":             drill.ProtectionPlanID,
+			"cleanupMode":        mode,
+			"recoveryTaskId":     drill.ID,
+			"namespaceOwnership": proofs,
+			"drillTaskId":        drill.ID,
+			"namespace":          r.dataProtectionNamespaceForCluster(drill.ClusterID),
+			"sourceNamespaces":   sourceNamespaces,
 			"restoreNames": uniqueNonEmptyStrings([]string{
 				stringPayload(drill.Payload, "veleroRestoreName"),
 				stringPayload(drill.Payload, "veleroBackupName"),

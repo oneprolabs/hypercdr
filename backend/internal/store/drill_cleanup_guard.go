@@ -49,7 +49,7 @@ func guardDrillCleanup(tx *sql.Tx, input TaskInput, tenantID string) (string, er
 	drillID, _ := input.Payload["drillTaskId"].(string)
 	if cleanup {
 		var status string
-		if err := tx.QueryRow(`select created_at,status from tasks where id=$1 and tenant_id=$2 and cluster_id=$3 and type='drill'`, drillID, tenantID, input.ClusterID).Scan(&drillCreated, &status); err != nil {
+		if err := tx.QueryRow(`select created_at,status from tasks where id=$1 and tenant_id=$2 and cluster_id=$3 and type=$4`, drillID, tenantID, input.ClusterID, input.Payload["cleanupMode"]).Scan(&drillCreated, &status); err != nil {
 			return "", err
 		}
 		if slices.Contains([]string{"queued", "dispatched", "accepted", "running", "syncing", "finalizing", "canceling"}, status) {
@@ -70,7 +70,7 @@ func guardDrillCleanup(tx *sql.Tx, input TaskInput, tenantID string) (string, er
 		if err := json.Unmarshal(raw, &task.Payload); err != nil {
 			return "", err
 		}
-		isCleanup := task.Type == "protection-cleanup" && task.Payload["cleanupMode"] == "drill"
+		isCleanup := task.Type == "protection-cleanup" && (task.Payload["cleanupMode"] == "drill" || task.Payload["cleanupMode"] == "takeover")
 		if task.Type == "protection-cleanup" && !isCleanup {
 			continue
 		}

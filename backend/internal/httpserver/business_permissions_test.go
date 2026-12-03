@@ -27,6 +27,7 @@ func TestBusinessRoutePermissionMapping(t *testing.T) {
 		{"POST", "/api/v1/tasks/drill", "drill.execute"},
 		{"POST", "/api/v1/tasks/restore", "recovery.execute"},
 		{"POST", "/api/v1/tasks/takeover", "recovery.execute"},
+		{"POST", "/api/v1/tasks/task-id/takeover-confirmation", "recovery.execute"},
 		{"POST", "/api/v1/restore-points/delete", "backup.delete"},
 		{"POST", "/api/v1/tasks/id/abort", "task.abort"},
 		{"POST", "/api/v1/tasks/id/retry", "task-operation"},

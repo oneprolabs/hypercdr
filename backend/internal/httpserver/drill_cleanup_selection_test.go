@@ -9,8 +9,20 @@ import (
 	"sync"
 	"testing"
 
+	"hypercdr-platform/platform/backend/internal/protocol"
 	"hypercdr-platform/platform/backend/internal/store"
 )
+
+func recordTestRecoveryOwnership(t *testing.T, repo store.Store, task store.Task, namespaces ...string) {
+	t.Helper()
+	proofs := []protocol.RecoveryNamespaceOwnership{}
+	for _, namespace := range namespaces {
+		proofs = append(proofs, protocol.RecoveryNamespaceOwnership{Namespace: namespace, UID: store.NewPublicID(), TaskID: task.ID, Type: task.Type, Created: true})
+	}
+	if _, _, err := repo.UpdateTaskStatus(store.TaskStatusInput{TaskID: task.ID, Payload: map[string]any{"namespaceOwnership": proofs}}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestDrillCleanupSelectionSafety(t *testing.T) {
 	repo := newTestStore(t)
@@ -22,6 +34,7 @@ func TestDrillCleanupSelectionSafety(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		recordTestRecoveryOwnership(t, repo, task, namespace)
 		return task
 	}
 	request := func(task store.Task) *httptest.ResponseRecorder {
@@ -76,6 +89,7 @@ func TestConcurrentDrillCleanupCreatesOneTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	const workers = 4
+	recordTestRecoveryOwnership(t, repo, drill, "app-drill")
 	wrapper := &concurrentAbortStore{Store: repo, ready: make(chan struct{}), workers: workers}
 	router := &Router{store: wrapper, logger: slog.Default(), hub: newSessionHub()}
 	var group sync.WaitGroup
@@ -130,6 +144,7 @@ func TestDrillCleanupNamespaceSubsetIsValidated(t *testing.T) {
 	if _, err := repo.CreateTask(store.TaskInput{ClusterID: plan.TargetClusterID, ProtectionPlanID: plan.ID, Type: "drill", Status: "succeeded", Payload: map[string]any{"targetNamespace": "shared"}}); err != nil {
 		t.Fatal(err)
 	}
+	recordTestRecoveryOwnership(t, repo, older, "shared", "remaining")
 	for _, scenario := range []struct {
 		body   string
 		status int

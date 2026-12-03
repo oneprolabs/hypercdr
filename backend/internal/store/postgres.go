@@ -1930,7 +1930,7 @@ func (s *PostgresStore) getTask(taskID string) (Task, bool, error) {
 	err := s.db.QueryRow(`
 		select id, tenant_id, coalesce(cluster_id::text, ''), coalesce(app_id::text, ''), coalesce(protection_plan_id::text, ''),
 		       coalesce(restore_point_id::text, ''), type, status, progress, coalesce(command_id::text, ''),
-		       coalesce(error_code, ''), coalesce(error_message, ''), payload,
+		       coalesce(error_code, ''), coalesce(error_message, ''), case when type='takeover' then coalesce(payload,'{}'::jsonb) || jsonb_build_object('takeoverLifecycle',takeover_lifecycle(id)) else payload end,
 		       created_at, coalesce(dispatched_at, '0001-01-01'::timestamptz),
 		       coalesce(accepted_at, '0001-01-01'::timestamptz),
 		       coalesce(started_at, '0001-01-01'::timestamptz),

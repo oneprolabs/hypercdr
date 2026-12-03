@@ -32,3 +32,17 @@ export const createRecoveryTask = (mode: 'restore' | 'drill' | 'takeover', input
 export const cancelTask = (id: string) => apiPost<ApiTaskCancelResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/cancel`, {});
 export const abortTask = (id: string) => apiPost<ApiTaskCancelResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/abort`, {});
 export const cleanupDrillTask = (id: string, namespaces?: string[]) => apiPost<ApiTaskResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/cleanup-drill`, namespaces ? { namespaces } : {});
+
+export type TakeoverStepId = 'business_validation' | 'traffic_switch' | 'source_isolation';
+export type TakeoverStep = { step: TakeoverStepId; confirmedBy: string; confirmedLogin?: string; confirmedAt: string };
+export type TakeoverLifecycle = {
+  state: 'restoring' | 'restore_failed' | 'awaiting_confirmation' | 'taken_over' | 'retiring' | 'retirement_failed' | 'retired';
+  confirmed: boolean;
+  confirmation: { taskId: string; confirmedBy: string; confirmedLogin?: string; confirmedAt: string };
+  cleanupTask?: ApiTask;
+  steps?: TakeoverStep[];
+};
+export const getTakeoverLifecycle = (id: string) => apiGet<TakeoverLifecycle>(`/api/v1/tasks/${encodeURIComponent(id)}/takeover-confirmation`);
+export const confirmTakeover = (id: string) => apiPost<TakeoverLifecycle>(`/api/v1/tasks/${encodeURIComponent(id)}/takeover-confirmation`, { sourceIsolated: true, businessValidated: true, trafficSwitched: true });
+export const confirmTakeoverStep = (id: string, step: TakeoverStepId) => apiPost<TakeoverStep>(`/api/v1/tasks/${encodeURIComponent(id)}/takeover-confirmation`, { step, acknowledged: true });
+export const retireTakeover = (id: string, namespaces: string[]) => apiPost<{ task: ApiTask; warning?: string; reused?: boolean }>(`/api/v1/tasks/${encodeURIComponent(id)}/retire-takeover`, { confirmNamespaces: namespaces, businessMoved: true, trafficRemoved: true, dataLossAcknowledged: true });

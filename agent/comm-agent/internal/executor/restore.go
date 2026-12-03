@@ -145,8 +145,52 @@ func (e KubernetesRestoreExecutor) SubmitRestore(ctx context.Context, manifest v
 			}
 		}
 		for _, replacement := range replacements {
-			if err := replacer.ReplaceNamespaceAndWait(ctx, replacement.target); err != nil {
-				return fmt.Errorf("failed to replace target namespace %q: %w", replacement.target, err)
+			var replaceErr error
+			if ownedReplacer, supported := e.applier.(interface {
+				ReplaceRecoveryNamespaceAndWait(context.Context, string, string, string) error
+			}); supported && manifest.RecordNamespaceOwnership != nil {
+				replaceErr = ownedReplacer.ReplaceRecoveryNamespaceAndWait(ctx, replacement.target, manifest.Metadata.Labels["hypercdr.io/task-id"], manifest.Metadata.Labels["hypercdr.io/task-type"])
+			} else {
+				replaceErr = replacer.ReplaceNamespaceAndWait(ctx, replacement.target)
+			}
+			if replaceErr != nil {
+				return fmt.Errorf("failed to replace target namespace %q: %w", replacement.target, replaceErr)
+			}
+			if manifest.RecordNamespaceOwnership != nil {
+				preparer, supported := e.applier.(interface {
+					PrepareRecoveryNamespace(context.Context, string, string, string) (kube.RecoveryNamespaceOwnership, error)
+				})
+				if !supported {
+					return errors.New("recovery namespace ownership is unavailable")
+				}
+				proof, err := preparer.PrepareRecoveryNamespace(ctx, replacement.target, manifest.Metadata.Labels["hypercdr.io/task-id"], manifest.Metadata.Labels["hypercdr.io/task-type"])
+				if err != nil {
+					return err
+				}
+				if err := manifest.RecordNamespaceOwnership(proof); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if manifest.RecordNamespaceOwnership != nil {
+		preparer, supported := e.applier.(interface {
+			PrepareRecoveryNamespace(context.Context, string, string, string) (kube.RecoveryNamespaceOwnership, error)
+		})
+		if !supported {
+			return errors.New("recovery namespace ownership is unavailable")
+		}
+		for _, source := range manifest.Spec.IncludedNamespaces {
+			target := manifest.Spec.NamespaceMapping[source]
+			if target == "" {
+				target = source
+			}
+			proof, err := preparer.PrepareRecoveryNamespace(ctx, target, manifest.Metadata.Labels["hypercdr.io/task-id"], manifest.Metadata.Labels["hypercdr.io/task-type"])
+			if err != nil {
+				return err
+			}
+			if err := manifest.RecordNamespaceOwnership(proof); err != nil {
+				return err
 			}
 		}
 	}

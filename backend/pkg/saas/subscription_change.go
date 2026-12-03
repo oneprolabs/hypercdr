@@ -31,7 +31,7 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		internal(w)
 		return
 	}
-	if action != "quantity" && action != "cancel" && action != "resume" {
+	if action != "quantity" && action != "cancel" && action != "resume" && action != "cancel_reduction" {
 		problem(w, 400, "invalid_action", "Select node adjustment or downgrade.")
 		return
 	}
@@ -39,8 +39,8 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		problem(w, 409, "free_capacity_exceeded", "Free supports at most 5 worker nodes. Reduce usage before downgrading.")
 		return
 	}
-	if action == "quantity" && (quantity <= current.Plan.MaxClusters || quantity < usage.WorkerNodes || quantity > 1000000) {
-		problem(w, 400, "invalid_quantity", "Enter a node capacity greater than your current subscription and no lower than current usage.")
+	if action == "quantity" && (quantity < 1 || quantity == current.Plan.MaxClusters || quantity < usage.WorkerNodes || quantity > 1000000) {
+		problem(w, 400, "invalid_quantity", "Enter a different whole-number capacity, no lower than current node usage.")
 		return
 	}
 	var subscription stripeSubscription
@@ -53,6 +53,40 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	item := subscription.Items.Data[0]
+	if action == "cancel_reduction" {
+		if subscription.Schedule == "" {
+			if err = s.reconcileStripeLocked(ctx, principal.TenantID); err != nil {
+				billingProblem(w, err)
+				return
+			}
+			respond(w, 200, map[string]bool{"reductionCanceled": true})
+			return
+		}
+		pending, pendingErr := s.readPendingReduction(ctx, subscription)
+		if pendingErr != nil {
+			billingProblem(w, pendingErr)
+			return
+		}
+		if pending == nil {
+			problem(w, 409, "subscription_changed", "This change has already taken effect. Refresh your subscription.")
+			return
+		}
+		var released stripeSchedule
+		if err = s.stripe.Request(ctx, "POST", "/subscription_schedules/"+url.PathEscape(pending.ID)+"/release", "hcdr-release-"+instance+"-"+pending.ID, url.Values{"preserve_cancel_date": {"true"}}, &released); err != nil {
+			billingProblem(w, err)
+			return
+		}
+		if err = s.reconcileStripeLocked(ctx, principal.TenantID); err != nil {
+			billingProblem(w, err)
+			return
+		}
+		respond(w, 200, map[string]bool{"reductionCanceled": true})
+		return
+	}
+	if subscription.Schedule != "" {
+		problem(w, 409, "scheduled_change_pending", "Cancel the scheduled node change before making another subscription change.")
+		return
+	}
 	if action == "resume" {
 		values := url.Values{"cancel_at_period_end": {"false"}, "proration_behavior": {"none"}}
 		if subscription.CancelAt != 0 && !subscription.Cancel {
@@ -70,7 +104,7 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		respond(w, 200, map[string]bool{"resumed": true})
 		return
 	}
-	if action == "quantity" && (subscription.Cancel || int64(quantity) <= item.Quantity) {
+	if action == "quantity" && (subscription.Cancel || subscription.CancelAt != 0 || int64(quantity) == item.Quantity || item.Quantity != int64(current.Plan.MaxClusters)) {
 		problem(w, 409, "subscription_changed", "Refresh your subscription before adjusting nodes. Resume a canceled subscription in billing first.")
 		return
 	}
@@ -91,6 +125,7 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		config.Set("features[subscription_update][enabled]", "true")
 		config.Set("features[subscription_update][default_allowed_updates][0]", "quantity")
 		config.Set("features[subscription_update][proration_behavior]", "always_invoice")
+		config.Set("features[subscription_update][schedule_at_period_end][conditions][0][type]", "decreasing_item_amount")
 		config.Set("features[subscription_update][products][0][product]", price.Product)
 		config.Set("features[subscription_update][products][0][prices][0]", item.Price.ID)
 	} else {
@@ -99,7 +134,7 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 	var configuration struct {
 		ID string `json:"id"`
 	}
-	if err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-change-config-"+instance+"-"+action+"-"+item.Price.ID+"-v1", config, &configuration); err != nil {
+	if err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-change-config-"+instance+"-"+action+"-"+item.Price.ID+"-v2", config, &configuration); err != nil {
 		billingProblem(w, err)
 		return
 	}

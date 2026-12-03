@@ -105,7 +105,7 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	if input.Type == "drill" || input.Type == "restore" || input.Type == "takeover" || (input.Type == "protection-cleanup" && input.Payload["cleanupMode"] == "drill") {
+	if input.Type == "drill" || input.Type == "restore" || input.Type == "takeover" || (input.Type == "protection-cleanup" && (input.Payload["cleanupMode"] == "drill" || input.Payload["cleanupMode"] == "takeover")) {
 		existingID, err := guardDrillCleanup(tx, input, tenantID)
 		if err != nil {
 			return Task{}, err
@@ -366,6 +366,7 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 	payloadExpr := "payload"
 	if filter.Summary {
 		payloadExpr = `jsonb_strip_nulls(jsonb_build_object(
+			'namespaceOwnership',payload->'namespaceOwnership','recoveryTaskId',payload->'recoveryTaskId',
 			'namespace',payload->'namespace','sourceNamespace',payload->'sourceNamespace',
 			'sourceNamespaces',payload->'sourceNamespaces','namespaceMode',payload->'namespaceMode',
 			'targetNamespace',payload->'targetNamespace','targetNamespaces',payload->'targetNamespaces',
@@ -381,6 +382,7 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 			'storageLocation',payload->'storageLocation','repository',payload->'repository','name',payload->'name',
 			'sizeMetricsV2',payload->'sizeMetricsV2','restorePointChanges',payload->'restorePointChanges'))`
 	}
+	payloadExpr = `case when type='takeover' then coalesce((` + payloadExpr + `),'{}'::jsonb) || jsonb_build_object('takeoverLifecycle',takeover_lifecycle(id)) else (` + payloadExpr + `) end`
 	query := `
 		select id, tenant_id, coalesce(cluster_id::text, ''), coalesce(app_id::text, ''), coalesce(protection_plan_id::text, '') as protection_plan_id,
 		       coalesce(restore_point_id::text, ''), type, status, progress, coalesce(command_id::text, ''),

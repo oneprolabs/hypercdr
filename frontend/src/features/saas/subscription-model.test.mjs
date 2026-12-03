@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flexConfigurationDefaults, formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, workerQuotaNotice } from './subscription-model.ts';
+import { flexConfigurationDefaults, formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice } from './subscription-model.ts';
+
+test('subscription colors distinguish health, scheduled changes and payment problems', () => {
+  assert.equal(subscriptionStatusTone('active'), 'success');
+  assert.equal(subscriptionStatusTone('active', true), 'warning');
+  for (const status of ['past_due', 'unpaid', 'incomplete_expired']) assert.equal(subscriptionStatusTone(status, true), 'danger');
+  for (const status of ['incomplete', 'paused']) assert.equal(subscriptionStatusTone(status), 'warning');
+  for (const status of ['canceled', 'unknown']) assert.equal(subscriptionStatusTone(status), 'neutral');
+});
 
 test('Flex configuration preserves paid capacity and billing cycle but ignores expired Free history', () => {
   const subscription = { plan: { id: 'flex-annual', maxClusters: 40, interval: 'year' } };
@@ -8,6 +16,7 @@ test('Flex configuration preserves paid capacity and billing cycle but ignores e
   assert.deepEqual(flexConfigurationDefaults(45, subscription, true), { nodes: 45, interval: 'year' });
   assert.deepEqual(flexConfigurationDefaults(1, subscription, false), { nodes: 6, interval: 'month' });
   assert.deepEqual(flexConfigurationDefaults(0, null, false), { nodes: 6, interval: 'month' });
+  assert.deepEqual(flexConfigurationDefaults(2, { plan: { id: 'flex-monthly', maxClusters: 4, interval: 'month' }, pendingQuantity: 3 }, true), { nodes: 4, interval: 'month' });
 });
 
 test('worker quota notices distinguish grace from restrictions and preserve recovery points', () => {

@@ -196,6 +196,8 @@ type RestoreResultSummary struct {
 }
 
 type VolumeProgressItem struct {
+	Node                 string
+	Diagnostics          []string
 	SnapshotReady        bool
 	TemporaryVolumeReady bool
 	PreparationMessage   string
@@ -535,6 +537,9 @@ func (a *DynamicManifestApplier) getVolumeProgress(ctx context.Context, namespac
 				continue
 			}
 			progress := volumeProgressFromItem(resource.Kind, item)
+			if resource.Kind == "DataDownload" {
+				a.attachRestoreVolumeDiagnostics(ctx, item, &progress)
+			}
 			// OADP creates all PodVolumeRestore objects up front, but a queued
 			// object does not expose status.progress.totalBytes until Kopia starts
 			// it. With serial restore concurrency this used to leave the aggregate
@@ -671,6 +676,11 @@ func volumeProgressFromItem(kind string, item unstructured.Unstructured) VolumeP
 	if volume == "" {
 		volume, _, _ = unstructured.NestedString(item.Object, "spec", "sourcePVC")
 		namespace, _, _ = unstructured.NestedString(item.Object, "spec", "sourceNamespace")
+	}
+	if kind == "DataDownload" {
+		volume, _, _ = unstructured.NestedString(item.Object, "spec", "targetVolume", "pvc")
+		namespace, _, _ = unstructured.NestedString(item.Object, "spec", "targetVolume", "namespace")
+		pod = item.GetName()
 	}
 	startedAt, _, _ := unstructured.NestedString(item.Object, "status", "startTimestamp")
 	return VolumeProgressItem{

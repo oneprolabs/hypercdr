@@ -14,26 +14,32 @@ import (
 var ErrSubscriptionConflict = errors.New("subscription revision or ownership conflict")
 
 type TenantSubscription struct {
-	TenantID          string       `json:"-"`
-	Provider          string       `json:"provider"`
-	CustomerID        string       `json:"-"`
-	SubscriptionID    string       `json:"-"`
-	Plan              billing.Plan `json:"plan"`
-	Status            string       `json:"status"`
-	PeriodStart       time.Time    `json:"periodStart"`
-	PeriodEnd         time.Time    `json:"periodEnd"`
-	PaidUntil         *time.Time   `json:"paidUntil,omitempty"`
-	CancelAtPeriodEnd bool         `json:"cancelAtPeriodEnd"`
-	Revision          int64        `json:"-"`
+	TenantID           string       `json:"-"`
+	Provider           string       `json:"provider"`
+	CustomerID         string       `json:"-"`
+	SubscriptionID     string       `json:"-"`
+	Plan               billing.Plan `json:"plan"`
+	Status             string       `json:"status"`
+	PeriodStart        time.Time    `json:"periodStart"`
+	PeriodEnd          time.Time    `json:"periodEnd"`
+	PaidUntil          *time.Time   `json:"paidUntil,omitempty"`
+	CancelAtPeriodEnd  bool         `json:"cancelAtPeriodEnd"`
+	Revision           int64        `json:"-"`
+	PendingScheduleID  string       `json:"-"`
+	PendingQuantity    int          `json:"pendingQuantity"`
+	PendingEffectiveAt *time.Time   `json:"pendingEffectiveAt,omitempty"`
 }
 
 func ReadTenantSubscription(ctx context.Context, reader TenantLicenseReader, tenantID string) (*TenantSubscription, error) {
 	var snapshot TenantSubscription
-	err := reader.QueryRowContext(ctx, `select tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision from tenant_subscriptions where tenant_id=$1`, tenantID).Scan(&snapshot.TenantID, &snapshot.Provider, &snapshot.CustomerID, &snapshot.SubscriptionID, &snapshot.Plan.ID, &snapshot.Plan.Name, &snapshot.Status, &snapshot.Plan.MaxClusters, &snapshot.Plan.AmountMinor, &snapshot.Plan.Currency, &snapshot.Plan.Interval, &snapshot.PeriodStart, &snapshot.PeriodEnd, &snapshot.PaidUntil, &snapshot.CancelAtPeriodEnd, &snapshot.Revision)
+	err := reader.QueryRowContext(ctx, `select tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at from tenant_subscriptions where tenant_id=$1`, tenantID).Scan(&snapshot.TenantID, &snapshot.Provider, &snapshot.CustomerID, &snapshot.SubscriptionID, &snapshot.Plan.ID, &snapshot.Plan.Name, &snapshot.Status, &snapshot.Plan.MaxClusters, &snapshot.Plan.AmountMinor, &snapshot.Plan.Currency, &snapshot.Plan.Interval, &snapshot.PeriodStart, &snapshot.PeriodEnd, &snapshot.PaidUntil, &snapshot.CancelAtPeriodEnd, &snapshot.Revision, &snapshot.PendingScheduleID, &snapshot.PendingQuantity, &snapshot.PendingEffectiveAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	snapshot.Plan.Unlimited = snapshot.Plan.MaxClusters == 0
+	if err != nil {
+		return nil, err
+	}
 	return &snapshot, err
 }
 
@@ -46,6 +52,12 @@ func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSub
 	case "incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused":
 	default:
 		return false, errors.New("invalid subscription status")
+	}
+	if snapshot.PendingQuantity != 0 && (snapshot.PendingQuantity < 1 || snapshot.PendingQuantity >= snapshot.Plan.MaxClusters || snapshot.PendingScheduleID == "" || snapshot.PendingEffectiveAt == nil || !snapshot.PendingEffectiveAt.Equal(snapshot.PeriodEnd) || snapshot.CancelAtPeriodEnd) {
+		return false, errors.New("invalid pending node reduction")
+	}
+	if snapshot.PendingQuantity == 0 && (snapshot.PendingScheduleID != "" || snapshot.PendingEffectiveAt != nil) {
+		return false, errors.New("invalid pending node reduction")
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -70,11 +82,11 @@ func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSub
 			return false, ErrSubscriptionConflict
 		}
 	}
-	_, err = tx.ExecContext(ctx, `insert into tenant_subscriptions(tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) on conflict(tenant_id) do update set subscription_id=excluded.subscription_id,plan_id=excluded.plan_id,plan_name=excluded.plan_name,status=excluded.status,max_clusters=excluded.max_clusters,amount_minor=excluded.amount_minor,currency=excluded.currency,billing_interval=excluded.billing_interval,period_start=excluded.period_start,period_end=excluded.period_end,paid_until=excluded.paid_until,cancel_at_period_end=excluded.cancel_at_period_end,revision=excluded.revision,updated_at=now()`, snapshot.TenantID, snapshot.Provider, snapshot.CustomerID, snapshot.SubscriptionID, snapshot.Plan.ID, snapshot.Plan.Name, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.Plan.AmountMinor, snapshot.Plan.Currency, snapshot.Plan.Interval, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd, snapshot.Revision)
+	_, err = tx.ExecContext(ctx, `insert into tenant_subscriptions(tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) on conflict(tenant_id) do update set subscription_id=excluded.subscription_id,plan_id=excluded.plan_id,plan_name=excluded.plan_name,status=excluded.status,max_clusters=excluded.max_clusters,amount_minor=excluded.amount_minor,currency=excluded.currency,billing_interval=excluded.billing_interval,period_start=excluded.period_start,period_end=excluded.period_end,paid_until=excluded.paid_until,cancel_at_period_end=excluded.cancel_at_period_end,revision=excluded.revision,pending_schedule_id=excluded.pending_schedule_id,pending_quantity=excluded.pending_quantity,pending_effective_at=excluded.pending_effective_at,updated_at=now()`, snapshot.TenantID, snapshot.Provider, snapshot.CustomerID, snapshot.SubscriptionID, snapshot.Plan.ID, snapshot.Plan.Name, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.Plan.AmountMinor, snapshot.Plan.Currency, snapshot.Plan.Interval, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd, snapshot.Revision, snapshot.PendingScheduleID, snapshot.PendingQuantity, snapshot.PendingEffectiveAt)
 	if err != nil {
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, `insert into tenant_subscription_history(tenant_id,revision,plan_id,status,max_clusters,paid_until,cancel_at_period_end) values($1,$2,$3,$4,$5,$6,$7)`, snapshot.TenantID, snapshot.Revision, snapshot.Plan.ID, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd)
+	_, err = tx.ExecContext(ctx, `insert into tenant_subscription_history(tenant_id,revision,plan_id,status,max_clusters,paid_until,cancel_at_period_end,pending_quantity,pending_effective_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`, snapshot.TenantID, snapshot.Revision, snapshot.Plan.ID, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd, snapshot.PendingQuantity, snapshot.PendingEffectiveAt)
 	if err != nil {
 		return false, err
 	}
@@ -89,6 +101,10 @@ func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSub
 }
 
 func subscriptionComparable(snapshot TenantSubscription) TenantSubscription {
+	if snapshot.PendingEffectiveAt != nil {
+		effective := snapshot.PendingEffectiveAt.UTC().Truncate(time.Microsecond)
+		snapshot.PendingEffectiveAt = &effective
+	}
 	snapshot.Plan.Description = ""
 	snapshot.PeriodStart = snapshot.PeriodStart.UTC().Truncate(time.Microsecond)
 	snapshot.PeriodEnd = snapshot.PeriodEnd.UTC().Truncate(time.Microsecond)

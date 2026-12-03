@@ -145,6 +145,8 @@ func retentionCleanupCommandFromPayload(payload map[string]any) *protocol.Retent
 
 func protectionCleanupCommandFromPayload(payload map[string]any) *protocol.ProtectionCleanupCommand {
 	return &protocol.ProtectionCleanupCommand{
+		RecoveryTaskID:       stringPayload(payload, "recoveryTaskId"),
+		NamespaceOwnership:   recoveryNamespaceOwnershipFromAny(payload["namespaceOwnership"]),
 		PlanID:               stringPayload(payload, "planId"),
 		CleanupMode:          stringPayload(payload, "cleanupMode"),
 		ScheduleName:         stringPayload(payload, "scheduleName"),
