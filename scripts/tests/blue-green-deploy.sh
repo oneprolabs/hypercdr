@@ -36,10 +36,15 @@ grep -Fq 'https://127.0.0.1/readyz' "${ROOT_DIR}/scripts/release/deploy-blue-gre
 grep -Fq 'sync_auth_challenge_env' "${ROOT_DIR}/scripts/release/deploy-blue-green.sh"
 
 FAKE_BIN="${RUNTIME_DIR}/bin"
+export FAKE_SWITCH_SCRIPT="${ROOT_DIR}/backend/cmd/platform-stripe-mode/switch-stripe-mode.sh"
 mkdir -p "${FAKE_BIN}"
 cat >"${FAKE_BIN}/docker" <<'EOF'
 #!/usr/bin/env bash
 set -e
+if [[ "$*" == *--print-script* ]]; then
+  cat "$FAKE_SWITCH_SCRIPT"
+  exit 0
+fi
 if [[ "$1" == ps ]]; then
   printf '%s\n' "${FAKE_DOCKER_PS:-}"
   exit 0
@@ -91,6 +96,8 @@ HCDR_HEALTH_INTERVAL=0 \
 PATH="${FAKE_BIN}:${PATH}" \
   "${ROOT_DIR}/scripts/release/deploy-blue-green.sh" 1.0.33.20260916
 grep -Fxq blue "${RUNTIME_DIR}/.active_color"
+cmp "$FAKE_SWITCH_SCRIPT" "${RUNTIME_DIR}/switch-stripe-mode.sh"
+test -x "${RUNTIME_DIR}/switch-stripe-mode.sh"
 test -s "${RUNTIME_DIR}/tls.crt"
 test -s "${RUNTIME_DIR}/tls.key"
 grep -Fxq "HCDR_TLS_CERT_FILE=${RUNTIME_DIR}/tls.crt" "${RUNTIME_DIR}/.env"

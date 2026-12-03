@@ -48,7 +48,7 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		billingProblem(w, err)
 		return
 	}
-	if subscription.ID != current.SubscriptionID || subscription.Live || subscription.Customer != customer || !stripeMetadataMatches(subscription.Metadata, instance, principal.TenantID, true) || subscription.Status != "active" || len(subscription.Items.Data) != 1 || subscription.Items.Data[0].ID == "" || subscription.Items.Data[0].Price.ID != s.cfg.Stripe.Prices[current.Plan.ID] {
+	if subscription.ID != current.SubscriptionID || (subscription.Live != s.cfg.Stripe.Live()) || subscription.Customer != customer || !stripeMetadataMatches(subscription.Metadata, instance, principal.TenantID, !s.cfg.Stripe.Live()) || subscription.Status != "active" || len(subscription.Items.Data) != 1 || subscription.Items.Data[0].ID == "" || subscription.Items.Data[0].Price.ID != s.cfg.Stripe.Prices[current.Plan.ID] {
 		billingProblem(w, errStripeOwnership)
 		return
 	}
@@ -118,8 +118,8 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 			billingProblem(w, err)
 			return
 		}
-		if price.Live || price.Product == "" {
-			billingProblem(w, fmt.Errorf("invalid sandbox price"))
+		if (price.Live != s.cfg.Stripe.Live()) || price.Product == "" {
+			billingProblem(w, fmt.Errorf("invalid billing price"))
 			return
 		}
 		config.Set("features[subscription_update][enabled]", "true")

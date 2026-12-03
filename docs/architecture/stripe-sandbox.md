@@ -1,4 +1,14 @@
-# Stripe sandbox subscription adapter
+# Stripe subscription adapter (test/live)
+
+Operational switching and rollback: [正式收费切换](../deployment/stripe-live.zh.md).
+Migration 000073 partitions customers, checkout intents, webhook deduplication,
+portal configurations, subscription snapshots and revision histories by billing
+mode. Existing records remain test records. The database active mode must match
+the API configuration; an explicit offline `platform-stripe-mode` command is
+required to switch. Shared billing locks prevent switching during an operation;
+stale API instances refuse subsequent billing operations. Entitlement reads and
+task admission only use the active mode. Switching does not cancel remote
+subscriptions, transfer paid access, or reset the existing overage grace clock.
 
 ## Configuration and safety boundary
 
@@ -8,14 +18,15 @@ at most 16 KiB). Its literal `NAME=value` entries are:
 ```
 HCDR_STRIPE_MODE=test
 HCDR_STRIPE_SECRET_KEY=rk_test_REPLACE_OUTSIDE_GIT
-HCDR_STRIPE_STANDARD_PRICE_ID=price_REPLACE_STANDARD
-HCDR_STRIPE_BUSINESS_PRICE_ID=price_REPLACE_BUSINESS
+HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID=price_REPLACE_MONTHLY
+HCDR_STRIPE_FLEX_ANNUAL_PRICE_ID=price_REPLACE_ANNUAL
 HCDR_STRIPE_WEBHOOK_SECRET=whsec_REPLACE_OUTSIDE_GIT
 ```
 
 Do not place real credentials in documentation, command arguments, screenshots,
 the source tree, or shell history. The file is parsed, not executed. Unknown or
-duplicate entries, live keys, and public file permissions fail startup. Private
+duplicate entries, mismatched mode/key prefixes, and public file permissions fail startup. Use
+`live` with a restricted `rk_live_` key only after explicit activation. Private
 deployments cannot enable this adapter. An empty webhook secret leaves purchases
 disabled, allowing read-only and write-permission preflight before activation.
 
@@ -24,7 +35,7 @@ bounded response size, no redirect following, and sanitized errors. Write calls
 require an idempotency key. The restricted sandbox key needs Customer, Checkout,
 Subscription and Customer Portal operations plus reads for Products/Prices,
 Invoices/Invoice Payments, Payment Intents and Charges. Do not grant unrelated
-live-mode or account-administration access.
+account-administration access. Test keys are never accepted in live mode or vice versa.
 
 For local sandbox verification, Stripe CLI can forward genuine events to the
 local webhook endpoint. Its signing secret must match the API configuration.
@@ -36,8 +47,9 @@ for accelerated lifecycle acceptance, not for ordinary checkout operation.
 
 ## Checkout and ownership
 
-The server chooses the price and quantity (always 1), tenant and customer from
-the authenticated principal and configured catalog. Client-supplied capacity,
+The server chooses the price, tenant and customer from
+the authenticated principal and configured catalog. Flex quantity is validated
+against current node usage. Client-supplied
 price, customer and redirect URL fields are rejected. Only tenant administrators
 can purchase or open the portal; business-role permissions do not grant billing
 administration.
@@ -66,8 +78,9 @@ The sole public billing endpoint is exact `POST
 authentication. Raw payloads are limited to 1 MiB and verified using HMAC-SHA256,
 constant-time comparison and a five-minute past/future timestamp tolerance.
 Browser Origin/session checks are not applied to this server-to-server endpoint.
-Signed live events are rejected. A successful response means the event has been
-durably deduplicated by event ID, not that the payment has been applied. Only
+Signed events whose explicit livemode differs from the configured mode are rejected.
+A successful response means the event has been
+durably deduplicated by event ID and mode, not that the payment has been applied. Only
 customer/event identifiers and type are stored, not full billing payloads.
 
 A lifecycle-bound worker checks the inbox every five seconds, retries failures
@@ -80,7 +93,7 @@ increasing revisions; unchanged state is a no-op.
 Commercial entitlement requires a matching paid invoice for the same customer,
 subscription, price, quantity, currency and current full billing period. The
 paid amount must cover the approved offer, and verified invoice payments must
-link to successful test-mode PaymentIntents and their paid charges without
+link to successful matching-mode PaymentIntents and their paid charges without
 refunds or disputes. Payment method availability is managed in Stripe Dashboard;
 Checkout disables Adaptive Pricing to retain the approved USD currency. Trials,
 out-of-band paid markers, credits alone, unpaid invoices and success URL visits
@@ -90,14 +103,15 @@ does not create new paid access. Existing unexpired confirmed access is retained
 until a subsequent successful reconciliation or its previously stored expiry.
 
 Scheduled cancellation preserves confirmed paid access until expiry. Expiry
-returns to Free (one cluster) without deleting clusters or interrupting tasks.
+returns to Free (five worker nodes), retaining existing recovery points. After
+the 30-day over-quota grace period new Sync, Drill and real recovery are restricted.
 For an active subscription, a positive `cancel_at` equal to its item period end
 also represents period-end cancellation, even when `cancel_at_period_end` is
 false. Completed cancellations are not displayed as merely scheduled.
 The portal allows invoices, customer email, payment methods and period-end
-cancellation; in-place tier changes/proration are intentionally not enabled in
-this first sandbox adapter. They require separate paid-proration acceptance,
-not an unverified expansion of entitlement based on a new subscription price.
+cancellation. Flex increases require verified proration payment; decreases are
+scheduled for the next period and must not fall below current worker usage.
+No entitlement expansion is granted solely because a price or quantity changed.
 
 ## Validation
 

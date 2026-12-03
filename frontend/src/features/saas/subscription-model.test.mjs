@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flexConfigurationDefaults, formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice } from './subscription-model.ts';
+import { flexAdjustmentAction, flexConfigurationDefaults, formatClusterCapacity, formatSubscriptionPrice, subscriptionCheckoutAvailable, subscriptionNotice, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice } from './subscription-model.ts';
+
+test('pending reductions expose a cancellation action instead of a disabled adjustment', () => {
+  const subscription = { plan: { maxClusters: 11 }, pendingQuantity: 10, pendingEffectiveAt: '2027-01-02T04:33:04Z' };
+  for (const quantity of [11, 12, 9, NaN]) assert.equal(flexAdjustmentAction(subscription, quantity), 'cancel_reduction');
+  const cleared = { ...subscription, pendingQuantity: 0, pendingEffectiveAt: undefined };
+  assert.equal(flexAdjustmentAction(cleared, 11), 'unchanged');
+  assert.equal(flexAdjustmentAction(cleared, 12), 'quantity');
+  assert.equal(flexAdjustmentAction(cleared, 9), 'quantity');
+});
 
 test('subscription colors distinguish health, scheduled changes and payment problems', () => {
   assert.equal(subscriptionStatusTone('active'), 'success');

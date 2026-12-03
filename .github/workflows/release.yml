@@ -337,6 +337,8 @@ jobs:
             fetch_asset docker/nginx/edge.conf
             fetch_asset docker/nginx/upstream.conf.default
             fetch_asset scripts/release/deploy-blue-green.sh
+            fetch_asset scripts/release/stripe-config.sh
+            fetch_asset backend/cmd/platform-stripe-mode/switch-stripe-mode.sh
             fetch_asset scripts/release/configure-public-url.sh
             fetch_asset scripts/lib/registry-config.sh
             chmod +x "${source_path}/scripts/release/deploy-blue-green.sh"
@@ -377,6 +379,7 @@ jobs:
               install -m 0644 "${source_path}/docker-compose.yml" "${deploy_path}/docker-compose.yaml"
               install -m 0644 "${source_path}/docker/nginx/edge.conf" "${deploy_path}/nginx/conf.d/default.conf"
               install -m 0755 "${source_path}/scripts/release/deploy-blue-green.sh" "${deploy_path}/deploy-blue-green.sh"
+              install -m 0644 "${source_path}/scripts/release/stripe-config.sh" "${deploy_path}/stripe-config.sh"
               install -m 0644 "${source_path}/scripts/lib/registry-config.sh" "${deploy_path}/registry-config.sh"
               HCDR_INSTALL_DIR="${deploy_path}" "${deploy_path}/deploy-blue-green.sh" '${{ needs.publish.outputs.image_version }}'
             fi

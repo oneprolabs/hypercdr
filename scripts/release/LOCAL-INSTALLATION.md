@@ -33,6 +33,7 @@ required on the target host.
 | `upgrade-local.sh` | Entry point for an existing Docker installation |
 | `release-manifest.json` | Release version and component image metadata |
 | `configure-public-url.sh` | Update the canonical platform address in the database without restarting the API |
+| `switch-stripe-mode.sh` | Prepare and validate Stripe test/live configuration, back up, switch billing mode and restart the active API with automatic recovery on failure |
 | `compose.yaml` | Docker Compose template |
 | `config/registries.conf` | Registry profiles |
 | `start-platform.sh`, `stop-platform.sh`, `restart-platform.sh` | Service lifecycle helpers |

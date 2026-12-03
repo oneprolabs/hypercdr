@@ -47,14 +47,14 @@ func (s *Service) verifyStripeCustomer(ctx context.Context, customer, instance, 
 	if err := s.stripe.Request(ctx, "GET", "/customers/"+url.PathEscape(customer), "", nil, &remote); err != nil {
 		return err
 	}
-	if remote.ID != customer || remote.Live || remote.Deleted || !stripeMetadataMatches(remote.Metadata, instance, tenant, true) {
+	if remote.ID != customer || (remote.Live != s.cfg.Stripe.Live()) || remote.Deleted || !stripeMetadataMatches(remote.Metadata, instance, tenant, !s.cfg.Stripe.Live()) {
 		return errStripeOwnership
 	}
 	return nil
 }
 
 func (s *Service) legacyCheckoutOwnsSubscription(ctx context.Context, tenant, customer, subscription, instance string) (bool, error) {
-	rows, err := s.db.QueryContext(ctx, `select session_id from tenant_stripe_checkouts where tenant_id=$1 and customer_id=$2 and session_id is not null and state in ('open','complete') order by created_at desc limit 100`, tenant, customer)
+	rows, err := s.db.QueryContext(ctx, `select session_id from tenant_stripe_checkouts where tenant_stripe_checkouts.billing_mode=stripe_active_mode() and tenant_id=$1 and customer_id=$2 and session_id is not null and state in ('open','complete') order by created_at desc limit 100`, tenant, customer)
 	if err != nil {
 		return false, err
 	}
@@ -77,7 +77,7 @@ func (s *Service) legacyCheckoutOwnsSubscription(ctx context.Context, tenant, cu
 		if err := s.stripe.Request(ctx, "GET", "/checkout/sessions/"+url.PathEscape(id), "", nil, &session); err != nil {
 			return false, err
 		}
-		if session.ID == id && !session.Live && session.Customer == customer && session.Reference == tenant && session.Status == "complete" && session.Subscription == subscription && stripeMetadataMatches(session.Metadata, instance, tenant, true) {
+		if session.ID == id && session.Live == s.cfg.Stripe.Live() && session.Customer == customer && session.Reference == tenant && session.Status == "complete" && session.Subscription == subscription && stripeMetadataMatches(session.Metadata, instance, tenant, !s.cfg.Stripe.Live()) {
 			return true, nil
 		}
 	}

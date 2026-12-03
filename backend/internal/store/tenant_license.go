@@ -104,7 +104,7 @@ func ReadTenantLicenseUsage(ctx context.Context, reader TenantLicenseReader, ten
 	var subscriptionClusters sql.NullInt64
 	var paidUntil, periodStart sql.NullTime
 	var workerOverageStarted sql.NullTime
-	err := reader.QueryRowContext(ctx, `select e.source,l.id,l.revision,l.max_clusters,l.valid_from,l.valid_until,(select count(*) from clusters c where c.tenant_id=e.tenant_id),coalesce((select sum(greatest(c.node_count,0)) from clusters c where c.tenant_id=e.tenant_id),0),s.status,s.max_clusters,s.paid_until,s.period_start,twes.overage_started_at from tenant_entitlements e left join tenant_licenses l on l.id=e.license_id and l.tenant_id=e.tenant_id left join tenant_subscriptions s on s.tenant_id=e.tenant_id left join tenant_worker_entitlement_state twes on twes.tenant_id=e.tenant_id where e.tenant_id=$1`, tenantID).Scan(&usage.Source, &licenseID, &revision, &clusters, &validFrom, &validUntil, &usage.UsedClusters, &usage.WorkerNodes, &subscriptionStatus, &subscriptionClusters, &paidUntil, &periodStart, &workerOverageStarted)
+	err := reader.QueryRowContext(ctx, `select e.source,l.id,l.revision,l.max_clusters,l.valid_from,l.valid_until,(select count(*) from clusters c where c.tenant_id=e.tenant_id),coalesce((select sum(greatest(c.node_count,0)) from clusters c where c.tenant_id=e.tenant_id),0),s.status,s.max_clusters,s.paid_until,s.period_start,twes.overage_started_at from tenant_entitlements e left join tenant_licenses l on l.id=e.license_id and l.tenant_id=e.tenant_id left join tenant_subscriptions s on s.tenant_id=e.tenant_id and s.billing_mode=stripe_active_mode() left join tenant_worker_entitlement_state twes on twes.tenant_id=e.tenant_id where e.tenant_id=$1`, tenantID).Scan(&usage.Source, &licenseID, &revision, &clusters, &validFrom, &validUntil, &usage.UsedClusters, &usage.WorkerNodes, &subscriptionStatus, &subscriptionClusters, &paidUntil, &periodStart, &workerOverageStarted)
 	if err != nil {
 		return TenantLicenseUsage{}, err
 	}
@@ -167,7 +167,7 @@ func CheckWorkerTaskAdmission(ctx context.Context, tx *sql.Tx, tenantID, taskTyp
 	var subscriptionStatus string
 	var subscriptionMax int
 	var paidUntil, periodStart sql.NullTime
-	err := tx.QueryRowContext(ctx, `select s.status,s.max_clusters,s.paid_until,s.period_start from tenant_subscriptions s join tenant_entitlements e on e.tenant_id=s.tenant_id and e.source='subscription' where s.tenant_id=$1`, tenantID).Scan(&subscriptionStatus, &subscriptionMax, &paidUntil, &periodStart)
+	err := tx.QueryRowContext(ctx, `select s.status,s.max_clusters,s.paid_until,s.period_start from tenant_subscriptions s join tenant_entitlements e on e.tenant_id=s.tenant_id and e.source='subscription' where s.tenant_id=$1 and s.billing_mode=stripe_active_mode()`, tenantID).Scan(&subscriptionStatus, &subscriptionMax, &paidUntil, &periodStart)
 	if err == nil && paidUntil.Valid && paidUntil.Time.After(now) && !periodStart.Time.After(now) && (subscriptionStatus == "active" || subscriptionStatus == "past_due" || subscriptionStatus == "canceled") {
 		maxNodes = subscriptionMax
 	} else if !errors.Is(err, sql.ErrNoRows) && err != nil {

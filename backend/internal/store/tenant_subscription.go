@@ -14,6 +14,7 @@ import (
 var ErrSubscriptionConflict = errors.New("subscription revision or ownership conflict")
 
 type TenantSubscription struct {
+	BillingMode        string       `json:"-"`
 	TenantID           string       `json:"-"`
 	Provider           string       `json:"provider"`
 	CustomerID         string       `json:"-"`
@@ -32,7 +33,7 @@ type TenantSubscription struct {
 
 func ReadTenantSubscription(ctx context.Context, reader TenantLicenseReader, tenantID string) (*TenantSubscription, error) {
 	var snapshot TenantSubscription
-	err := reader.QueryRowContext(ctx, `select tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at from tenant_subscriptions where tenant_id=$1`, tenantID).Scan(&snapshot.TenantID, &snapshot.Provider, &snapshot.CustomerID, &snapshot.SubscriptionID, &snapshot.Plan.ID, &snapshot.Plan.Name, &snapshot.Status, &snapshot.Plan.MaxClusters, &snapshot.Plan.AmountMinor, &snapshot.Plan.Currency, &snapshot.Plan.Interval, &snapshot.PeriodStart, &snapshot.PeriodEnd, &snapshot.PaidUntil, &snapshot.CancelAtPeriodEnd, &snapshot.Revision, &snapshot.PendingScheduleID, &snapshot.PendingQuantity, &snapshot.PendingEffectiveAt)
+	err := reader.QueryRowContext(ctx, `select billing_mode,tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at from tenant_subscriptions where tenant_id=$1 and billing_mode=stripe_active_mode()`, tenantID).Scan(&snapshot.BillingMode, &snapshot.TenantID, &snapshot.Provider, &snapshot.CustomerID, &snapshot.SubscriptionID, &snapshot.Plan.ID, &snapshot.Plan.Name, &snapshot.Status, &snapshot.Plan.MaxClusters, &snapshot.Plan.AmountMinor, &snapshot.Plan.Currency, &snapshot.Plan.Interval, &snapshot.PeriodStart, &snapshot.PeriodEnd, &snapshot.PaidUntil, &snapshot.CancelAtPeriodEnd, &snapshot.Revision, &snapshot.PendingScheduleID, &snapshot.PendingQuantity, &snapshot.PendingEffectiveAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -44,6 +45,9 @@ func ReadTenantSubscription(ctx context.Context, reader TenantLicenseReader, ten
 }
 
 func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSubscription) (bool, error) {
+	if snapshot.BillingMode == "" {
+		snapshot.BillingMode = "test"
+	}
 	snapshot = subscriptionComparable(snapshot)
 	if snapshot.TenantID == "" || snapshot.Provider != "stripe" || strings.TrimSpace(snapshot.CustomerID) == "" || strings.TrimSpace(snapshot.CustomerID) != snapshot.CustomerID || len(snapshot.CustomerID) > 255 || strings.TrimSpace(snapshot.SubscriptionID) == "" || strings.TrimSpace(snapshot.SubscriptionID) != snapshot.SubscriptionID || len(snapshot.SubscriptionID) > 255 || snapshot.Revision < 1 || snapshot.Plan.Validate() != nil || snapshot.PeriodStart.IsZero() || snapshot.PeriodEnd.IsZero() || !snapshot.PeriodEnd.After(snapshot.PeriodStart) || (snapshot.PaidUntil != nil && (snapshot.PaidUntil.After(snapshot.PeriodEnd) || !snapshot.PaidUntil.After(snapshot.PeriodStart))) {
 		return false, errors.New("invalid subscription snapshot")
@@ -64,6 +68,12 @@ func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSub
 		return false, err
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `select pg_advisory_xact_lock_shared(hashtext('stripe-billing-mode'))`); err != nil {
+		return false, err
+	}
+	if err = CheckStripeMode(ctx, tx, snapshot.BillingMode); err != nil {
+		return false, err
+	}
 	if _, err = tx.ExecContext(ctx, `select pg_advisory_xact_lock(hashtext($1))`, snapshot.TenantID); err != nil {
 		return false, err
 	}
@@ -82,7 +92,7 @@ func ApplyTenantSubscription(ctx context.Context, db *sql.DB, snapshot TenantSub
 			return false, ErrSubscriptionConflict
 		}
 	}
-	_, err = tx.ExecContext(ctx, `insert into tenant_subscriptions(tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) on conflict(tenant_id) do update set subscription_id=excluded.subscription_id,plan_id=excluded.plan_id,plan_name=excluded.plan_name,status=excluded.status,max_clusters=excluded.max_clusters,amount_minor=excluded.amount_minor,currency=excluded.currency,billing_interval=excluded.billing_interval,period_start=excluded.period_start,period_end=excluded.period_end,paid_until=excluded.paid_until,cancel_at_period_end=excluded.cancel_at_period_end,revision=excluded.revision,pending_schedule_id=excluded.pending_schedule_id,pending_quantity=excluded.pending_quantity,pending_effective_at=excluded.pending_effective_at,updated_at=now()`, snapshot.TenantID, snapshot.Provider, snapshot.CustomerID, snapshot.SubscriptionID, snapshot.Plan.ID, snapshot.Plan.Name, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.Plan.AmountMinor, snapshot.Plan.Currency, snapshot.Plan.Interval, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd, snapshot.Revision, snapshot.PendingScheduleID, snapshot.PendingQuantity, snapshot.PendingEffectiveAt)
+	_, err = tx.ExecContext(ctx, `insert into tenant_subscriptions(tenant_id,provider,customer_id,subscription_id,plan_id,plan_name,status,max_clusters,amount_minor,currency,billing_interval,period_start,period_end,paid_until,cancel_at_period_end,revision,pending_schedule_id,pending_quantity,pending_effective_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) on conflict(tenant_id,billing_mode) do update set subscription_id=excluded.subscription_id,plan_id=excluded.plan_id,plan_name=excluded.plan_name,status=excluded.status,max_clusters=excluded.max_clusters,amount_minor=excluded.amount_minor,currency=excluded.currency,billing_interval=excluded.billing_interval,period_start=excluded.period_start,period_end=excluded.period_end,paid_until=excluded.paid_until,cancel_at_period_end=excluded.cancel_at_period_end,revision=excluded.revision,pending_schedule_id=excluded.pending_schedule_id,pending_quantity=excluded.pending_quantity,pending_effective_at=excluded.pending_effective_at,updated_at=now()`, snapshot.TenantID, snapshot.Provider, snapshot.CustomerID, snapshot.SubscriptionID, snapshot.Plan.ID, snapshot.Plan.Name, snapshot.Status, snapshot.Plan.MaxClusters, snapshot.Plan.AmountMinor, snapshot.Plan.Currency, snapshot.Plan.Interval, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.PaidUntil, snapshot.CancelAtPeriodEnd, snapshot.Revision, snapshot.PendingScheduleID, snapshot.PendingQuantity, snapshot.PendingEffectiveAt)
 	if err != nil {
 		return false, err
 	}

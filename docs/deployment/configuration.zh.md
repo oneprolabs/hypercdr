@@ -56,7 +56,7 @@ Docker 安装及升级会在安装目录自动创建 `secrets/stripe.env`，目�
 
 管理员填写 `HCDR_STRIPE_SECRET_KEY`、`HCDR_STRIPE_WEBHOOK_SECRET` 和 Flex 月付/年付 Price ID 后，重启 API 以读取文件。首次设置或修改 Compose 的配置路径时需要重建 API 容器。不要将文件加入 Git、镜像、安装包或日志。
 
-文件名不绑定测试或正式环境，但当前实现仅支持 `HCDR_STRIPE_MODE=test` 和受限测试密钥 `rk_test_…`。`live` 尚未开放，不能仅替换为正式密钥启用收费。每个部署单独配置 `/api/v1/saas/subscription/webhook` 接收端和签名密钥；不同部署可以共享沙箱价格，客户/订阅按实例 ID 与组织 ID 关联。
+文件名不绑定测试或正式环境。`HCDR_STRIPE_MODE=test` 必须使用 `rk_test_…`，`live` 必须使用 `rk_live_…`；密钥、价格、支付凭据和回调的模式必须一致。每个部署单独配置 `/api/v1/saas/subscription/webhook` 接收端和签名密钥；客户/订阅按实例 ID、组织 ID 和支付模式隔离。切换模式还需显式切换数据库模式，仅替换密钥不会启用收费，错配会拒绝启动。操作及回滚步骤见 [Stripe 正式收费切换](stripe-live.zh.md)。安装默认仍为 test，升级不会覆盖已有配置。
 
 ## 更改平台访问地址（IP 切换域名）
 

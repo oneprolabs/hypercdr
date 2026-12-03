@@ -34,6 +34,11 @@ export function flexConfigurationDefaults(workerNodes: number, subscription: Sub
   return { nodes: current ? Math.max(1, workerNodes, current.plan.maxClusters) : Math.max(6, workerNodes), interval: current?.plan.interval ?? 'month' };
 }
 
+export function flexAdjustmentAction(subscription: SubscriptionSnapshot | null, quantity: number): 'cancel_reduction' | 'quantity' | 'unchanged' {
+  if (subscription?.pendingQuantity && subscription.pendingEffectiveAt) return 'cancel_reduction';
+  return quantity === subscription?.plan.maxClusters ? 'unchanged' : 'quantity';
+}
+
 export function subscriptionStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     active: 'Active', past_due: 'Payment overdue', canceled: 'Canceled', unpaid: 'Unpaid',

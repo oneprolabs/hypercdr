@@ -103,7 +103,7 @@ func ConfigFromEnvironment() (Config, error) {
 		return c, err
 	}
 	if !c.SaaS && c.Stripe.SecretKey != "" {
-		return c, errors.New("Stripe sandbox is only available in SaaS mode")
+		return c, errors.New("Stripe billing is only available in SaaS mode")
 	}
 	return c, nil
 }

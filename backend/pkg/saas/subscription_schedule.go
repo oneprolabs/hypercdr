@@ -34,11 +34,11 @@ func (s *Service) readPendingReduction(ctx context.Context, subscription stripeS
 	if err := s.stripe.Request(ctx, "GET", "/subscription_schedules/"+url.PathEscape(subscription.Schedule), "", nil, &schedule); err != nil {
 		return nil, err
 	}
-	return validatePendingReduction(subscription, schedule)
+	return validatePendingReduction(subscription, schedule, s.cfg.Stripe.Live())
 }
 
-func validatePendingReduction(subscription stripeSubscription, schedule stripeSchedule) (*pendingReduction, error) {
-	if schedule.ID != subscription.Schedule || schedule.Live || schedule.Customer != subscription.Customer || schedule.Subscription != subscription.ID || schedule.Status != "active" {
+func validatePendingReduction(subscription stripeSubscription, schedule stripeSchedule, liveMode ...bool) (*pendingReduction, error) {
+	if schedule.ID != subscription.Schedule || schedule.Live != expectedStripeLive(liveMode) || subscription.Live != expectedStripeLive(liveMode) || schedule.Customer != subscription.Customer || schedule.Subscription != subscription.ID || schedule.Status != "active" {
 		return nil, errStripeOwnership
 	}
 	if len(subscription.Items.Data) != 1 {

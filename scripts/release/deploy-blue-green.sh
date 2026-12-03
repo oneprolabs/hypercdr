@@ -322,6 +322,15 @@ deploy_version() {
     die "public /readyz did not become healthy"
   fi
   log "traffic switched to $candidate"
+  local switch_script
+  switch_script="$(mktemp "${INSTALL_DIR}/.switch-stripe-mode.XXXXXX")"
+  if compose --profile "$candidate" run --rm --no-deps -T --entrypoint platform-stripe-mode "hypercdr-platform-api-${candidate}" --print-script > "$switch_script" && [[ -s "$switch_script" ]] && bash -n "$switch_script"; then
+    chmod 755 "$switch_script"
+    mv -f "$switch_script" "${INSTALL_DIR}/switch-stripe-mode.sh"
+  else
+    rm -f "$switch_script"
+    log "billing switch helper not available in this image; existing helper retained"
+  fi
   set_env_value "$ENV_FILE" REGISTRATION_EXECUTOR_IMAGE "$(image_ref "${registry}" "cluster-registration-executor" "${version}")"
   load_runtime_env
   compose pull hypercdr-cluster-registration-executor

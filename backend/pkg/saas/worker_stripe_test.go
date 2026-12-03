@@ -23,7 +23,7 @@ func TestWorkerCheckoutRejectsExistingStripeSubscription(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	billingProblem(response, err)
-	if response.Code != 409 || !strings.Contains(response.Body.String(), "subscription_already_exists") || !strings.Contains(response.Body.String(), "Stripe sandbox") {
+	if response.Code != 409 || !strings.Contains(response.Body.String(), "subscription_already_exists") || !strings.Contains(response.Body.String(), "existing Stripe subscription") {
 		t.Fatalf("missing actionable subscription error: %d %s", response.Code, response.Body.String())
 	}
 }

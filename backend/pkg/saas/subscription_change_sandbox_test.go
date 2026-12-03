@@ -22,7 +22,7 @@ func TestSubscriptionChangeStripeSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.SecretKey == "" || config.Prices["flex-monthly"] == "" {
+	if config.Live() || config.SecretKey == "" || config.Prices["flex-monthly"] == "" {
 		t.Fatal("sandbox Flex configuration is required")
 	}
 	service, mail := newTestService(t)

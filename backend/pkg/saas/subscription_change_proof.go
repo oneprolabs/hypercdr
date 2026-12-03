@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func paidNodeIncrease(invoice stripeInvoice, subscription stripeSubscription, current *store.TenantSubscription, planID, currency, price string) bool {
+func paidNodeIncrease(invoice stripeInvoice, subscription stripeSubscription, current *store.TenantSubscription, planID, currency, price string, liveMode ...bool) bool {
 	if current == nil || len(subscription.Items.Data) != 1 {
 		return false
 	}
@@ -15,7 +15,7 @@ func paidNodeIncrease(invoice stripeInvoice, subscription stripeSubscription, cu
 	if current.SubscriptionID != subscription.ID || current.CustomerID != subscription.Customer || current.Plan.ID != planID || current.Plan.MaxClusters >= int(item.Quantity) || current.PaidUntil == nil || !current.PaidUntil.Equal(time.Unix(item.End, 0)) || !current.PeriodStart.Equal(time.Unix(item.Start, 0)) {
 		return false
 	}
-	if invoice.Live || subscription.Live || invoice.ID == "" || invoice.ID != subscription.LatestInvoice || invoice.Reason != "subscription_update" || invoice.Customer != subscription.Customer || invoice.Parent.Subscription.ID != subscription.ID || invoice.Status != "paid" || invoice.Currency != currency || invoice.AmountDue <= 0 || invoice.AmountPaid < invoice.AmountDue || invoice.Lines.More {
+	if invoice.Live != expectedStripeLive(liveMode) || subscription.Live != expectedStripeLive(liveMode) || invoice.ID == "" || invoice.ID != subscription.LatestInvoice || invoice.Reason != "subscription_update" || invoice.Customer != subscription.Customer || invoice.Parent.Subscription.ID != subscription.ID || invoice.Status != "paid" || invoice.Currency != currency || invoice.AmountDue <= 0 || invoice.AmountPaid < invoice.AmountDue || invoice.Lines.More {
 		return false
 	}
 	if len(invoice.Lines.Data) != 2 {
@@ -55,7 +55,7 @@ func (s *Service) paidNodeIncreaseChain(ctx context.Context, invoices []stripeIn
 		candidate := subscription
 		candidate.Items.Data = append(candidate.Items.Data[:0:0], subscription.Items.Data...)
 		candidate.Items.Data[0].Quantity = int64(quantity)
-		paid, err := paidInvoicePeriod(invoice, candidate, base, price)
+		paid, err := paidInvoicePeriod(invoice, candidate, base, price, s.cfg.Stripe.Live())
 		if err != nil {
 			return nil, 0, err
 		}
@@ -84,7 +84,7 @@ func (s *Service) paidNodeIncreaseChain(ctx context.Context, invoices []stripeIn
 				candidate.Items.Data = append(candidate.Items.Data[:0:0], subscription.Items.Data...)
 				candidate.Items.Data[0].Quantity = line.Quantity
 				candidate.LatestInvoice = invoice.ID
-				if !paidNodeIncrease(invoice, candidate, &state, plan.ID, plan.Currency, price) {
+				if !paidNodeIncrease(invoice, candidate, &state, plan.ID, plan.Currency, price, s.cfg.Stripe.Live()) {
 					continue
 				}
 				verified, err := s.invoicePaidByCard(ctx, invoice.ID, subscription.Customer, invoice.AmountDue, plan.Currency)

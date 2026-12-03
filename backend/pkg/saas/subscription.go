@@ -22,6 +22,10 @@ func (s *Service) subscription(w http.ResponseWriter, r *http.Request, principal
 		return
 	}
 	defer tx.Rollback()
+	if err = store.CheckStripeMode(r.Context(), tx, s.cfg.Stripe.BillingMode()); err != nil {
+		problem(w, 503, "billing_mode_mismatch", "Billing configuration changed. Ask an administrator to restart the platform with the matching billing configuration.")
+		return
+	}
 	usage, err := store.ReadTenantLicenseUsage(r.Context(), tx, principal.TenantID)
 	if err != nil {
 		problem(w, 503, "subscription_unavailable", "Subscription information could not be loaded. Retry shortly.")
@@ -53,7 +57,7 @@ func (s *Service) subscription(w http.ResponseWriter, r *http.Request, principal
 		return
 	}
 	var verificationDelayed bool
-	if err = tx.QueryRowContext(r.Context(), `select coalesce((select verification_delayed from tenant_stripe_customers where tenant_id=$1),false)`, principal.TenantID).Scan(&verificationDelayed); err != nil {
+	if err = tx.QueryRowContext(r.Context(), `select coalesce((select verification_delayed from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and tenant_id=$1),false)`, principal.TenantID).Scan(&verificationDelayed); err != nil {
 		internal(w)
 		return
 	}
@@ -75,12 +79,15 @@ func (s *Service) subscription(w http.ResponseWriter, r *http.Request, principal
 	}
 	reason := "Online payments are not connected yet. Your current access is unchanged."
 	if s.stripe != nil && s.cfg.Stripe.WebhookSecret == "" {
-		reason = "Stripe sandbox is awaiting webhook setup. Purchases are unavailable; your current access is unchanged."
+		reason = "Stripe billing is awaiting webhook setup. Purchases are unavailable; your current access is unchanged."
 	}
-	if s.billingReady() {
+	if s.billingReady() && !s.cfg.Stripe.Live() {
 		reason = "Sandbox billing only. No real payments are taken."
 	}
-	respond(w, 200, map[string]any{"mode": mode, "usage": usage, "subscription": snapshot, "plans": plans, "canManage": principal.Role == "admin" || principal.SystemAdmin, "payment": map[string]any{"configured": s.billingReady(), "reason": reason, "testMode": s.billingReady(), "verificationDelayed": verificationDelayed}})
+	if s.billingReady() && s.cfg.Stripe.Live() {
+		reason = "Live billing. Payments are charged to your payment method."
+	}
+	respond(w, 200, map[string]any{"mode": mode, "usage": usage, "subscription": snapshot, "plans": plans, "canManage": principal.Role == "admin" || principal.SystemAdmin, "payment": map[string]any{"configured": s.billingReady(), "reason": reason, "testMode": s.billingReady() && !s.cfg.Stripe.Live(), "billingMode": s.cfg.Stripe.BillingMode(), "verificationDelayed": verificationDelayed}})
 }
 
 func (s *Service) subscriptionCheckout(w http.ResponseWriter, r *http.Request, principal platform.Principal) {
@@ -162,14 +169,14 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 	if s.billingReady() {
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
-		unlock, err := s.billingLock(ctx, principal.TenantID)
+		unlock, err := s.waitBillingLock(ctx, principal.TenantID)
 		if err != nil {
 			billingProblem(w, err)
 			return
 		}
 		defer unlock()
 		var customer string
-		if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_id=$1 and customer_id is not null`, principal.TenantID).Scan(&customer); err != nil {
+		if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and tenant_id=$1 and customer_id is not null`, principal.TenantID).Scan(&customer); err != nil {
 			problem(w, 409, "billing_customer_unavailable", "No billing account exists for this organization.")
 			return
 		}
@@ -198,13 +205,13 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 				return
 			}
 		}
-		err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where singleton`).Scan(&config.ID)
+		err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where stripe_billing_settings.billing_mode=stripe_active_mode() and singleton`).Scan(&config.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-sandbox-portal-config-"+instance+"-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)
+			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-"+s.stripeKeyMode()+"-portal-config-"+instance+"-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)
 			if err == nil && config.ID != "" {
 				_, err = s.db.ExecContext(ctx, `insert into stripe_billing_settings(singleton,portal_configuration_id) values(true,$1) on conflict do nothing`, config.ID)
 				if err == nil {
-					err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where singleton`).Scan(&config.ID)
+					err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where stripe_billing_settings.billing_mode=stripe_active_mode() and singleton`).Scan(&config.ID)
 				}
 			}
 		}
@@ -215,7 +222,7 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 		var session struct {
 			URL string `json:"url"`
 		}
-		err = s.stripe.Request(ctx, "POST", "/billing_portal/sessions", "hcdr-sandbox-portal-"+instance+"-"+uuid.NewString(), url.Values{"customer": {customer}, "configuration": {config.ID}, "return_url": {s.cfg.Origin + "/?billing=return"}}, &session)
+		err = s.stripe.Request(ctx, "POST", "/billing_portal/sessions", "hcdr-"+s.stripeKeyMode()+"-portal-"+instance+"-"+uuid.NewString(), url.Values{"customer": {customer}, "configuration": {config.ID}, "return_url": {s.cfg.Origin + "/?billing=return"}}, &session)
 		if err != nil {
 			billingProblem(w, err)
 			return
@@ -232,20 +239,24 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 }
 
 func billingProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrStripeModeMismatch) {
+		problem(w, 503, "billing_mode_mismatch", "The platform billing mode and Stripe configuration do not match. Ask an administrator to complete the mode switch and restart the API. No payment was initiated.")
+		return
+	}
 	if errors.Is(err, errStripeOwnership) {
 		problem(w, 409, "billing_identity_mismatch", "This billing account could not be verified for this platform and organization. Ask an administrator to review the existing Stripe association. No subscription was created or changed.")
 		return
 	}
 	var providerError *billing.StripeError
 	if errors.As(err, &providerError) {
-		log.Printf("Stripe sandbox request failed: %s", providerError)
+		log.Printf("Stripe billing request failed: %s", providerError)
 	}
 	if errors.Is(err, errBillingBusy) {
 		problem(w, 409, "billing_busy", "Another billing operation is in progress. Wait a moment and retry.")
 		return
 	}
 	if errors.Is(err, errExistingStripeSubscription) {
-		problem(w, 409, "subscription_already_exists", "An existing Stripe sandbox subscription is still active. Manage that subscription instead of creating a duplicate. If it is an old test subscription, cancel it immediately in Stripe sandbox before retrying. Your current access has not been changed.")
+		problem(w, 409, "subscription_already_exists", "An existing Stripe subscription is still active. Manage that subscription instead of creating a duplicate. Your current access has not been changed.")
 		return
 	}
 	problem(w, 503, "billing_request_failed", "Billing could not be completed. Refresh and retry. Your access has not been changed by this request.")

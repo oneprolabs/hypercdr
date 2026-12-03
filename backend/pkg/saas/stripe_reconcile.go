@@ -66,11 +66,11 @@ type stripeInvoice struct {
 	} `json:"lines"`
 }
 
-func paidInvoicePeriod(invoice stripeInvoice, subscription stripeSubscription, plan billing.Plan, price string) (*time.Time, error) {
+func paidInvoicePeriod(invoice stripeInvoice, subscription stripeSubscription, plan billing.Plan, price string, liveMode ...bool) (*time.Time, error) {
 	if len(subscription.Items.Data) != 1 {
 		return nil, errors.New("unexpected Stripe subscription items")
 	}
-	if invoice.Live || invoice.Customer != subscription.Customer || invoice.Parent.Subscription.ID != subscription.ID || invoice.Status != "paid" || invoice.Currency != plan.Currency || invoice.AmountPaid < plan.AmountMinor || invoice.AmountDue < plan.AmountMinor || invoice.Lines.More || len(invoice.Lines.Data) != 1 {
+	if invoice.Live != expectedStripeLive(liveMode) || subscription.Live != expectedStripeLive(liveMode) || invoice.Customer != subscription.Customer || invoice.Parent.Subscription.ID != subscription.ID || invoice.Status != "paid" || invoice.Currency != plan.Currency || invoice.AmountPaid < plan.AmountMinor || invoice.AmountDue < plan.AmountMinor || invoice.Lines.More || len(invoice.Lines.Data) != 1 {
 		return nil, nil
 	}
 	line := invoice.Lines.Data[0]
@@ -94,7 +94,7 @@ func (s *Service) reconcileStripe(ctx context.Context, tenant string) error {
 func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) error {
 	var err error
 	var customer string
-	if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_id=$1 and customer_id is not null`, tenant).Scan(&customer); err != nil {
+	if err = s.db.QueryRowContext(ctx, `select customer_id from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and tenant_id=$1 and customer_id is not null`, tenant).Scan(&customer); err != nil {
 		return err
 	}
 	instance, err := s.billingInstanceID(ctx)
@@ -120,8 +120,8 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 	}
 	owned := list.Data[:0]
 	for _, subscription := range list.Data {
-		legacy := current != nil && current.SubscriptionID == subscription.ID
-		if !legacy && subscription.Metadata["instance_id"] == "" {
+		legacy := !s.cfg.Stripe.Live() && current != nil && current.SubscriptionID == subscription.ID
+		if !s.cfg.Stripe.Live() && !legacy && subscription.Metadata["instance_id"] == "" {
 			legacy, err = s.legacyCheckoutOwnsSubscription(ctx, tenant, customer, subscription.ID, instance)
 			if err != nil {
 				return err
@@ -137,7 +137,7 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 	var selected *stripeSubscription
 	for index := range list.Data {
 		subscription := &list.Data[index]
-		if subscription.Live || subscription.Customer != customer {
+		if (subscription.Live != s.cfg.Stripe.Live()) || subscription.Customer != customer {
 			return errors.New("Stripe subscription ownership mismatch")
 		}
 		if subscription.Status != "canceled" && subscription.Status != "incomplete_expired" {
@@ -221,7 +221,7 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 		}
 		var paidUntil *time.Time
 		for _, invoice := range invoices.Data {
-			paid, proofErr := paidInvoicePeriod(invoice, *selected, plan, item.Price.ID)
+			paid, proofErr := paidInvoicePeriod(invoice, *selected, plan, item.Price.ID, s.cfg.Stripe.Live())
 			if proofErr != nil {
 				return proofErr
 			}
@@ -254,7 +254,7 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 			revision = current.Revision + 1
 		}
 		cancelAtPeriodEnd := selected.Status != "canceled" && selected.Status != "incomplete_expired" && (selected.Cancel || selected.CancelAt == item.End)
-		snapshot := store.TenantSubscription{TenantID: tenant, Provider: "stripe", CustomerID: customer, SubscriptionID: selected.ID, Plan: plan, Status: selected.Status, PeriodStart: time.Unix(item.Start, 0).UTC(), PeriodEnd: time.Unix(item.End, 0).UTC(), PaidUntil: paidUntil, CancelAtPeriodEnd: cancelAtPeriodEnd, Revision: revision}
+		snapshot := store.TenantSubscription{TenantID: tenant, BillingMode: s.cfg.Stripe.BillingMode(), Provider: "stripe", CustomerID: customer, SubscriptionID: selected.ID, Plan: plan, Status: selected.Status, PeriodStart: time.Unix(item.Start, 0).UTC(), PeriodEnd: time.Unix(item.End, 0).UTC(), PaidUntil: paidUntil, CancelAtPeriodEnd: cancelAtPeriodEnd, Revision: revision}
 		if selected.Schedule != "" && selected.Status == "active" && !cancelAtPeriodEnd {
 			pending, pendingErr := s.readPendingReduction(ctx, *selected)
 			if pendingErr != nil {
@@ -281,7 +281,7 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 			}
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `select id,session_id from tenant_stripe_checkouts where tenant_id=$1 and state='open'`, tenant)
+	rows, err := s.db.QueryContext(ctx, `select id,session_id from tenant_stripe_checkouts where tenant_stripe_checkouts.billing_mode=stripe_active_mode() and tenant_id=$1 and state='open'`, tenant)
 	if err != nil {
 		return err
 	}
@@ -305,16 +305,16 @@ func (s *Service) reconcileStripeLocked(ctx context.Context, tenant string) erro
 		if err = s.stripe.Request(ctx, "GET", "/checkout/sessions/"+url.PathEscape(checkout.session), "", nil, &session); err != nil {
 			return err
 		}
-		if session.Live || session.Customer != customer || session.Reference != tenant || !stripeMetadataMatches(session.Metadata, instance, tenant, true) {
+		if (session.Live != s.cfg.Stripe.Live()) || session.Customer != customer || session.Reference != tenant || !stripeMetadataMatches(session.Metadata, instance, tenant, !s.cfg.Stripe.Live()) {
 			return errors.New("Stripe checkout ownership mismatch")
 		}
 		if session.Status == "complete" || session.Status == "expired" {
-			if _, err = s.db.ExecContext(ctx, `update tenant_stripe_checkouts set state=$2 where id=$1`, checkout.id, session.Status); err != nil {
+			if _, err = s.db.ExecContext(ctx, `update tenant_stripe_checkouts set state=$2 where billing_mode=stripe_active_mode() and id=$1`, checkout.id, session.Status); err != nil {
 				return err
 			}
 		}
 	}
-	_, err = s.db.ExecContext(ctx, `update tenant_stripe_customers set reconciled_at=now(),last_attempt_at=now(),verification_delayed=false where tenant_id=$1`, tenant)
+	_, err = s.db.ExecContext(ctx, `update tenant_stripe_customers set reconciled_at=now(),last_attempt_at=now(),verification_delayed=false where billing_mode=stripe_active_mode() and tenant_id=$1`, tenant)
 	return err
 }
 
@@ -362,7 +362,7 @@ func (s *Service) invoicePaidByCard(ctx context.Context, invoice, customer strin
 			return false, err
 		}
 		charge := intent.Charge
-		if intent.Live || charge.Live || intent.Customer != customer || charge.Customer != customer || intent.Status != "succeeded" || intent.Currency != currency || charge.Currency != currency || !charge.Paid || charge.Disputed || charge.Refunded != 0 {
+		if (intent.Live != s.cfg.Stripe.Live()) || (charge.Live != s.cfg.Stripe.Live()) || intent.Customer != customer || charge.Customer != customer || intent.Status != "succeeded" || intent.Currency != currency || charge.Currency != currency || !charge.Paid || charge.Disputed || charge.Refunded != 0 {
 			continue
 		}
 		if charge.Amount < payment.Amount {
@@ -389,7 +389,7 @@ func (s *Service) MaintainBilling(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		rows, err := s.db.QueryContext(ctx, `select tenant_id from tenant_stripe_customers where customer_id is not null and (last_attempt_at is null or last_attempt_at<now()-interval '5 minutes' or exists(select 1 from stripe_webhook_inbox where customer_id=tenant_stripe_customers.customer_id and processed_at is null and next_attempt_at<=now())) order by last_attempt_at nulls first limit 20`)
+		rows, err := s.db.QueryContext(ctx, `select tenant_id from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and customer_id is not null and (last_attempt_at is null or last_attempt_at<now()-interval '5 minutes' or exists(select 1 from stripe_webhook_inbox where stripe_webhook_inbox.billing_mode=stripe_active_mode() and customer_id=tenant_stripe_customers.customer_id and processed_at is null and next_attempt_at<=now())) order by last_attempt_at nulls first limit 20`)
 		if err != nil {
 			continue
 		}
@@ -406,17 +406,23 @@ func (s *Service) MaintainBilling(ctx context.Context) {
 				return
 			}
 			work, cancel := context.WithTimeout(ctx, 45*time.Second)
+			unlock, lockErr := s.billingLock(work, tenant)
+			if lockErr != nil {
+				cancel()
+				continue
+			}
 			var watermark time.Time
 			err = s.db.QueryRowContext(work, `select now()`).Scan(&watermark)
 			if err == nil {
-				err = s.reconcileStripe(work, tenant)
+				err = s.reconcileStripeLocked(work, tenant)
 			}
 			if err == nil {
-				_, _ = s.db.ExecContext(work, `update stripe_webhook_inbox set processed_at=now() where customer_id=(select customer_id from tenant_stripe_customers where tenant_id=$1) and processed_at is null and received_at<=$2`, tenant, watermark)
+				_, _ = s.db.ExecContext(work, `update stripe_webhook_inbox set processed_at=now() where billing_mode=stripe_active_mode() and customer_id=(select customer_id from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and tenant_id=$1) and processed_at is null and received_at<=$2`, tenant, watermark)
 			} else {
-				_, _ = s.db.ExecContext(work, `update stripe_webhook_inbox set attempts=attempts+1,next_attempt_at=now()+least(3600,30*power(2,least(attempts,6))) * interval '1 second' where customer_id=(select customer_id from tenant_stripe_customers where tenant_id=$1) and processed_at is null and next_attempt_at<=now()`, tenant)
-				_, _ = s.db.ExecContext(work, `update tenant_stripe_customers set last_attempt_at=now(),verification_delayed=true where tenant_id=$1`, tenant)
+				_, _ = s.db.ExecContext(work, `update stripe_webhook_inbox set attempts=attempts+1,next_attempt_at=now()+least(3600,30*power(2,least(attempts,6))) * interval '1 second' where billing_mode=stripe_active_mode() and customer_id=(select customer_id from tenant_stripe_customers where tenant_stripe_customers.billing_mode=stripe_active_mode() and tenant_id=$1) and processed_at is null and next_attempt_at<=now()`, tenant)
+				_, _ = s.db.ExecContext(work, `update tenant_stripe_customers set last_attempt_at=now(),verification_delayed=true where billing_mode=stripe_active_mode() and tenant_id=$1`, tenant)
 			}
+			unlock()
 			cancel()
 		}
 	}

@@ -31,13 +31,25 @@ func (failure *StripeError) Error() string {
 var stripeErrorField = regexp.MustCompile(`^[a-zA-Z0-9_.\[\]-]{1,120}$`)
 
 type StripeConfig struct {
+	Mode          string
 	SecretKey     string
 	WebhookSecret string
 	Prices        map[string]string
 }
 
+func (config StripeConfig) BillingMode() string {
+	if config.Mode == "" {
+		return "test"
+	}
+	return config.Mode
+}
+
+func (config StripeConfig) Live() bool {
+	return config.BillingMode() == "live"
+}
+
 func LoadStripeConfig(path string) (StripeConfig, error) {
-	config := StripeConfig{Prices: map[string]string{}}
+	config := StripeConfig{Mode: "test", Prices: map[string]string{}}
 	if path == "" {
 		return config, nil
 	}
@@ -81,8 +93,9 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 	if empty && (values["HCDR_STRIPE_MODE"] == "test" || values["HCDR_STRIPE_MODE"] == "") {
 		return config, nil
 	}
-	if values["HCDR_STRIPE_MODE"] != "test" || !strings.HasPrefix(values["HCDR_STRIPE_SECRET_KEY"], "rk_test_") {
-		return config, errors.New("Stripe sandbox requires test mode and a restricted test key")
+	config.Mode = values["HCDR_STRIPE_MODE"]
+	if (config.Mode != "test" && config.Mode != "live") || !strings.HasPrefix(values["HCDR_STRIPE_SECRET_KEY"], "rk_"+config.Mode+"_") {
+		return config, errors.New("Stripe requires explicit test/live mode and a matching restricted key")
 	}
 	config.SecretKey = values["HCDR_STRIPE_SECRET_KEY"]
 	config.WebhookSecret = values["HCDR_STRIPE_WEBHOOK_SECRET"]
@@ -118,7 +131,7 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 		config.Prices["flex-"+interval] = price
 	}
 	if len(config.Prices) == 0 {
-		return config, errors.New("Stripe sandbox requires at least one configured price")
+		return config, errors.New("Stripe requires at least one configured price")
 	}
 	return config, nil
 }
@@ -187,7 +200,38 @@ func (client *StripeClient) Request(ctx context.Context, method, path, key strin
 	if json.Unmarshal(payload, result) != nil {
 		return errors.New("Stripe returned an invalid response")
 	}
+	var document any
+	if json.Unmarshal(payload, &document) != nil || !stripeResponseModeMatches(document, client.config.Live()) {
+		return errors.New("Stripe response billing mode does not match the configured mode")
+	}
 	return nil
+}
+
+func stripeResponseModeMatches(value any, live bool) bool {
+	switch node := value.(type) {
+	case map[string]any:
+		if mode, exists := node["livemode"]; exists {
+			actual, valid := mode.(bool)
+			if !valid || actual != live {
+				return false
+			}
+		}
+		for key, child := range node {
+			if key == "metadata" {
+				continue
+			}
+			if !stripeResponseModeMatches(child, live) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range node {
+			if !stripeResponseModeMatches(child, live) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (client *StripeClient) ValidatePrices(ctx context.Context, plans []Plan) error {
@@ -214,8 +258,8 @@ func (client *StripeClient) ValidatePrices(ctx context.Context, plans []Plan) er
 		if err := client.Request(ctx, http.MethodGet, "/prices/"+url.PathEscape(priceID), "", nil, &price); err != nil {
 			return err
 		}
-		if price.ID != priceID || !price.Active || price.Live || price.Amount != plan.AmountMinor || price.Currency != plan.Currency || price.Type != "recurring" || price.Scheme != "per_unit" || price.Recurring.Interval != plan.Interval || price.Recurring.Count != 1 || price.Recurring.Usage != "licensed" || (len(price.Transform) > 0 && string(price.Transform) != "null") {
-			return errors.New("Stripe sandbox price does not match the approved subscription plan")
+		if price.ID != priceID || !price.Active || price.Live != client.config.Live() || price.Amount != plan.AmountMinor || price.Currency != plan.Currency || price.Type != "recurring" || price.Scheme != "per_unit" || price.Recurring.Interval != plan.Interval || price.Recurring.Count != 1 || price.Recurring.Usage != "licensed" || (len(price.Transform) > 0 && string(price.Transform) != "null") {
+			return errors.New("Stripe price does not match the approved subscription plan")
 		}
 	}
 	return nil

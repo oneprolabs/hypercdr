@@ -19,6 +19,7 @@
 - [安装部署](deployment/deployment-guide.zh.md)
 - [首次使用：注册、保护、备份与恢复](user-guide/first-use.zh.md)
 - [配置参考](deployment/configuration.zh.md)
+- [Stripe 沙箱与正式支付切换](deployment/stripe-live.zh.md)：正式资料准备、配置生成、检查、自动备份切换、验收及切回沙箱。
 - [平台运维、升级与卸载](operations/platform.zh.md)
 - [故障排查](operations/troubleshooting.zh.md)
 - [部署与适配范围](deployment/support-scope.zh.md)

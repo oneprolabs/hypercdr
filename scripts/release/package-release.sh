@@ -92,6 +92,7 @@ cp "${ROOT_DIR}/scripts/lib/registry-config.sh" "${package_dir}/registry-config.
 cp "${ROOT_DIR}/docker-compose.yml" "${package_dir}/compose.yaml"
 cp "${RELEASE_SCRIPTS_DIR}/deploy-blue-green.sh" "${package_dir}/deploy-blue-green.sh"
 cp "${RELEASE_SCRIPTS_DIR}/stripe-config.sh" "${package_dir}/stripe-config.sh"
+cp "${ROOT_DIR}/backend/cmd/platform-stripe-mode/switch-stripe-mode.sh" "${package_dir}/switch-stripe-mode.sh"
 cp "${RELEASE_SCRIPTS_DIR}/install-blue-green.sh" "${package_dir}/install-blue-green.sh"
 mkdir -p "${package_dir}/nginx"
 cp "${ROOT_DIR}/docker/nginx/edge.conf" "${package_dir}/nginx/edge.conf"

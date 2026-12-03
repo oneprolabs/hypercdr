@@ -21,6 +21,11 @@ func Open(ctx context.Context, databaseURL string, cfg Config) (*Service, func()
 		return nil, nil, err
 	}
 	s := New(db, cfg, communityIdentity{repo})
+	if err = store.CheckStripeMode(ctx, db, cfg.Stripe.BillingMode()); err != nil {
+		db.Close()
+		repo.Close()
+		return nil, nil, err
+	}
 	return s, func() { db.Close(); repo.Close() }, nil
 }
 

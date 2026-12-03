@@ -8,7 +8,7 @@ import { SettingsHeader } from './organization-settings';
 import { LicensePage } from './license-page';
 import { EnterpriseContact } from './subscription-sales';
 import { clearBillingReturn, isBillingConfirmation, refreshBillingReturn } from './billing-return';
-import { flexConfigurationDefaults, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice, type SubscriptionSnapshot } from './subscription-model';
+import { flexAdjustmentAction, flexConfigurationDefaults, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice, type SubscriptionSnapshot } from './subscription-model';
 import './tenant-access.css';
 
 type SubscriptionResponse = {
@@ -19,6 +19,7 @@ type SubscriptionResponse = {
     workerNodesOverLimit: boolean; workerGracePeriodEndsAt?: string; workerTasksBlocked: boolean;
   };
   subscription: SubscriptionSnapshot | null;
+  payment?: { configured: boolean; testMode: boolean; billingMode?: 'test' | 'live' };
   canManage: boolean;
 };
 const money = (minor: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(minor / 100);
@@ -94,6 +95,8 @@ export function SubscriptionPage(context: FrontendModuleContext) {
   const flexPrice = validNodes ? quantity * 4900 * factor : null;
   const reducing = editingFlex && validNodes && quantity < (snapshot?.plan.maxClusters ?? 0);
   const pendingReduction = !!snapshot?.pendingQuantity && !!snapshot.pendingEffectiveAt;
+  const adjustmentAction = flexAdjustmentAction(snapshot ?? null, quantity);
+  const cancelBeforeAdjustment = editingFlex && adjustmentAction === 'cancel_reduction';
   const portal = async (action?: 'quantity' | 'cancel' | 'resume' | 'cancel_reduction') => {
     if (busy || !data?.canManage) return;
     setBusy(true);
@@ -101,7 +104,7 @@ export function SubscriptionPage(context: FrontendModuleContext) {
     try {
       const response = await apiPost<{ url: string; resumed?: boolean; reductionCanceled?: boolean }>('/api/v1/saas/subscription/portal', action ? { action, ...(action === 'quantity' ? { quantity } : {}) } : {});
       if (action === 'resume' && response.resumed) { setResumeOpen(false); await load(); return; }
-      if (action === 'cancel_reduction' && response.reductionCanceled) { setCancelReductionOpen(false); await load(); setSelected('flex'); return; }
+      if (action === 'cancel_reduction' && response.reductionCanceled) { setCancelReductionOpen(false); await load(); setSelected(null); return; }
       const destination = new URL(response.url);
       if (destination.protocol !== 'https:' || destination.hostname !== 'billing.stripe.com') throw new Error('Invalid billing destination.');
       window.location.assign(destination.href);
@@ -109,6 +112,7 @@ export function SubscriptionPage(context: FrontendModuleContext) {
     finally { setBusy(false); }
   };
   const checkout = async () => {
+    if (cancelBeforeAdjustment && data?.canManage && !busy) { setCancelReductionOpen(true); return; }
     if (selected !== 'flex' || !validNodes || !data?.canManage || busy) return;
     if (editingFlex) { await portal('quantity'); return; }
     setBusy(true);
@@ -157,12 +161,12 @@ export function SubscriptionPage(context: FrontendModuleContext) {
           {editingFlex && <small className="hc-subscription-muted">{(usage?.workerNodes ?? 0) > 5 ? 'Reduce usage to 5 nodes before downgrading.' : 'Downgrade takes effect after your paid period ends.'}</small>}
           <footer><button className="hbdr-dr-action-secondary" disabled={busy || !data?.canManage || !editingFlex || (usage?.workerNodes ?? 0) > 5 || !!snapshot?.cancelAtPeriodEnd || pendingReduction} title={paid ? 'Free supports up to 5 nodes. Cancellation takes effect at the end of the paid period.' : undefined} onClick={event => { event.stopPropagation(); void portal('cancel'); }}>{currentPlan === 'Free' ? 'Current plan' : snapshot?.cancelAtPeriodEnd ? 'Downgrade scheduled' : 'Downgrade to Free'}</button></footer>
         </article>
-        <article onClick={() => { if (!busy && !snapshot?.cancelAtPeriodEnd) setSelected('flex'); }} className={`hc-subscription-plan${currentPlan === 'Flex' ? ' is-current' : ''}${selected === 'flex' ? ' is-selected' : ''}`}>
+        <article onClick={() => { if (!busy && !snapshot?.cancelAtPeriodEnd) { if (editingFlex && pendingReduction) { if (data.canManage) { setCheckoutError(''); setCancelReductionOpen(true); } } else setSelected('flex'); } }} className={`hc-subscription-plan${currentPlan === 'Flex' ? ' is-current' : ''}${selected === 'flex' ? ' is-selected' : ''}`}>
           <div className="hc-subscription-plan-heading"><h5>Flex</h5>{currentPlan === 'Flex' && <span className="hc-subscription-label">Current plan</span>}</div>
           <p>Flexible node-based pricing</p><p className="hc-subscription-price">$49 <small>/ node / month</small></p>
           <ul><li><Check size={14} />All subscribed nodes are charged</li><li><Check size={14} />Reserve capacity for expansion</li><li><Check size={14} />30-day over-quota grace period</li></ul>
           {editingFlex && snapshot?.cancelAtPeriodEnd && <small className="hc-subscription-muted">Keep your current nodes and billing cycle. No immediate charge.</small>}
-          <footer><button className="hbdr-dr-action-primary" disabled={busy || !data.canManage} aria-pressed={selected === 'flex'} onClick={event => { event.stopPropagation(); if (editingFlex && snapshot?.cancelAtPeriodEnd) { setCheckoutError(''); setResumeOpen(true); } else setSelected('flex'); }}>{busy ? 'Opening…' : editingFlex && snapshot?.cancelAtPeriodEnd ? 'Resume auto-renewal' : editingFlex ? 'Adjust nodes' : 'Subscribe to Flex'}</button></footer>
+          <footer><button className="hbdr-dr-action-primary" disabled={busy || !data.canManage} aria-pressed={selected === 'flex'} onClick={event => { event.stopPropagation(); if (editingFlex && snapshot?.cancelAtPeriodEnd) { setCheckoutError(''); setResumeOpen(true); } else if (editingFlex && pendingReduction) { setCheckoutError(''); setCancelReductionOpen(true); } else setSelected('flex'); }}>{busy ? 'Opening…' : editingFlex && snapshot?.cancelAtPeriodEnd ? 'Resume auto-renewal' : editingFlex && pendingReduction ? 'Cancel node reduction' : editingFlex ? 'Adjust nodes' : 'Subscribe to Flex'}</button></footer>
         </article>
         <article onClick={() => { if (!busy) { setSelected(null); setContactOpen(true); } }} className={`hc-subscription-plan${currentPlan === 'Enterprise' ? ' is-current' : ''}`}>
           <div className="hc-subscription-plan-heading"><h5>Enterprise</h5>{currentPlan === 'Enterprise' && <span className="hc-subscription-label">Current plan</span>}</div>
@@ -171,7 +175,7 @@ export function SubscriptionPage(context: FrontendModuleContext) {
           <footer><button className="hbdr-dr-action-secondary" disabled={busy} onClick={() => { setSelected(null); setContactOpen(true); }}>Contact Sales</button></footer>
         </article>
       </div>
-      {selected ? <>
+      {selected && !(editingFlex && pendingReduction) ? <>
         <div className="hc-flex-cycle"><strong>{editingFlex ? 'Adjust subscribed nodes' : 'Configure Flex'}</strong>{editingFlex ? <span className="hc-billing-period">{interval === 'year' ? 'Annual billing' : 'Monthly billing'}</span> : <div className="hc-billing-choice" aria-label="Flex billing cycle"><button aria-pressed={interval === 'month'} className={interval === 'month' ? 'is-active' : ''} disabled={busy} onClick={() => setInterval('month')}>Monthly</button><button aria-pressed={interval === 'year'} className={interval === 'year' ? 'is-active' : ''} disabled={busy} onClick={() => setInterval('year')}>Annual <small>Pay for 10 months · Save 16.7%</small></button></div>}</div>
         <div className={editingFlex ? 'hc-node-adjustment' : undefined}>
         <div className="hc-plan-config-bar">
@@ -182,15 +186,15 @@ export function SubscriptionPage(context: FrontendModuleContext) {
           <div className="hc-config-nodes"><div><span>Current usage</span><strong>{usage?.workerNodes ?? 0} nodes</strong></div><label htmlFor="hc-subscribed-nodes"><span>Subscribed nodes</span><input id="hc-subscribed-nodes" type="number" min={minimumNodes} max="1000000" step="1" value={subscribedNodes} disabled={busy} onChange={event => setSubscribedNodes(event.target.value)} aria-describedby="hc-config-help" /></label></div>
           </>}
           <div className="hc-config-price" aria-live="polite"><span>{reducing ? 'Next renewal price' : editingFlex ? 'New subscription price' : `${validNodes ? quantity : '—'} nodes total`}</span><strong>{flexPrice === null ? '—' : money(flexPrice)}<small> / {interval}</small></strong>{editingFlex && <small>Current: {money(snapshot?.plan.amountMinor ?? 0)} / {interval}</small>}</div>
-          <button className="hbdr-dr-action-primary" disabled={!data.canManage || busy || !validNodes || (editingFlex && (quantity === snapshot?.plan.maxClusters || pendingReduction)) || !!snapshot?.cancelAtPeriodEnd} onClick={() => void checkout()}>{busy ? 'Opening…' : editingFlex ? 'Continue to Stripe' : 'Subscribe to Flex'}<ArrowRight size={14} aria-hidden="true" /></button>
+          <button className="hbdr-dr-action-primary" disabled={!data.canManage || busy || (!cancelBeforeAdjustment && (!validNodes || (editingFlex && adjustmentAction === 'unchanged'))) || !!snapshot?.cancelAtPeriodEnd} onClick={() => void checkout()}>{busy ? 'Opening…' : cancelBeforeAdjustment ? 'Continue adjustment' : editingFlex ? 'Continue to Stripe' : 'Subscribe to Flex'}<ArrowRight size={14} aria-hidden="true" /></button>
         </div>
-        {editingFlex && <div className="hc-adjust-explanation"><Info size={14} aria-hidden="true" /><span>{reducing ? `Reduction starts ${formatLocalDateTime(snapshot!.periodEnd)}. No payment or refund now; current capacity stays unchanged until renewal. Confirm the scheduled change in Stripe.` : 'Added nodes activate after prorated payment. Fewer nodes take effect at next renewal, with no current-period refund. Your existing subscription is updated.'}</span></div>}
+        {editingFlex && <div className="hc-adjust-explanation"><Info size={14} aria-hidden="true" /><span>{cancelBeforeAdjustment ? 'Cancel the previous scheduled adjustment first. Your current capacity and billing period stay unchanged.' : reducing ? `Reduction starts ${formatLocalDateTime(snapshot!.periodEnd)}. No payment or refund now; current capacity stays unchanged until renewal. Confirm the scheduled change in Stripe.` : 'Added nodes activate after prorated payment. Fewer nodes take effect at next renewal, with no current-period refund. Your existing subscription is updated.'}</span></div>}
         </div>
         <p id="hc-config-help" className="hc-subscription-footnote">{editingFlex ? 'Capacity cannot be lower than current usage. To move to Free, choose Downgrade to Free.' : 'Allow extra nodes for future expansion. All subscribed nodes are billed; the 5-node free allowance is not deducted.'}</p>
         {selected === 'flex' && !validNodes && <p className="hc-subscription-footnote">Enter a whole number between {minimumNodes} and 1,000,000. Capacity cannot be lower than current usage.</p>}
       </> : <p className="hc-subscription-footnote">Choose a plan to configure your subscription. Your current plan remains {currentPlan}.</p>}
       {checkoutError && <div className="hc-billing-notice is-danger" role="alert"><AlertCircle size={16} aria-hidden="true" /><div><strong>Billing action could not be completed</strong><p>{checkoutError}</p></div></div>}
-      {selected && !editingFlex && <p className="hc-subscription-footnote">Continue to Stripe sandbox to confirm payment. Your plan changes only after payment is verified.</p>}
+      {selected && !editingFlex && <p className="hc-subscription-footnote">{data?.payment?.testMode ? 'Continue to Stripe sandbox. No real payment is taken.' : 'Continue to Stripe to confirm payment.'} Your plan changes only after payment is verified.</p>}
       {!data.canManage && <p className="hc-access-note">Only organization administrators can manage subscriptions.</p>}
       <details className="hc-subscription-rules"><summary>Node billing and over-quota rules</summary><div><section><h5>Free versus Flex</h5><p>Free includes up to 5 nodes. Flex charges every subscribed node; the first 5 are not deducted. Annual subscriptions cost 10 monthly payments for a full year. Enterprise capacity, pricing and service terms are agreed by contract.</p></section><section><h5>30-day grace period</h5><p>Tasks continue normally while over quota for 30 days. Afterward, new Sync, Drill and recovery tasks are restricted. Existing recovery points and running tasks are unaffected. Cluster registration remains available.</p></section></div></details>
     </div>}
@@ -203,8 +207,8 @@ export function SubscriptionPage(context: FrontendModuleContext) {
         {checkoutError && <p className="ee-settings-error" role="alert">{checkoutError}</p>}
       </div>}
     </ConfirmDialog>
-    <ConfirmDialog open={cancelReductionOpen} title="Cancel scheduled node reduction?" description="Your current node capacity and renewal price will be retained." confirmLabel="Cancel scheduled change" cancelLabel="Keep scheduled change" busy={busy} onClose={() => { if (!busy) setCancelReductionOpen(false); }} onConfirm={() => void portal('cancel_reduction')}>
-      <p className="text-xs">No immediate charge. After canceling, you can choose a different node quantity.</p>
+    <ConfirmDialog open={cancelReductionOpen} title="Cancel node reduction?" description={`Cancel the scheduled reduction from ${snapshot?.plan.maxClusters ?? 0} to ${snapshot?.pendingQuantity ?? 0} nodes at next renewal.`} confirmLabel="Cancel node reduction" cancelLabel="Keep reduction" busy={busy} onClose={() => { if (!busy) setCancelReductionOpen(false); }} onConfirm={() => void portal('cancel_reduction')}>
+      <p className="text-xs">Keep your current {snapshot?.plan.maxClusters} nodes and renewal price of {snapshot ? money(snapshot.plan.amountMinor) : '—'} / {snapshot?.plan.interval}. No immediate charge.</p>
       {checkoutError && <p className="ee-settings-error" role="alert">{checkoutError}</p>}
     </ConfirmDialog>
     {contactOpen && <EnterpriseContact email={context.currentUser.email || ''} nodes={Math.max(1, usage?.workerNodes || 0)} canManage={!!data?.canManage} onClose={() => setContactOpen(false)} />}
