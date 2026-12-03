@@ -157,6 +157,41 @@ provider_huaweicloud_cce_verify
 		}
 	}
 }
+func TestCCEInstallerReusesNativeInstallationHooks(t *testing.T) {
+	script := `set -euo pipefail
+source installers/native-kubernetes.sh
+source installers/huaweicloud-cce.sh
+log_warn() { echo "$*" >&2; }
+curl() { echo 'unexpected certificate download' >&2; exit 90; }
+kubectl() { echo 'unexpected extra preflight resource' >&2; exit 91; }
+for provider in native_kubernetes huaweicloud_cce; do
+  PLATFORM_TLS_SKIP_VERIFY=unset
+  platform_ca_file=unset
+  "provider_${provider}_prepare_platform_trust"
+  [[ "$PLATFORM_TLS_SKIP_VERIFY" == true && -z "$platform_ca_file" ]]
+  "provider_${provider}_prepare_preflight"
+  "provider_${provider}_run_preflight"
+  "provider_${provider}_install_platform_trust"
+done
+`
+	output, err := exec.Command("bash", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("CCE installation hooks differ from Native: %v: %s", err, output)
+	}
+	if !strings.Contains(string(output), "skips platform certificate verification") {
+		t.Fatal("CCE compatibility TLS policy is not disclosed")
+	}
+	module, err := installerModuleFS.ReadFile("installers/huaweicloud-cce.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"PLATFORM_CA_URL", "dynamic_pvc_preflight", "connectivity_preflight", "/etc/os-release"} {
+		if strings.Contains(string(module), forbidden) {
+			t.Fatalf("CCE still imposes an extra installation prerequisite: %s", forbidden)
+		}
+	}
+}
+
 func TestInstallerProviderModulesExposeContractWithoutNativeCCELeakage(t *testing.T) {
 	modules, err := assembledInstallerModules()
 	if err != nil {

@@ -19,8 +19,12 @@ modules, so modularity does not add downloads or network round trips.
 Provider modules implement context selection, provider verification, platform
 trust preparation, provider preflight and trust installation hooks. Core code
 must not contain a cloud vendor name. The Native provider must not call CCE
-kubeconfig discovery, identity checks, dynamic PVC checks, platform certificate
-pinning or the CCE Worker-Pod connectivity check.
+kubeconfig discovery or identity checks. CCE delegates platform trust and
+provider preflight hooks to the unchanged Native provider, rather than adding
+mandatory CA downloads, temporary storage provisioning, or connectivity Pods.
+Both paths use the existing Native TLS policy (platform certificate verification
+is skipped). This is a compatibility policy, not verified TLS trust; changing it
+requires a separate, coordinated migration for both providers.
 
 The registration entry point accepts only the `fresh-install` scenario.
 Upgrade, Community-to-Enterprise handover, online unregister and offline
@@ -36,7 +40,7 @@ fresh registration implementation.
   earlier installers are left untouched and are not selected automatically.
 - CCE client/server version skew is advisory. Even outside the upstream
   recommended one-minor skew, registration proceeds using actual API,
-  permission, storage provisioning, and connectivity checks. This does not
+  permission, resource readiness, and Agent registration checks. This does not
   certify unsupported client versions or widen the server registration range.
 - CCE node-query failures report the underlying kubectl error and are distinct
   from a successful query that finds no CCE identity markers.
@@ -44,8 +48,9 @@ fresh registration implementation.
 - Token, Kubernetes API and provider identity checks fail fast before mutation.
 - Independent component image pulls execute concurrently. Adding another
   component must not add another full pull timeout to registration.
-- CCE dynamic storage and Worker-Pod connectivity checks never execute for a
-  Native Kubernetes registration.
+- CCE uses the same image probes, resource installation, rollout readiness,
+  registration handshake, and rollback as Native Kubernetes. The Agent state
+  PVC and actual Pod readiness validate storage without an extra cloud disk.
 - Every polling operation has a fixed deadline and prints actionable evidence
   before failing.
 - Explicit failures and unexpected command errors use the same rollback path.
