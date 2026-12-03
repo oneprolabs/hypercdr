@@ -30,6 +30,17 @@ fresh registration implementation.
 
 ## Performance rules
 
+- Command-based registration uses the administration host's existing kubectl.
+  It never downloads, replaces, or switches to a cached client. A missing client
+  is a prerequisite error, not a request to install one. Existing caches from
+  earlier installers are left untouched and are not selected automatically.
+- CCE client/server version skew is advisory. Even outside the upstream
+  recommended one-minor skew, registration proceeds using actual API,
+  permission, storage provisioning, and connectivity checks. This does not
+  certify unsupported client versions or widen the server registration range.
+- CCE node-query failures report the underlying kubectl error and are distinct
+  from a successful query that finds no CCE identity markers.
+
 - Token, Kubernetes API and provider identity checks fail fast before mutation.
 - Independent component image pulls execute concurrently. Adding another
   component must not add another full pull timeout to registration.

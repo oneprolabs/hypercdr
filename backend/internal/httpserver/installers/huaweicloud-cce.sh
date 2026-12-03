@@ -4,30 +4,6 @@ IMAGE_PULL_PREFLIGHT_STRATEGY="sequential"
 provider_huaweicloud_cce_install_backup_backend() { :; }
 provider_huaweicloud_cce_rollback_backup_backend() { :; }
 
-provider_huaweicloud_cce_download_kubectl() {
-  local version="$1" arch cache_dir binary checksum expected actual
-  case "$(uname -m)" in
-    x86_64|amd64) arch="amd64" ;;
-    aarch64|arm64) arch="arm64" ;;
-    *) fail "CCE registration supports amd64 and arm64 Linux execution hosts. Detected: $(uname -m)." ;;
-  esac
-  [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The trusted kubectl source returned an invalid version: ${version}."
-  cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/hypercdr/kubectl/${version}/linux-${arch}"
-  binary="${cache_dir}/kubectl"
-  if [[ ! -x "$binary" ]]; then
-    mkdir -p "$cache_dir"
-    curl -fsSL --retry 2 --connect-timeout 10 --max-time 300 --speed-time 30 --speed-limit 1024 "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl" -o "${binary}.tmp" || fail "Could not download kubectl ${version} within 5 minutes from the trusted Kubernetes release service. Check DNS, outbound HTTPS, and bandwidth."
-    curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 --speed-time 20 --speed-limit 32 "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl.sha256" -o "${binary}.sha256" || fail "Could not download the kubectl ${version} checksum."
-    expected="$(tr -d '[:space:]' < "${binary}.sha256")"
-    actual="$(sha256sum "${binary}.tmp" | awk '{print $1}')"
-    [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual" == "$expected" ]] || { rm -f "${binary}.tmp"; fail "kubectl ${version} failed SHA256 verification; no executable was installed."; }
-    chmod 0755 "${binary}.tmp"
-    mv "${binary}.tmp" "$binary"
-  fi
-  KUBECTL_BIN="$binary"
-  log_ok "Using checksum-verified kubectl ${version} from the HyperCDR tool cache"
-}
-
 provider_huaweicloud_cce_prepare_dependencies() {
   [[ "$(uname -s)" == "Linux" ]] || fail "CCE command-based registration phase one requires a Linux execution host."
   [[ -r /etc/os-release ]] || fail "Unable to identify this Linux distribution from /etc/os-release."
@@ -37,53 +13,52 @@ provider_huaweicloud_cce_prepare_dependencies() {
     ubuntu|debian|rhel|centos|rocky|almalinux) ;;
     *) fail "Unsupported Linux distribution '${ID:-unknown}'. Supported: Ubuntu, Debian, RHEL, CentOS, Rocky Linux, and AlmaLinux." ;;
   esac
-  command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required to verify kubectl downloads. Install coreutils and retry."
-  if command -v kubectl >/dev/null 2>&1; then
-    KUBECTL_BIN="$(command -v kubectl)"
-    return 0
-  fi
-  if [[ "$INTERACTIVE" != "true" ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
-    fail "kubectl is missing. Install it first, or rerun interactively to let HyperCDR install a checksum-verified client in its tool cache."
-  fi
-  printf 'kubectl is not installed. Install a checksum-verified client in the HyperCDR tool cache? [Y/n] ' >&3
-  local answer latest
-  IFS= read -r answer <&3 || true
-  exec 3>&-
-  [[ -z "$answer" || "$answer" =~ ^[Yy]$ ]] || fail "kubectl installation was declined. Install kubectl and rerun registration."
-  latest="$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 https://dl.k8s.io/release/stable.txt || true)"
-  [[ -n "$latest" ]] || fail "Could not determine the current kubectl version from the trusted Kubernetes release service."
-  provider_huaweicloud_cce_download_kubectl "$latest"
+  KUBECTL_BIN="$(type -P kubectl)" || fail "kubectl is required but was not found in PATH. Use a Linux administration host with working CCE kubectl access. HyperCDR does not install or replace kubectl."
+  log_info "Using existing kubectl: ${KUBECTL_BIN}; no client will be downloaded or replaced"
 }
 
 provider_huaweicloud_cce_align_kubectl_version() {
-  local server_version server_major server_minor_number server_minor client_version client_minor compatible
-  server_version="$(kubectl version -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | tail -n1 | cut -d'"' -f4)"
+  local server_output server_version server_major server_minor_number client_version client_major client_minor difference
+  if ! server_output="$(kubectl --request-timeout=15s get --raw=/version 2>&1)"; then
+    fail "Cannot read the CCE server version using existing kubectl ${KUBECTL_BIN} (context ${KUBECTL_CONTEXT:-current}). Check credentials and API connectivity. kubectl error: ${server_output}"
+  fi
+  server_version="$(grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' <<<"$server_output" | head -n1 | cut -d'"' -f4 || true)"
   [[ "$server_version" =~ ^v([0-9]+)\.([0-9]+)\. ]] || fail "Unable to determine the CCE Kubernetes server version."
   server_major="${BASH_REMATCH[1]}"; server_minor_number="${BASH_REMATCH[2]}"
   [[ "$server_major" == "1" && "$server_minor_number" -ge 27 && "$server_minor_number" -le 36 ]] || fail "CCE Kubernetes ${server_version} is outside the allowed registration range v1.27-v1.36."
   if [[ "$server_minor_number" == "36" ]]; then
     log_info "CCE Kubernetes v1.36 registration is enabled for compatibility testing; validate CSI backup and restore before production use."
   fi
-  server_minor="v${server_major}.${server_minor_number}"
-  client_version="$(kubectl version --client -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | head -n1 | cut -d'"' -f4)"
-  client_minor="$(sed -E 's/^(v[0-9]+\.[0-9]+).*/\1/' <<<"$client_version")"
-  if [[ "$client_minor" != "$server_minor" ]]; then
-    # Kubernetes publishes every patch release at a stable, immutable URL.  Do
-    # not rely on the undocumented stable-vX.Y alias; CCE may run a patch that
-    # has no such alias.  The API's full server version is the source of truth.
-    compatible="$(sed -E 's/^(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/' <<<"$server_version")"
-    provider_huaweicloud_cce_download_kubectl "$compatible"
+  client_version="$(kubectl version --client -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | head -n1 | cut -d'"' -f4 || true)"
+  if [[ "$client_version" =~ ^v([0-9]+)\.([0-9]+)\. ]]; then
+    client_major="${BASH_REMATCH[1]}"; client_minor="${BASH_REMATCH[2]}"
+    difference=$((10#$client_minor - 10#$server_minor_number))
+    if [[ "$client_major" != "$server_major" || "$difference" -lt -1 || "$difference" -gt 1 ]]; then
+      log_warn "Existing kubectl ${client_version} and CCE ${server_version} exceed the upstream recommended version skew. Continuing with this client; installation depends on actual API and permission checks, not version equality."
+    fi
+  else
+    log_warn "Could not determine the existing kubectl client version. Continuing with actual API and permission checks; the client will not be changed."
   fi
-  log_ok "kubectl client is aligned with CCE Kubernetes ${server_minor}"
+  log_ok "CCE ${server_version} is reachable with existing kubectl ${client_version:-unknown}; retaining ${KUBECTL_BIN}"
 }
 
 provider_huaweicloud_cce_select_context() { select_registration_kubeconfig; }
 
 provider_huaweicloud_cce_verify() {
   log_info "Verifying Huawei Cloud CCE compatibility"
-  local provider_ids cce_markers unsupported_nodes permission verb resource
-  provider_ids="$(kubectl get nodes -o jsonpath='{range .items[*]}{.spec.providerID}{"\n"}{end}' 2>/dev/null || true)"
-  cce_markers="$(kubectl get nodes --show-labels 2>/dev/null || true) $(kubectl -n kube-system get deployments,daemonsets 2>/dev/null || true)"
+  local provider_ids cce_markers system_components unsupported_nodes permission verb resource
+  if ! provider_ids="$(kubectl --request-timeout=15s get nodes -o jsonpath='{range .items[*]}{.spec.providerID}{"\n"}{end}' 2>&1)"; then
+    fail "CCE identity check could not query node provider IDs using ${KUBECTL_BIN}. Check credentials, node-list permission, and API connectivity. kubectl error: ${provider_ids}"
+  fi
+  if ! cce_markers="$(kubectl --request-timeout=15s get nodes --show-labels 2>&1)"; then
+    fail "CCE identity check could not query node labels using ${KUBECTL_BIN}. Check credentials, node-list permission, and API connectivity. kubectl error: ${cce_markers}"
+  fi
+  if ! grep -Eqi 'huaweicloud|cce' <<<"${provider_ids} ${cce_markers}"; then
+    if ! system_components="$(kubectl --request-timeout=15s -n kube-system get deployments,daemonsets 2>&1)"; then
+      fail "CCE identity check could not query kube-system components using ${KUBECTL_BIN}. Check credentials, workload-list permission, and API connectivity. kubectl error: ${system_components}"
+    fi
+    cce_markers+=" ${system_components}"
+  fi
   grep -Eqi 'huaweicloud|cce' <<<"${provider_ids} ${cce_markers}" || fail "The selected cluster could not be verified as Huawei Cloud CCE. Check the kubeconfig and target context."
   unsupported_nodes="$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.nodeInfo.operatingSystem}{" "}{.status.nodeInfo.architecture}{"\n"}{end}' | awk '$2 != "linux" || ($3 != "amd64" && $3 != "x86_64" && $3 != "arm64" && $3 != "aarch64")')"
   [[ -z "$unsupported_nodes" ]] || fail "CCE registration supports Linux amd64 or arm64 workers. Unsupported nodes: ${unsupported_nodes//$'\n'/, }"
