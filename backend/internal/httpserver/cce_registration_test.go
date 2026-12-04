@@ -139,6 +139,9 @@ func TestCCEDirectRegistrationRequiresInspectionAndCreatesIdempotentTask(t *test
 	sessionDir := t.TempDir()
 	repo := newTestStore(t)
 	cfg := config.Config{RegistrationSessionDir: sessionDir, RegistrationExecutorEndpoint: executor.URL, RegistrationExecutorToken: "executor-token", AgentNamespace: "hypercdr-agent", BaseURL: "https://platform:18443"}
+	cfg.AgentPrivateWSEndpoint = "wss://old-private:12443/ws/agent"
+	cfg.AgentWSEndpoint = "wss://old-primary:12443/ws/agent"
+	cfg.AgentPublicWSEndpoint = "wss://old-public:12443/ws/agent"
 	server := httptest.NewServer(NewRouter(cfg, slog.Default(), repo))
 	defer server.Close()
 	status, uploaded := uploadTestKubeconfig(t, server.URL, "cce.yaml", validCCEKubeconfig)
@@ -179,6 +182,9 @@ func TestCCEDirectRegistrationRequiresInspectionAndCreatesIdempotentTask(t *test
 	}
 	if installRequest["installScriptUrl"] != "https://platform:18443/install.sh" || installRequest["endpoint"] != "wss://platform:18443/ws/agent" {
 		t.Fatal("automatic registration did not preserve the configured external port")
+	}
+	if _, found := installRequest["endpointPublic"]; found {
+		t.Fatal("automatic registration must not inject a configured public fallback")
 	}
 }
 

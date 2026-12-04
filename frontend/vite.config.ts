@@ -8,6 +8,7 @@ const backend = process.env.HCDR_API_PROXY ?? "https://127.0.0.1:18080";
 const proxyTarget = {
   target: backend,
   changeOrigin: true,
+  xfwd: true,
   secure: false,
   ws: true
 };

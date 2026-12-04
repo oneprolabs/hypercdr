@@ -53,8 +53,8 @@ func TestRegistrationUsesConfiguredPort(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !strings.Contains(string(body), `ENDPOINT="wss://platform.example:`+port+`/ws/agent"`) {
-					t.Fatal("script must embed the configured connection address and port")
+				if !strings.Contains(string(body), `ENDPOINT="ws://`+strings.TrimPrefix(server.URL, "http://")+`/ws/agent"`) {
+					t.Fatal("script must embed its download request address, not the configured platform address")
 				}
 				if strings.Contains(result.InstallCommand, "--endpoint ") {
 					t.Fatal("command must use the embedded endpoint by default")

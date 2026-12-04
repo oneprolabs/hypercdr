@@ -925,8 +925,8 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := body.String()
-	if !strings.Contains(text, `ENDPOINT="wss://10.0.0.10:12443/ws/agent"`) || !strings.Contains(text, `INSTALL_REGISTRY_CA="false"`) {
-		t.Fatal("installer must embed the private endpoint and skip registry CA installation by default")
+	if !strings.Contains(text, `ENDPOINT="ws://`+strings.TrimPrefix(server.URL, "http://")+`/ws/agent"`) || !strings.Contains(text, `INSTALL_REGISTRY_CA="false"`) {
+		t.Fatal("installer must use the download address and skip registry CA installation by default")
 	}
 	if !strings.Contains(text, `VELERO_IMAGE="registry.local:5000/hypercdr/velero:v1.17.2@sha256:`+strings.Repeat("a", 64)+`"`) {
 		t.Fatal("installer must pin the published Velero digest while preserving the capability tag")
@@ -938,8 +938,8 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		`WAIT_TIMEOUT="300s"`,
 		"single canonical namespace 'hypercdr-agent'",
 		"Checking whether this cluster is already managed by HyperCDR",
-		"Community and Enterprise use the same Agent and cannot coexist in one cluster.",
-		"Use Community Migration for a normal edition upgrade",
+		"check_existing_agent_installation",
+		"Cleanup declined; installation stopped without deleting resources.",
 		`serviceAccountName: default`,
 		`automountServiceAccountToken: false`,
 		`rollout status "${workload_kind}/${workload_name}" --timeout=2s`,
@@ -1002,7 +1002,7 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		"TENANT_LICENSE_[A-Z_]+",
 		"rollback_failed_registration",
 		`trap 'status=130; if [[ "$ROLLBACK_ACTIVE" == "true" ]]; then rollback_failed_registration; fi; exit $status' TERM INT`,
-		"Failed first-time installation was rolled back",
+		"Installation resources and credentials were retained for safe inspection.",
 		"Isolated installation preflight",
 		"provider_native_kubernetes_prepare_platform_trust",
 		"verify_registration_access",
@@ -1180,7 +1180,7 @@ func TestAgentTokenInstallCommandUsesKubernetesMode(t *testing.T) {
 	}
 }
 
-func TestCCEAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
+func TestCCEAgentTokenInstallCommandOmitsConfiguredEndpoints(t *testing.T) {
 	repo := newTestStore(t)
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Config{AgentNamespace: "hypercdr-agent", AgentPrivateWSEndpoint: "wss://10.0.0.10:3102/ws/agent", AgentPublicWSEndpoint: "wss://203.0.113.10:3102/ws/agent"}
@@ -1195,12 +1195,12 @@ func TestCCEAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
 	if err = json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"--cluster-type huaweicloud-cce", "--endpoint-public wss://203.0.113.10:3102/ws/agent"} {
+	for _, expected := range []string{"--cluster-type huaweicloud-cce"} {
 		if !strings.Contains(body.InstallCommand, expected) {
 			t.Fatalf("CCE install command %q does not contain %q", body.InstallCommand, expected)
 		}
 	}
-	if strings.Contains(body.InstallCommand, "--endpoint-private") || strings.Contains(body.InstallCommand, "--endpoint ") {
+	if strings.Contains(body.InstallCommand, "--endpoint") {
 		t.Fatalf("CCE install command must use the embedded primary address: %q", body.InstallCommand)
 	}
 	if body.ClusterType != "huaweicloud-cce" {
@@ -1208,7 +1208,7 @@ func TestCCEAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
 	}
 }
 
-func TestNativeAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
+func TestNativeAgentTokenInstallCommandOmitsConfiguredEndpoints(t *testing.T) {
 	repo := newTestStore(t)
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Config{AgentNamespace: "hypercdr-agent", AgentPrivateWSEndpoint: "wss://10.0.0.10:3002/ws/agent", AgentPublicWSEndpoint: "wss://203.0.113.10:3002/ws/agent"}
@@ -1223,12 +1223,12 @@ func TestNativeAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
 	if err = json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"--cluster-type native-kubernetes", "--endpoint-public wss://203.0.113.10:3002/ws/agent"} {
+	for _, expected := range []string{"--cluster-type native-kubernetes"} {
 		if !strings.Contains(body.InstallCommand, expected) {
 			t.Fatalf("native install command %q does not contain %q", body.InstallCommand, expected)
 		}
 	}
-	if strings.Contains(body.InstallCommand, "--endpoint-private") || strings.Contains(body.InstallCommand, "--endpoint ") {
+	if strings.Contains(body.InstallCommand, "--endpoint") {
 		t.Fatalf("native install command contains a legacy endpoint argument: %q", body.InstallCommand)
 	}
 }
@@ -1236,7 +1236,7 @@ func TestNativeAgentTokenInstallCommandUsesDualEndpoints(t *testing.T) {
 func TestOpenShiftAgentTokenPreservesSelectedClusterType(t *testing.T) {
 	repo := newTestStore(t)
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	cfg := config.Config{AgentNamespace: "hypercdr-agent", AgentPrivateWSEndpoint: "wss://10.0.0.10:3002/ws/agent"}
+	cfg := config.Config{AgentNamespace: "hypercdr-agent", AgentPrivateWSEndpoint: "wss://10.0.0.10:3002/ws/agent", AgentPublicWSEndpoint: "wss://old-public/ws/agent"}
 	server := httptest.NewServer(NewRouter(cfg, logger, repo))
 	defer server.Close()
 	resp, err := authenticatedTestClient(t).Post(server.URL+"/api/v1/agent-tokens", "application/json", bytes.NewReader([]byte(`{"clusterType":"openshift"}`)))
@@ -1253,6 +1253,9 @@ func TestOpenShiftAgentTokenPreservesSelectedClusterType(t *testing.T) {
 	}
 	if !strings.Contains(body.InstallCommand, "--namespace openshift-adp") {
 		t.Fatalf("OpenShift registration must use openshift-adp namespace: %q", body.InstallCommand)
+	}
+	if strings.Contains(body.InstallCommand, "--endpoint") {
+		t.Fatalf("OpenShift install command must not inject configured endpoints: %q", body.InstallCommand)
 	}
 }
 

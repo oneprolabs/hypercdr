@@ -4,6 +4,40 @@ HyperCDR exposes one user-facing `/install.sh` command. The control plane
 assembles that response in memory from independently maintained installer
 modules, so modularity does not add downloads or network round trips.
 
+For Native Kubernetes, CCE and OpenShift, the default Agent WebSocket endpoint
+uses the installer download request's host and port (forwarded host/protocol
+when behind a reverse proxy). HTTPS becomes WSS, HTTP becomes WS, and the path
+is `/ws/agent`. Installer defaults ignore configured Agent private, public and
+primary endpoint variables; generated commands do not inject these variables.
+Reverse proxies must preserve the external host and protocol and support
+WebSocket upgrades on `/ws/agent`. The optional `--platform-ip` replaces the
+host while retaining the download entry's port. Explicit legacy `--endpoint`
+arguments remain supported. Existing installed Agents are not changed.
+
+## Incomplete-installation retry
+
+The installer records `installing` in its owned `hypercdr-install-state`
+ConfigMap and changes it to `registered` after registration is confirmed.
+Retry cleanup is offered only when that state and resource ownership are
+verified, no registration credential exists, the communication Agent is not
+ready, and its state PVC is absent or unbound. Older installations without
+verifiable state, ready Agents, registered installations, API inspection errors,
+and bound or uncertain PVCs are refused without cleanup.
+
+The interactive prompt lists the exact existing resources and defaults to No.
+Declining or running without an interactive terminal stops installation without
+deleting anything. After consent, ownership and state are rechecked. Only the
+owned communication Deployment, bootstrap Secret and unbound state PVC are
+removed, with UID/resource-version deletion preconditions. A changed resource
+or deletion timeout stops cleanup; finalizers are never forced away.
+
+The target namespace is reused, never deleted by retry cleanup or failure
+handling. Velero/OADP, cluster-scoped permissions, shared CRDs, StorageClasses,
+bound volumes and unrelated resources are retained. A confirmed retry reuses
+the existing backup backend in that same installer-owned namespace. Registration
+failure retains resources and credentials for diagnosis instead of deleting the
+namespace or an already-created registration credential.
+
 ## Dependency direction
 
 ```text

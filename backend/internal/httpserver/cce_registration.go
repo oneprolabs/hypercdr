@@ -338,14 +338,15 @@ func (r *Router) startCCEDirectRegistration(w http.ResponseWriter, req *http.Req
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "registration_token_create_failed"})
 		return
 	}
-	endpoint := strings.TrimSpace(r.cfg.AgentPrivateWSEndpoint)
-	if endpoint == "" {
-		endpoint = r.agentWSEndpoint(req)
+	installBase := strings.TrimRight(r.publicBaseURL(req), "/")
+	endpoint := "ws://" + strings.TrimPrefix(installBase, "http://") + "/ws/agent"
+	if strings.HasPrefix(installBase, "https://") {
+		endpoint = "wss://" + strings.TrimPrefix(installBase, "https://") + "/ws/agent"
 	}
 	requestData := map[string]string{
-		"token": token.Token, "installScriptUrl": r.publicBaseURL(req) + "/install.sh", "endpoint": endpoint,
-		"endpointPublic": strings.TrimSpace(r.cfg.AgentPublicWSEndpoint), "namespace": r.agentNamespaceForType(clusterType),
-		"context": body.Context, "storageClass": strings.TrimSpace(body.StorageClass),
+		"token": token.Token, "installScriptUrl": installBase + "/install.sh", "endpoint": endpoint,
+		"namespace": r.agentNamespaceForType(clusterType),
+		"context":   body.Context, "storageClass": strings.TrimSpace(body.StorageClass),
 		"clusterType": clusterType,
 	}
 	raw, _ := json.Marshal(requestData)

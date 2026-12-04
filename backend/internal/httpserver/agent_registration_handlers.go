@@ -51,12 +51,8 @@ func (r *Router) createAgentToken(w http.ResponseWriter, req *http.Request) {
 		curlCommand = "curl -k -sSL "
 	}
 
-	primaryEndpoint := r.installerAgentWSEndpoint(req)
 	installCommand := curlCommand + baseURL + "/install.sh | bash -s -- --token " +
 		token.Token
-	if publicEndpoint := strings.TrimSpace(r.cfg.AgentPublicWSEndpoint); publicEndpoint != "" && publicEndpoint != primaryEndpoint {
-		installCommand += " --endpoint-public " + publicEndpoint
-	}
 	// Always make the selected provider explicit. The installer default is kept
 	// only for backward compatibility; generated commands must remain stable as
 	// more cluster providers are added.

@@ -547,14 +547,7 @@ provider_align_kubectl_version
 provider_verify
 
 log_info "Checking whether this cluster is already managed by HyperCDR"
-existing_agents="$(kubectl get deployments -A -o jsonpath='{range .items[?(@.metadata.name=="hypercdr-comm-agent")]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sed '/^[[:space:]]*$/d' | sort -u || true)"
-if [[ -n "$existing_agents" ]]; then
-  log_error "This cluster is already managed by a HyperCDR Agent in namespace(s): $(echo "$existing_agents" | paste -sd ', ' -)."
-  log_error "Community and Enterprise use the same Agent and cannot coexist in one cluster."
-  log_error "Use Community Migration for a normal edition upgrade, or Disaster Handover only when the original control plane is permanently unavailable."
-  exit 1
-fi
-log_ok "No existing HyperCDR Agent installation was found"
+check_existing_agent_installation
 
 select_agent_storage_class() {
   log_section "Storage preflight"
@@ -1169,7 +1162,7 @@ check_existing_velero_installation() {
         continue
       fi
       local namespace="${item%%/*}"
-      if [[ "$item" == "${NAMESPACE}/velero" && "$AGENT_DEPLOYMENT_EXISTS" == "true" ]]; then
+      if [[ "$item" == "${NAMESPACE}/velero" && ( "$AGENT_DEPLOYMENT_EXISTS" == "true" || "${RESIDUAL_INSTALLATION_CLEANED:-false}" == "true" ) ]]; then
         continue
       fi
       if [[ "$namespace" != "$NAMESPACE" ]] && is_hypercdr_managed_namespace "$namespace"; then
@@ -1226,18 +1219,8 @@ rollback_failed_registration() {
   if [[ -n "${PREFLIGHT_NAMESPACE:-}" ]]; then
     kubectl delete namespace "$PREFLIGHT_NAMESPACE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   fi
-  if [[ "$NAMESPACE_EXISTS" == "false" && "$AGENT_DEPLOYMENT_EXISTS" == "false" ]]; then
-    kubectl delete namespace "$NAMESPACE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    kubectl delete clusterrolebinding "$AGENT_RBAC_NAME" "$VELERO_RBAC_NAME" --ignore-not-found >/dev/null 2>&1 || true
-    kubectl delete clusterrole "$AGENT_RBAC_NAME" "$VELERO_RBAC_NAME" --ignore-not-found >/dev/null 2>&1 || true
-    # Velero CRDs are cluster-scoped and may be shared by another HyperCDR
-    # edition. Registration rollback therefore removes only resources owned by
-    # this namespace and never deletes shared CRDs.
-    log_ok "Failed first-time installation was rolled back"
-  else
-    kubectl -n "$NAMESPACE" delete secret hypercdr-agent-credential --ignore-not-found >/dev/null 2>&1 || true
-    log_ok "Existing installation was left retryable; rerun with a new registration command"
-  fi
+  log_warn "Installation resources and credentials were retained for safe inspection. The target namespace, bound PVCs, shared CRDs and unrelated resources were not deleted."
+  log_warn "Rerun with a new registration command to inspect verified incomplete-installation remnants and confirm cleanup. Bound PVCs or uncertain installations require the normal uninstall workflow."
 }
 
 ROLLBACK_ACTIVE="true"
@@ -1284,6 +1267,8 @@ log_section "Namespace and credentials"
 log_info "Creating or updating namespace ${NAMESPACE}"
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl_apply_retry
 log_ok "Namespace ${NAMESPACE} is ready"
+kubectl -n "$NAMESPACE" create configmap hypercdr-install-state --from-literal=state=installing --dry-run=client -o yaml | kubectl_apply_retry
+kubectl -n "$NAMESPACE" label configmap hypercdr-install-state app.kubernetes.io/managed-by=hypercdr --overwrite >/dev/null
 provider_install_platform_trust
 log_info "Installing the offline Agent uninstaller in the cluster"
 uninstaller_file="$(mktemp)"
@@ -1386,6 +1371,7 @@ metadata:
   name: velero
   namespace: ${NAMESPACE}
   labels:
+    app.kubernetes.io/managed-by: hypercdr
     app.kubernetes.io/name: velero
 spec:
   replicas: 1
@@ -1474,6 +1460,7 @@ metadata:
   name: node-agent
   namespace: ${NAMESPACE}
   labels:
+    app.kubernetes.io/managed-by: hypercdr
     app.kubernetes.io/name: velero-node-agent
     role: node-agent
 spec:
@@ -1544,6 +1531,7 @@ kubectl -n "$NAMESPACE" create secret generic hypercdr-agent-bootstrap \
   --from-literal=HCDR_CLOUD_CLUSTER_ID="$DETECTED_CLOUD_CLUSTER_ID" \
   --from-literal=HCDR_CLUSTER_NAME="$DETECTED_CLUSTER_NAME" \
   --dry-run=client -o yaml | kubectl_apply_retry
+kubectl -n "$NAMESPACE" label secret hypercdr-agent-bootstrap app.kubernetes.io/managed-by=hypercdr --overwrite >/dev/null
 log_ok "Agent bootstrap secret is ready"
 if [[ "$RESET_AGENT_CREDENTIAL" == "true" ]]; then
   log_info "Resetting previous agent credential secret if it exists"
@@ -1558,6 +1546,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: hypercdr-agent-state
   namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: hypercdr
 spec:
   storageClassName: ${STORAGE_CLASS}
   accessModes:
@@ -1710,6 +1700,8 @@ kind: Deployment
 metadata:
   name: hypercdr-comm-agent
   namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: hypercdr
 spec:
   replicas: 1
   strategy:
@@ -1834,6 +1826,7 @@ if [[ "$WAIT_READY" == "true" ]]; then
     rollback_failed_registration
     exit 1
   fi
+  kubectl -n "$NAMESPACE" patch configmap hypercdr-install-state --type=merge -p '{"data":{"state":"registered"}}' >/dev/null
   ROLLBACK_ACTIVE="false"
   trap - ERR
   log_section "Completed"

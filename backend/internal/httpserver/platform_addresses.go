@@ -29,10 +29,21 @@ func (r *Router) publicBaseURL(req *http.Request) string {
 }
 
 func (r *Router) installerAgentWSEndpoint(req *http.Request) string {
-	if endpoint := strings.TrimSpace(r.cfg.AgentPrivateWSEndpoint); endpoint != "" {
-		return endpoint
+	host := req.Header.Get("X-Forwarded-Host")
+	if host == "" {
+		host = req.Host
 	}
-	return r.agentWSEndpoint(req)
+	proto := req.Header.Get("X-Forwarded-Proto")
+	if proto == "" {
+		proto = "http"
+		if req.TLS != nil {
+			proto = "https"
+		}
+	}
+	if proto == "https" {
+		return "wss://" + host + "/ws/agent"
+	}
+	return "ws://" + host + "/ws/agent"
 }
 
 func (r *Router) agentWSEndpoint(req *http.Request) string {

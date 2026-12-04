@@ -34,6 +34,7 @@ if [[ "$component" == frontend || "$component" == all ]]; then
   mv "${HCDR_DEV_DIR}/frontend/dist" "${HCDR_DEV_DIR}/frontend/dist.previous"
   mv "${HCDR_DEV_DIR}/frontend/dist.next" "${HCDR_DEV_DIR}/frontend/dist"
   mv "${HCDR_DEV_DIR}/frontend/dist.next.provenance.json" "${HCDR_DEV_DIR}/frontend/dist.provenance.json"
+  cp "${HCDR_SOURCE_DIR}/frontend/vite.config.ts" "${HCDR_DEV_DIR}/frontend/vite.config.ts"
   systemctl restart hypercdr-dev-frontend.service
 fi
 for service in api frontend; do
