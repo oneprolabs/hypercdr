@@ -49,16 +49,13 @@ func TestInstallerPlatformIPOverridesPlatformHosts(t *testing.T) {
 	}
 }
 
-func TestInstallerPlatformIPRejectsInvalidAndConflictingArguments(t *testing.T) {
+func TestInstallerPlatformIPRejectsInvalidArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"--platform-ip"}, {"--platform-ip", ""}, {"--platform-ip", "999.1.1.1"},
 		{"--platform-ip", "01.2.3.4"}, {"--platform-ip", "1.2.3.4:443"},
 		{"--platform-ip", "1.2.3.4; echo invalid"}, {"--platform-ip", "$(echo invalid)"},
 		{"--platform-ip", "https://1.2.3.4"}, {"--platform-ip", "--token", "example"},
-		{"--platform-ip", "1.2.3.4", "--endpoint", "wss://legacy/ws/agent"},
-		{"--endpoint", "wss://legacy/ws/agent", "--platform-ip", "1.2.3.4"},
-		{"--platform-ip", "1.2.3.4", "--endpoint-private", "wss://legacy/ws/agent"},
-		{"--endpoint-public", "wss://legacy/ws/agent", "--platform-ip", "1.2.3.4"},
+		{"--platform-ip", "platform.example"}, {"--platform-ip", "2001:db8::1"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			command := exec.Command("bash", append([]string{"-s", "--"}, args...)...)
@@ -71,16 +68,32 @@ func TestInstallerPlatformIPRejectsInvalidAndConflictingArguments(t *testing.T) 
 	}
 }
 
-func TestInstallerPlatformIPDefaultAndLegacyCompatibility(t *testing.T) {
-	for _, args := range [][]string{nil, {"--endpoint", "ws://legacy:18080/custom"}} {
-		command := exec.Command("bash", append([]string{"-s", "--"}, args...)...)
-		command.Stdin = strings.NewReader(platformIPTestScript(t, "wss://embedded.example:12443/ws/agent"))
-		output, err := command.CombinedOutput()
-		if err != nil || !strings.Contains(string(output), "https://platform.example:12443/api/v1/agent-tokens/validate") {
-			t.Fatalf("existing installation behavior changed: %q, %v", output, err)
-		}
-		if len(args) > 0 && !strings.HasPrefix(string(output), "ws://legacy:18080/custom\n") {
-			t.Fatalf("legacy endpoint not retained: %q", output)
+func TestInstallerPlatformIPDefault(t *testing.T) {
+	command := exec.Command("bash", "-s", "--")
+	command.Stdin = strings.NewReader(platformIPTestScript(t, "wss://embedded.example:12443/ws/agent"))
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "https://platform.example:12443/api/v1/agent-tokens/validate") {
+		t.Fatalf("existing installation behavior changed: %q, %v", output, err)
+	}
+	if !strings.HasPrefix(string(output), "wss://embedded.example:12443/ws/agent\n") {
+		t.Fatalf("default endpoint changed: %q", output)
+	}
+}
+
+func TestInstallerRejectsLegacyEndpointArguments(t *testing.T) {
+	for _, provider := range []string{"native-kubernetes", "huaweicloud-cce", "openshift"} {
+		for _, parameter := range []string{"--endpoint", "--endpoint-private", "--endpoint-public"} {
+			for _, extra := range [][]string{nil, {"--platform-ip", "192.168.8.149"}} {
+				args := append([]string{"-s", "--", "--cluster-type", provider}, extra...)
+				args = append(args, parameter, "wss://legacy/ws/agent")
+				command := exec.Command("bash", args...)
+				command.Stdin = strings.NewReader(platformIPTestScript(t, "wss://embedded.example:12443/ws/agent"))
+				output, err := command.CombinedOutput()
+				exitError, ok := err.(*exec.ExitError)
+				if !ok || exitError.ExitCode() != 2 || !strings.Contains(string(output), "Unknown argument: "+parameter) {
+					t.Fatalf("provider=%s parameter=%s: %q, %v", provider, parameter, output, err)
+				}
+			}
 		}
 	}
 }

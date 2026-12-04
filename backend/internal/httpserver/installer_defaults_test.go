@@ -43,13 +43,16 @@ func TestInstallerArgumentsOverrideEmbeddedDefaults(t *testing.T) {
 	}
 	prefix = strings.ReplaceAll(prefix, "{{INSTALLER_PROVIDER_MODULES}}", "")
 	prefix = strings.ReplaceAll(prefix, "{{AGENT_WS_ENDPOINT}}", "wss://embedded/ws/agent")
+	for _, placeholder := range []string{"TOKEN_VALIDATE_URL", "AGENT_UNINSTALL_URL", "VELERO_CRDS_URL", "REGISTRY_CA_URL", "PLATFORM_CA_URL"} {
+		prefix = strings.ReplaceAll(prefix, "{{"+placeholder+"}}", "https://embedded/resource")
+	}
 	for _, test := range []struct {
 		name string
 		args []string
 		want string
 	}{
 		{"defaults", nil, "wss://embedded/ws/agent|false"},
-		{"override", []string{"--endpoint", "wss://private/ws/agent", "--install-registry-ca", "true"}, "wss://private/ws/agent|true"},
+		{"override", []string{"--platform-ip", "192.168.8.149", "--install-registry-ca", "true"}, "wss://192.168.8.149/ws/agent|true"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args := append([]string{"-s", "--"}, test.args...)

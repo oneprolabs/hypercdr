@@ -11,8 +11,9 @@ is `/ws/agent`. Installer defaults ignore configured Agent private, public and
 primary endpoint variables; generated commands do not inject these variables.
 Reverse proxies must preserve the external host and protocol and support
 WebSocket upgrades on `/ws/agent`. The optional `--platform-ip` replaces the
-host while retaining the download entry's port. Explicit legacy `--endpoint`
-arguments remain supported. Existing installed Agents are not changed.
+host with an IPv4 address while retaining the download entry's port and protocol.
+Legacy `--endpoint`, `--endpoint-private` and `--endpoint-public` arguments are
+rejected as unknown parameters. Existing installed Agents are not changed.
 
 ## Incomplete-installation retry
 

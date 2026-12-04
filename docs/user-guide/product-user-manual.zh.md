@@ -205,7 +205,7 @@ chmod 600 hypercdr-native-kubeconfig.yaml
 - 注册命令默认使用安装脚本内置的平台连接地址。若集群需要使用其他平台 IP，在命令下方勾选 **Specify the platform IP this cluster connects to**，只填写可达的 IPv4 地址；端口无需填写，沿用原配置。
 - 指定 IP 后，页面更新脚本下载地址，并生成 `--platform-ip <IP>`。脚本统一替换 Agent 连接、令牌校验、卸载脚本及平台安装资源地址中的主机部分，保留各自的协议、端口和路径；镜像仓库地址不变。
 - 不指定 IP 时，Agent WebSocket 使用 `install.sh` 下载入口的域名或 IP 及端口，HTTPS 对应 WSS、HTTP 对应 WS，路径为 `/ws/agent`。原生 Kubernetes、CCE 和 OpenShift 使用同一规则，不再读取旧 Agent endpoint 配置作为默认地址。反向代理需保留原始 Host、协议，并支持 WebSocket 转发。
-- 旧命令的 `--endpoint wss://<地址>/ws/agent` 仍可使用，但不能与 `--platform-ip` 同时传入；`--endpoint-private`、`--endpoint-public` 也不能与新参数混用。此规则只影响新安装，不自动修改已注册 Agent。
+- 不再支持 `--endpoint`、`--endpoint-private`、`--endpoint-public`，传入时按未知参数报错并退出。特殊地址覆盖仅使用 `--platform-ip`，其值必须为 IPv4 地址，不接受域名、协议或端口。此规则只影响新安装，不自动修改已注册 Agent。
 - 重试安装时，仅对带有可验证 HyperCDR 安装状态及归属标记、尚未注册的安装残留提供清理确认。脚本先列出本次要清理的 Deployment、bootstrap Secret 和未绑定 PVC，默认选择“否”；选择“否”或没有交互终端时退出，不清理资源。
 - 清理会复用原 namespace，不删除 namespace、业务资源、共享 CRD、CSI 驱动、StorageClass 或其他产品资源。已注册、归属不明、旧版本缺少状态标记或 PVC 已绑定时，不自动删除，需按正常卸载流程处理。安装失败也会保留目标 namespace 和资源供排查。
 - 安装命令按参数分行显示，复制时保留续行符，可整体粘贴到 Bash 执行。镜像仓库 CA 默认不额外安装；使用自签名或内部 CA 镜像仓库时，可显式指定 `--install-registry-ca true`。

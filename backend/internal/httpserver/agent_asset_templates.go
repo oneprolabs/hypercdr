@@ -157,11 +157,8 @@ set -euo pipefail
 
 TOKEN=""
 ENDPOINT="{{AGENT_WS_ENDPOINT}}"
-ENDPOINT_PRIVATE=""
-ENDPOINT_PUBLIC=""
 PLATFORM_IP=""
 PLATFORM_IP_SET="false"
-ENDPOINT_OVERRIDDEN="false"
 CLUSTER_TYPE="native-kubernetes"
 KUBECONFIG_PATH=""
 KUBECTL_CONTEXT=""
@@ -303,21 +300,6 @@ while [[ $# -gt 0 ]]; do
       TOKEN="${2:-}"
       shift 2
       ;;
-    --endpoint)
-      ENDPOINT="${2:-}"
-      ENDPOINT_OVERRIDDEN="true"
-      shift 2
-      ;;
-    --endpoint-private)
-      ENDPOINT_PRIVATE="${2:-}"
-      ENDPOINT_OVERRIDDEN="true"
-      shift 2
-      ;;
-    --endpoint-public)
-      ENDPOINT_PUBLIC="${2:-}"
-      ENDPOINT_OVERRIDDEN="true"
-      shift 2
-      ;;
     --platform-ip)
       if [[ $# -lt 2 || "$2" == --* ]]; then
         fail "Missing value for --platform-ip" 2
@@ -446,9 +428,6 @@ replace_platform_host() {
 }
 
 if [[ "$PLATFORM_IP_SET" == "true" ]]; then
-  if [[ "$ENDPOINT_OVERRIDDEN" == "true" ]]; then
-    fail "--platform-ip cannot be combined with --endpoint, --endpoint-private or --endpoint-public" 2
-  fi
   if [[ ! "$PLATFORM_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     fail "--platform-ip must be a valid IPv4 address" 2
   fi
@@ -469,8 +448,8 @@ fi
 if [[ -z "$TOKEN" ]]; then
   fail "Missing required argument: --token" 2
 fi
-if [[ -z "$ENDPOINT" && -z "$ENDPOINT_PRIVATE" && -z "$ENDPOINT_PUBLIC" ]]; then
-  fail "Missing required argument: --endpoint" 2
+if [[ -z "$ENDPOINT" ]]; then
+  fail "Installer download address is missing" 2
 fi
 if [[ "$CLUSTER_TYPE" != "native-kubernetes" && "$CLUSTER_TYPE" != "huaweicloud-cce" && "$CLUSTER_TYPE" != "openshift" ]]; then
   fail "Unsupported --cluster-type '${CLUSTER_TYPE}'. Use native-kubernetes, huaweicloud-cce, or openshift." 2
@@ -496,13 +475,6 @@ fi
 provider_select_context
 verify_registration_access
 
-if [[ -z "$ENDPOINT" ]]; then
-  if [[ -n "$ENDPOINT_PRIVATE" ]]; then
-    ENDPOINT="$ENDPOINT_PRIVATE"
-  elif [[ -n "$ENDPOINT_PUBLIC" ]]; then
-    ENDPOINT="$ENDPOINT_PUBLIC"
-  fi
-fi
 AGENT_RBAC_NAME="hypercdr-agent"
 VELERO_RBAC_NAME="hypercdr-velero"
 if [[ "$NAMESPACE" != "hypercdr-agent" ]]; then
@@ -1523,8 +1495,6 @@ log_info "Creating or updating agent bootstrap secret"
 kubectl -n "$NAMESPACE" create secret generic hypercdr-agent-bootstrap \
   --from-literal=HCDR_INSTALL_TOKEN="$TOKEN" \
   --from-literal=HCDR_PLATFORM_ENDPOINT="$ENDPOINT" \
-  --from-literal=HCDR_PLATFORM_PRIVATE_ENDPOINT="$ENDPOINT_PRIVATE" \
-  --from-literal=HCDR_PLATFORM_PUBLIC_ENDPOINT="$ENDPOINT_PUBLIC" \
   --from-literal=HCDR_CLUSTER_TYPE="$CLUSTER_TYPE" \
   --from-literal=HCDR_CLOUD_PROVIDER="$(if [[ "$CLUSTER_TYPE" == "huaweicloud-cce" ]]; then echo huaweicloud; fi)" \
   --from-literal=HCDR_CLOUD_REGION="$DETECTED_CLOUD_REGION" \
