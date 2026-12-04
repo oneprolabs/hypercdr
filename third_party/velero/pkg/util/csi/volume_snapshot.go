@@ -414,6 +414,8 @@ func GetVolumeSnapshotClassFromBackupAnnotationsForDriver(
 
 // GetVolumeSnapshotClassForStorageClass returns a VolumeSnapshotClass
 // for the supplied volume provisioner/ driver name.
+var ErrNoMatchingSnapshotDriver = errors.New("no snapshot class for driver")
+
 func GetVolumeSnapshotClassForStorageClass(
 	provisioner string,
 	snapshotClasses *snapshotv1api.VolumeSnapshotClassList,
@@ -447,6 +449,9 @@ func GetVolumeSnapshotClassForStorageClass(
 	// If there's only one volumesnapshotclass for the driver, return it.
 	if n == 1 {
 		return &vsClass, nil
+	}
+	if n == 0 {
+		return nil, errors.Wrapf(ErrNoMatchingSnapshotDriver, "failed to get VolumeSnapshotClass for provisioner %s: no class has a matching driver", provisioner)
 	}
 	return nil, fmt.Errorf(
 		"failed to get VolumeSnapshotClass for provisioner %s: "+

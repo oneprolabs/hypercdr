@@ -225,7 +225,7 @@ func (p *pvcBackupItemAction) createVolumeSnapshot(
 	}
 
 	p.log.Debugf("Fetching VolumeSnapshotClass for %s", storageClass.Provisioner)
-	vsClass, err := csi.GetVolumeSnapshotClass(
+	vsClass, err := csi.GetVolumeSnapshotClassWithPVFallback(
 		storageClass.Provisioner,
 		backup,
 		&pvc,
