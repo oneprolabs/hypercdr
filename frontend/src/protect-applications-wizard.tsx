@@ -45,10 +45,10 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
       try {
         if (!snapshotRefreshRef.current) throw new Error('CSI detection is unavailable.');
         const inventory = await snapshotRefreshRef.current();
-        const result = snapshotPrerequisiteResult(inventory, props.snapshotNamespaces || props.targetNames, Date.now());
+        const result = snapshotPrerequisiteResult(inventory, props.snapshotNamespaces || props.targetNames);
         if (!canceled) setSnapshotResult({ ...result, key: snapshotScopeKey });
       } catch (error) {
-        if (!canceled) setSnapshotResult({ key: snapshotScopeKey, ...snapshotPrerequisiteResult({ capabilities: [] }, props.snapshotNamespaces || props.targetNames, Date.now()), message: error instanceof Error ? error.message : 'Unable to read source storage.' });
+        if (!canceled) setSnapshotResult({ key: snapshotScopeKey, ...snapshotPrerequisiteResult({ capabilities: [] }, props.snapshotNamespaces || props.targetNames), message: error instanceof Error ? error.message : 'Unable to read source storage.' });
       }
     };
     void refresh();
@@ -168,7 +168,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
   const snapshotSummary = snapshotPrerequisiteSummary(snapshotChecks);
   const snapshotRefreshing = !currentSnapshotResult;
   const snapshotAvailable = currentSnapshotResult?.status === 'supported';
-  const snapshotUnavailableReason = snapshotRefreshing ? 'Checking CSI snapshot support…' : currentSnapshotResult.status === 'unsupported' ? 'Selected storage does not meet CSI snapshot requirements.' : `CSI detection failed. ${currentSnapshotResult.message || 'Complete snapshot inventory could not be verified.'}`;
+  const snapshotUnavailableReason = snapshotRefreshing ? 'Checking CSI snapshot support…' : currentSnapshotResult.status === 'unsupported' ? 'Selected storage does not meet CSI snapshot requirements.' : `CSI detection failed. ${currentSnapshotResult.message || snapshotChecks.find(check => check.error)?.error || 'Complete snapshot inventory could not be verified.'}`;
   const groupError = props.protectConfig.dataProtection?.mode !== 'application-consistent' ? ''
     : 'Application stop/freeze coordination is no longer supported. Select CSI snapshots to continue.';
   const canNext = scopeValid && !groupError && (props.protectConfig.dataProtection?.mode !== 'snapshot-crash-consistent' || snapshotAvailable) && (props.protectConfig.dataProtection?.mode !== 'live-filesystem' || fileLevelRiskAccepted) && fileLevelConsentValid(props.protectConfig.dataProtection, fileLevelRiskAccepted) && (props.step === 1 || props.step === 5
@@ -327,8 +327,10 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
               </label>
             </div>
             {props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' && <ScopedStorageValidation clusterId={props.snapshotSourceClusterId} scope={snapshotChecks.flatMap(check => check.volumes.filter(volume => volume.fields?.storageClass).map(volume => ({ storageClass: volume.fields!.storageClass!, namespace: check.namespace, pvc: volume.name })))} />}
+            {snapshotAvailable && <p role="status">CSI snapshots supported for the selected namespaces.</p>}
             {!snapshotAvailable && <>
               {snapshotRefreshing ? <div className="hbdr-protect-backup-status"><span role="status" aria-live="polite" className="hbdr-protect-backup-checking"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" />{snapshotUnavailableReason}</span></div> : <>
+                <p role="status">{snapshotUnavailableReason}</p>
                 <details className="hbdr-csi-volume-details" key={`${snapshotScopeKey}:${snapshotRetry}`}>
                   <summary><span>{snapshotSummary.namespaces} namespace{snapshotSummary.namespaces === 1 ? '' : 's'} · {snapshotSummary.volumes} {snapshotSummary.unverifiedNamespaces ? 'checked ' : ''}volume{snapshotSummary.volumes === 1 ? '' : 's'}: {snapshotSummary.supported} supported · {snapshotSummary.unsupported} unsupported{snapshotSummary.failed > 0 && ` · ${snapshotSummary.failed} detection failed`}{snapshotSummary.unverifiedNamespaces > 0 && ` · ${snapshotSummary.unverifiedNamespaces} namespace${snapshotSummary.unverifiedNamespaces === 1 ? '' : 's'} not verified`}</span></summary>
                   <div className="hbdr-csi-volume-groups">

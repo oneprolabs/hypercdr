@@ -7,6 +7,7 @@
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
+    "test:task-status": "node --experimental-strip-types --test src/features/recovery/task-status.test.mjs",
     "test:sync-errors": "node --experimental-strip-types --test src/features/recovery/sync-error-catalog.test.mjs",
     "test:data-protection": "node --experimental-strip-types --test src/features/recovery/data-protection-model.test.mjs",
     "dev": "vite --host 0.0.0.0 --port 3002",
@@ -17,7 +18,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 3002",
     "visual:compare": "env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY PLAYWRIGHT_BROWSERS_PATH=/data/software/ms-playwright node scripts/visual-compare.mjs",
-    "test": "npm run test:sync-errors && npm run test:extensions && npm run test:topology && npm run test:task-ui && npm run test:workload-readiness && npm run test:api && npm run test:dashboard && npm run test:versions && npm run test:build-css",
+    "test": "npm run test:task-status && npm run test:sync-errors && npm run test:extensions && npm run test:topology && npm run test:task-ui && npm run test:workload-readiness && npm run test:api && npm run test:dashboard && npm run test:versions && npm run test:build-css",
     "lint": "eslint src && tsc --noEmit",
     "test:api": "node --experimental-strip-types --test src/api/client.test.mjs src/app/platform-snapshots.test.mjs src/app/session-mutation.test.mjs src/app/module-loader.test.mjs src/auth/challenge.test.mjs src/features/saas/signup-feedback.test.mjs src/features/saas/subscription-model.test.mjs src/features/saas/billing-return.test.mjs",
     "test:dashboard": "node --experimental-strip-types --test src/features/dashboard/overview-model.test.mjs",

@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Target,
   X,
 } from 'lucide-react';
@@ -476,10 +477,14 @@ export function RecoveryWizardModal(props: Props) {
   }, [config.sourceType, mode, points]);
 
   const chooseTargetCluster = (targetCluster: string) => {
+    if (targetCluster === config.targetCluster) return;
     const targetMode = inferTargetMode(targetCluster, config.namespaceMode, currentTargetClusterName);
     updateConfig({
       targetCluster,
-      storageClassMappings:{},
+      storageClassMappings: {},
+      imageMappings: {},
+      serviceNodePortMappings: {},
+      forceProceed: false,
       targetMode,
       originalNamespaceConfirmed: false,
       ...targetBehaviorPatch(targetMode, config.namespaceMode),
@@ -640,11 +645,7 @@ export function RecoveryWizardModal(props: Props) {
 
                 {drillStep === 0 && availableRestoreNamespaces.length > 0 && <section className="hbdr-protect-section hbdr-drill-namespace-selection"><div className="hbdr-protect-section-title"><strong>Namespaces</strong><span aria-live="polite">{selectedRestoreNamespaces.length} selected</span></div><div className="hbdr-drill-namespace-choices">{availableRestoreNamespaces.map(namespace => <label key={namespace}><input type="checkbox" checked={selectedRestoreNamespaces.includes(namespace)} disabled={availableRestoreNamespaces.length === 1} onChange={event => updateConfig({ restoreNamespaces: event.target.checked ? [...selectedRestoreNamespaces, namespace] : selectedRestoreNamespaces.filter(item => item !== namespace) })} /><span>{namespace}</span></label>)}</div></section>}
 
-                <div className="hbdr-protect-section" hidden={drillStep !== 1}>
-                  <div className="hbdr-protect-section-title">
-                    <strong>Target</strong>
-                  </div>
-
+                <div className="hbdr-protect-section hbdr-recovery-target-panel" hidden={drillStep !== 1}>
                   <div className="hbdr-recovery-target-layout">
                     <div className="hbdr-recovery-target-main">
                       <div className="hbdr-recovery-target-section hbdr-recovery-cluster-field">
@@ -684,14 +685,14 @@ export function RecoveryWizardModal(props: Props) {
                           <strong>Recovery mode</strong>
                         </div>
                         <div className="hbdr-recovery-namespace-options">
-                          <button type="button" onClick={chooseCloneMode} className={config.namespaceMode !== 'original' ? 'is-active' : ''}>
+                          <button type="button" aria-pressed={config.namespaceMode !== 'original'} onClick={chooseCloneMode} className={config.namespaceMode !== 'original' ? 'is-active' : ''}>
                             <ShieldCheck size={16} />
                             <span>
                               <strong>Clone to new namespace</strong>
                             </span>
                             <i>{config.namespaceMode !== 'original' && <Check size={11} />}</i>
                           </button>
-                          <button type="button" onClick={chooseFullOriginalMode} className={config.namespaceMode === 'original' && config.restoreMode === 'full' ? 'is-active' : ''}>
+                          <button type="button" aria-pressed={config.namespaceMode === 'original' && config.restoreMode === 'full'} onClick={chooseFullOriginalMode} className={config.namespaceMode === 'original' && config.restoreMode === 'full' ? 'is-active' : ''}>
                             <GitBranch size={16} />
                             <span>
                               <strong>Full restore to original namespace</strong>
@@ -761,12 +762,13 @@ export function RecoveryWizardModal(props: Props) {
                   )}
                 </div>
 
-                <div className="hbdr-protect-section hbdr-recovery-advanced" hidden={drillStep !== 0}>
+                <div className={`hbdr-protect-section hbdr-recovery-advanced${advancedOpen ? ' is-open' : ''}`} hidden={drillStep !== 1}>
                   <label className="hbdr-recovery-advanced-toggle">
-                    <span><strong>Advanced options</strong>{mode !== 'drill' && <em>Mappings and conflict handling</em>}</span>
+                    <span className="hbdr-recovery-advanced-heading"><SlidersHorizontal size={15} aria-hidden="true" /><strong>Advanced options</strong><em>Optional</em></span>
                     <input
                       type="checkbox"
                       checked={advancedOpen}
+                      disabled={!targetClusterOption || !targetClusterOption.compatible}
                       aria-expanded={advancedOpen}
                       onChange={event => {
                         const nextOpen = event.target.checked;
@@ -836,12 +838,12 @@ export function RecoveryWizardModal(props: Props) {
 
                 {mode === 'takeover' && drillStep === 2 && <div className="hbdr-takeover-preparation-notice"><strong>Preparation confirmed · Recovery only</strong><span>After recovery, open Recovery Status to complete business validation, traffic switching and source isolation recheck, then complete takeover. This does not switch traffic automatically.</span></div>}
                 {drillStep === 2 && <div className="hbdr-protect-review-groups hbdr-drill-review">
-                  <section><h4><span>1</span>Restore</h4><dl><div><dt>Source cluster</dt><dd>{currentClusterName}</dd></div><div><dt>Namespace{selectedRestoreNamespaces.length > 1 ? 's' : ''}</dt><dd>{selectedRestoreNamespaces.join(', ') || sourceNamespace}</dd></div><div><dt>Restore point</dt><dd>{selectedPoint?.time || config.pointId}</dd></div><div><dt>Restore scope</dt><dd>{restoreSelection.mode === 'all' ? 'Default' : 'Custom'}<small>{restoreSelection.mode === 'all' ? 'Restore all namespace-scoped resource types. Cluster-scoped resources are excluded.' : `Restore namespace-scoped resource types except the ${excludedTypes.length} excluded types below. Cluster-scoped resources are excluded.`}</small>{restoreSelection.mode !== 'all' && <small>Excluded types: {excludedTypes.map(item => item.label).join(', ') || 'None'}</small>}</dd></div><div><dt>Advanced options</dt><dd>{advancedOpen ? <>Enabled
+                  <section><h4><span>1</span>Restore</h4><dl><div><dt>Source cluster</dt><dd>{currentClusterName}</dd></div><div><dt>Namespace{selectedRestoreNamespaces.length > 1 ? 's' : ''}</dt><dd>{selectedRestoreNamespaces.join(', ') || sourceNamespace}</dd></div><div><dt>Restore point</dt><dd>{selectedPoint?.time || config.pointId}</dd></div><div><dt>Restore scope</dt><dd>{restoreSelection.mode === 'all' ? 'Default' : 'Custom'}<small>{restoreSelection.mode === 'all' ? 'Restore all namespace-scoped resource types. Cluster-scoped resources are excluded.' : `Restore namespace-scoped resource types except the ${excludedTypes.length} excluded types below. Cluster-scoped resources are excluded.`}</small>{restoreSelection.mode !== 'all' && <small>Excluded types: {excludedTypes.map(item => item.label).join(', ') || 'None'}</small>}</dd></div></dl></section>
+                  <section><h4><span>2</span>Target</h4><dl><div><dt>Cluster</dt><dd>{config.targetCluster}</dd></div><div><dt>Namespace mapping</dt><dd className="hbdr-review-mappings">{namespaceMappings.map(mapping => <span className="hbdr-review-namespace-mapping" key={mapping.source}><span className="hbdr-review-mapping-source">{mapping.source}</span><span className="hbdr-review-mapping-arrow" aria-hidden="true">→</span><span className="hbdr-review-mapping-target">{mapping.target}</span></span>)}</dd></div><div><dt>Recovery mode</dt><dd>{restoresToOriginalNamespace ? 'Original namespace · Replace existing resources' : 'Clone to new namespace'}</dd></div><div><dt>Advanced options</dt><dd>{advancedOpen ? <>Enabled
                       <div className="hbdr-review-mapping-group"><small>StorageClass mappings</small>{backupStorageClasses.length ? backupStorageClasses.map(source => <small className="hbdr-review-mapping-entry" key={source}>{source} → {config.storageClassMappings[source] || source}</small>) : <small className="hbdr-review-mapping-entry">None in backup</small>}</div>
                       <div className="hbdr-review-mapping-group"><small>Business image mappings</small>{backupImages.length ? backupImages.map(source => <small className="hbdr-review-mapping-entry" key={source}>{source} → {config.imageMappings[source] || 'Keep original'}</small>) : <small className="hbdr-review-mapping-entry">None in backup</small>}</div>
                       <div className="hbdr-review-mapping-group"><small>Service NodePorts</small>{backupServicePorts.length ? backupServicePorts.map(port => <small className="hbdr-review-mapping-entry" key={port.key}>{mergedRestorePackage ? `${port.namespace}/` : ''}{port.service}:{port.port} → {config.serviceNodePortMappings[port.key] || 'Automatic'}</small>) : <small className="hbdr-review-mapping-entry">None in selected namespaces</small>}</div>
                     </> : 'Not enabled'}</dd></div></dl></section>
-                  <section><h4><span>2</span>Target</h4><dl><div><dt>Cluster</dt><dd>{config.targetCluster}</dd></div><div><dt>Namespace mapping</dt><dd className="hbdr-review-mappings">{namespaceMappings.map(mapping => <span className="hbdr-review-namespace-mapping" key={mapping.source}><span className="hbdr-review-mapping-source">{mapping.source}</span><span className="hbdr-review-mapping-arrow" aria-hidden="true">→</span><span className="hbdr-review-mapping-target">{mapping.target}</span></span>)}</dd></div><div><dt>Recovery mode</dt><dd>{restoresToOriginalNamespace ? 'Original namespace · Replace existing resources' : 'Clone to new namespace'}</dd></div></dl></section>
                 </div>}
 
                 {submitError && (

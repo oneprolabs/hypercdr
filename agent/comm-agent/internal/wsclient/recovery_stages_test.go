@@ -158,6 +158,24 @@ func TestRestoreVolumeFailureDetailsPreservesCanceledEvidence(t *testing.T) {
 	}
 }
 
+func TestRestorePreparationErrorFailsPollingWithoutPretendingCancellation(t *testing.T) {
+	payload := map[string]any{"failedCount": int64(0), "items": []map[string]any{{"phase": "Accepted", "errorCode": "RESTORE_TEMPORARY_VOLUME_UNAVAILABLE", "message": "insufficient storage", "node": "target-node"}}}
+	if !restorePreparationFailed(payload) {
+		t.Fatal("preparation rejection did not stop polling")
+	}
+	code, message := restoreVolumeFailureDetails(payload)
+	if code != "RESTORE_TEMPORARY_VOLUME_UNAVAILABLE" || !strings.Contains(message, "insufficient storage") || !strings.Contains(message, "target-node") {
+		t.Fatalf("lost storage diagnostics: %s %s", code, message)
+	}
+	if restorePreparationFailed(map[string]any{"items": []map[string]any{{"phase": "Accepted"}}}) {
+		t.Fatal("ordinary preparation was failed")
+	}
+	done, _, _, waiting, _ := restoreStatusResult(kube.ManifestStatus{Phase: "WaitingForPluginOperations"}, time.Second)
+	if done || strings.Contains(waiting, "to start") {
+		t.Fatalf("plugin wait misrepresented: %s", waiting)
+	}
+}
+
 func TestRestoreVolumeEvidenceSurvivesTemporaryResourceCleanup(t *testing.T) {
 	previous := kube.VolumeProgressItem{Kind: "DataDownload", Name: "download-a", Node: "node-a", Diagnostics: []string{"Pod Failed", "DetachedUnexpectedly"}}
 	progress := kube.VolumeProgress{Items: []kube.VolumeProgressItem{{Kind: "DataDownload", Name: "download-a", Phase: "Canceled", Diagnostics: []string{"Pod Failed"}}}}

@@ -11,6 +11,34 @@ const recoveryStages = [
   ['finalizing_drill', 'Finalizing Drill'],
 ];
 
+test('terminal failures cannot retain spinning stages from an older snapshot', () => {
+  const current = task('failed', { errorCode: 'RESTORE_TEMPORARY_VOLUME_UNAVAILABLE', payload: { recoveryStages: recoveryStages.map(([id, name], index) => ({ id, name, status: index < 2 ? 'succeeded' : index === 2 ? 'running' : 'pending' })) } });
+  const groups = groupTaskEventsByStage(current, [event('failure', 'RESTORE_TEMPORARY_VOLUME_UNAVAILABLE', '2026-12-07T03:00:00Z', { level: 'error' })]);
+  assert.ok(!groups.some(group => group.status === 'in_progress'));
+  assert.equal(groups.find(group => group.id === 'restoring_data').status, 'failed');
+});
+
+test('termination failures belong to cleanup, not restore preparation', () => {
+  const current = task('running', { errorCode: 'TASK_ABORT_FAILED', payload: { abortFailed: true, recoveryStages: recoveryStages.map(([id, name], index) => ({ id, name, status: index < 2 ? 'succeeded' : index === 2 ? 'running' : 'pending' })) } });
+  const groups = groupTaskEventsByStage(current, [
+    event('data', 'progress', '2026-12-07T03:00:00Z'),
+    event('abort', 'abort_requested', '2026-12-07T03:00:01Z', { level: 'warning' }),
+    event('failed', 'TASK_ABORT_FAILED', '2026-12-07T03:01:31Z', { level: 'error' }),
+  ]);
+  assert.equal(groups.find(group => group.id === 'preparing_restore').status, 'completed');
+  assert.equal(groups.find(group => group.id === 'restoring_data').status, 'warning');
+  assert.deepEqual(groups.find(group => group.id === 'task_termination').events.map(item => item.id), ['abort', 'failed']);
+  assert.equal(groups.find(group => group.id === 'task_termination').status, 'warning');
+  assert.ok(!groups.some(group => group.status === 'in_progress'));
+});
+
+test('confirmed termination finishes cleanup without pretending data restoration completed', () => {
+  const current = task('failed', { errorCode: 'TASK_ABORTED_BY_USER', payload: { abortConfirmed: true, recoveryStages: recoveryStages.map(([id, name], index) => ({ id, name, status: index < 2 ? 'succeeded' : index === 2 ? 'running' : 'pending' })) } });
+  const groups = groupTaskEventsByStage(current, [event('data', 'progress', '2026-12-07T03:00:00Z')]);
+  assert.equal(groups.find(group => group.id === 'restoring_data').status, 'warning');
+  assert.equal(groups.find(group => group.id === 'task_termination').status, 'completed');
+});
+
 test('resource startup progress retains its authoritative resource stage', () => {
   const event = { id: 'resources', reason: 'progress', message: 'Waiting for the restore operation to start.', createdAt: '2026-10-23T09:00:00Z', payload: { velero: { recoveryStages: recoveryStages.map(([id, name], index) => ({ id, name, status: index === 1 ? 'running' : 'pending' })) } } };
   const groups = groupTaskEventsByStage(task(), [event]);

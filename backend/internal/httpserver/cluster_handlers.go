@@ -768,8 +768,11 @@ func (r *Router) getClusterInventoryRequest(w http.ResponseWriter, req *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "request_id_required"})
 		return
 	}
-	status, ok := r.getInventoryRequestStatus(clusterID, requestID)
+	r.inventoryMu.Lock()
+	key := agentRequestKey(clusterID, requestID)
+	status, ok := r.inventory[key]
 	if !ok || status.ClusterID != clusterID {
+		r.inventoryMu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "inventory_request_not_found", "message": "This request is no longer available; the platform may have restarted. Refresh the inventory again."})
 		return
 	}
@@ -782,8 +785,10 @@ func (r *Router) getClusterInventoryRequest(w http.ResponseWriter, req *http.Req
 		status.ErrorCode = "INVENTORY_REQUEST_TIMEOUT"
 		status.Message = "agent did not respond before timeout"
 		status.CompletedAt = time.Now().UTC()
-		r.setInventoryRequestStatus(status)
+		r.inventory[key] = status
 	}
+	r.inventoryMu.Unlock()
+	status.SnapshotCheck = snapshotCheckAt(status, time.Now().UTC())
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -807,29 +812,38 @@ func (r *Router) completeInventoryRequest(clusterID string, payload protocol.Inv
 	if payload.RequestID == "" {
 		return
 	}
-	status, ok := r.getInventoryRequestStatus(clusterID, payload.RequestID)
-	if !ok || status.ClusterID != clusterID {
+	r.inventoryMu.Lock()
+	defer r.inventoryMu.Unlock()
+	key := agentRequestKey(clusterID, payload.RequestID)
+	status, ok := r.inventory[key]
+	if !ok || status.ClusterID != clusterID || status.Status != "pending" {
 		return
 	}
 	status.Status = "succeeded"
 	status.Message = "inventory updated"
 	status.CompletedAt = time.Now().UTC()
-	r.setInventoryRequestStatus(status)
+	if status.Scope == "capabilities" && status.Namespace != "" {
+		status.SnapshotCheck = snapshotCheckFromReport(status.Namespace, payload)
+	}
+	r.inventory[key] = status
 }
 
 func (r *Router) failInventoryRequest(clusterID string, payload protocol.MessageErrorPayload) {
 	if payload.RequestID == "" {
 		return
 	}
-	status, ok := r.getInventoryRequestStatus(clusterID, payload.RequestID)
-	if !ok || status.ClusterID != clusterID {
+	r.inventoryMu.Lock()
+	defer r.inventoryMu.Unlock()
+	key := agentRequestKey(clusterID, payload.RequestID)
+	status, ok := r.inventory[key]
+	if !ok || status.ClusterID != clusterID || status.Status != "pending" {
 		return
 	}
 	status.Status = "failed"
 	status.ErrorCode = payload.ErrorCode
 	status.Message = payload.Message
 	status.CompletedAt = time.Now().UTC()
-	r.setInventoryRequestStatus(status)
+	r.inventory[key] = status
 }
 
 func (r *Router) deleteCluster(w http.ResponseWriter, req *http.Request) {

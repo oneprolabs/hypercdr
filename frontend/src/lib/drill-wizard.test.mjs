@@ -55,12 +55,15 @@ test('drill keeps three steps and a compact restore screen without duplicate met
   assert.match(wizard, /useState\(false\)/);
   assert.match(wizard, /aria-expanded=\{advancedOpen\}/);
   assert.match(wizard, /type="checkbox"\s+checked=\{advancedOpen\}/);
+  assert.match(wizard, /hbdr-recovery-advanced\$\{advancedOpen[^\n]+hidden=\{drillStep !== 1\}/);
+  const targetChange = wizard.slice(wizard.indexOf('const chooseTargetCluster ='), wizard.indexOf('const chooseNamespaceMode ='));
+  for (const mapping of ['storageClassMappings', 'imageMappings', 'serviceNodePortMappings']) assert.match(targetChange, new RegExp(`${mapping}: \\{\\}`));
   assert.match(wizard, /aria-label="Enable advanced options"/);
   assert.doesNotMatch(wizard, /advancedOpen \? '−' : '\+'/);
   const review = wizard.slice(wizard.indexOf('className="hbdr-protect-review-groups hbdr-drill-review"'), wizard.indexOf('{submitError &&'));
   assert.deepEqual([...review.matchAll(/<h4><span>\d<\/span>([^<]+)<\/h4>/g)].map(match => match[1]), ['Restore', 'Target']);
   assert.ok(review.indexOf('<dt>Restore scope</dt>') < review.indexOf('<span>2</span>Target'));
-  assert.ok(review.indexOf('<dt>Advanced options</dt>') < review.indexOf('<span>2</span>Target'));
+  assert.ok(review.indexOf('<dt>Advanced options</dt>') > review.indexOf('<span>2</span>Target'));
   assert.doesNotMatch(wizard, /<span><em className="hbdr-protect-target">\{app\.name\}<\/em><\/span>/);
 });
 

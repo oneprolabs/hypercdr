@@ -2395,9 +2395,9 @@ func (c *Client) pollVeleroStatus(task protocol.TaskDispatchPayload, object kube
 				_ = c.sendTaskFailedWithDetails(task, "VOLUME_BACKUP_FAILED", backupVolumeFailureMessage(volumePayload), map[string]any{"velero": payload})
 				return
 			}
-			if failedCount := int64FromAny(volumePayload["failedCount"]); object.Kind == "Restore" && failedCount > 0 {
+			if failedCount := int64FromAny(volumePayload["failedCount"]); object.Kind == "Restore" && (failedCount > 0 || restorePreparationFailed(volumePayload)) {
 				failureCode, failureMessage := restoreVolumeFailureDetails(volumePayload)
-				_ = c.sendTaskFailedWithDetails(task, failureCode, failureMessage, map[string]any{"velero": payload})
+				c.failRestoreTask(task, object, failureCode, failureMessage, map[string]any{"velero": payload})
 				return
 			}
 			volumeReady = ready
@@ -2588,7 +2588,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 		volumeReady := !usesVolumeProgress(object)
 		if volumePayload, volumeProgress, volumeMessage, ready := c.buildVolumeProgressPayload(c.taskContext(task), object, &samples); volumePayload != nil {
 			payload["volumeProgress"] = volumePayload
-			if failedCount := int64FromAny(volumePayload["failedCount"]); object.Kind == "Restore" && failedCount > 0 {
+			if failedCount := int64FromAny(volumePayload["failedCount"]); object.Kind == "Restore" && (failedCount > 0 || restorePreparationFailed(volumePayload)) {
 				failureCode, failureMessage := restoreVolumeFailureDetails(volumePayload)
 				c.failRestoreTask(task, object, failureCode, failureMessage, map[string]any{"velero": payload})
 				return
@@ -2626,7 +2626,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 			c.failRestoreTask(task, object, code, message, map[string]any{"velero": payload})
 			return
 		}
-		if object.Kind == "Restore" && status.Phase == "InProgress" && volumeReady && time.Since(lastVolumeProgressAt) >= veleroStalledAfter {
+		if object.Kind == "Restore" && (status.Phase == "InProgress" || status.Phase == "WaitingForPluginOperations" || status.Phase == "WaitingForPluginOperationsPartiallyFailed") && volumeReady && time.Since(lastVolumeProgressAt) >= veleroStalledAfter {
 			if failure, ok := c.restoreDataPathFailure(task, object, started); ok {
 				payload["dataPathFailure"] = map[string]any{
 					"pod": failure.Pod, "node": failure.Node, "logDetail": failure.LogDetail,
@@ -2634,7 +2634,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 				c.failRestoreTask(task, object, failure.Code, failure.Message, map[string]any{"velero": payload})
 				return
 			}
-			message := fmt.Sprintf("persistent volume restoration made no progress for %s while Velero Restore remained InProgress", veleroStalledAfter)
+			message := fmt.Sprintf("persistent volume restoration made no progress for %s while Restore %s/%s remained %s. Check target storage provisioning, attachment, and node-agent health before retrying", veleroStalledAfter, object.Namespace, object.Name, status.Phase)
 			c.failRestoreTask(task, object, "RESTORE_VOLUME_PROGRESS_STALLED", message, map[string]any{"velero": payload})
 			return
 		}
@@ -2716,18 +2716,11 @@ func (c *Client) failRestoreTask(task protocol.TaskDispatchPayload, object kube.
 		go c.finishFailedDrillCleanup(task, object)
 	}
 
-	// Restore/takeover may intentionally target the source namespace. Automatic
-	// namespace deletion is therefore restricted to Drill and to a distinct,
-	// non-agent namespace, even if malformed input reaches an older platform.
 	target := strings.TrimSpace(restoreTargetNamespace(task))
-	source := ""
-	if task.Restore != nil {
-		source = strings.TrimSpace(task.Restore.SourceNamespace)
-	}
-	if cleanup["cancelConfirmed"] == true && task.Type == "drill" && target != "" && target != source && target != c.cfg.Namespace {
+	if cleanup["cancelConfirmed"] == true && cleanup["restoreDeleted"] == true && task.Type == "drill" && target != "" && target != c.cfg.Namespace {
 		{
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := c.deleteFailedOwnedDrillNamespace(ctx, task, target)
+			err := c.deleteFailedOwnedDrillNamespaces(ctx, task)
 			cancel()
 			if err != nil {
 				cleanup["cleanupWarning"] = err.Error()
@@ -2780,14 +2773,10 @@ func (c *Client) finishFailedDrillCleanup(task protocol.TaskDispatchPayload, obj
 		return
 	}
 	target := strings.TrimSpace(restoreTargetNamespace(task))
-	source := ""
-	if task.Restore != nil {
-		source = strings.TrimSpace(task.Restore.SourceNamespace)
-	}
-	if task.Type == "drill" && target != "" && target != source && target != c.cfg.Namespace {
+	if task.Type == "drill" && target != "" && target != c.cfg.Namespace {
 		{
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := c.deleteFailedOwnedDrillNamespace(ctx, task, target)
+			err := c.deleteFailedOwnedDrillNamespaces(ctx, task)
 			cancel()
 			if err != nil {
 				c.logger.Warn("deferred Drill namespace cleanup failed", "task_id", task.TaskID, "namespace", target, "error", err)
@@ -3221,6 +3210,8 @@ func restoreStatusResult(status kube.ManifestStatus, _ time.Duration) (bool, boo
 		return true, false, 0, "velero restore failed", "RESTORE_FAILED"
 	case "InProgress":
 		return false, false, 0, "Application resource restoration is in progress.", ""
+	case "WaitingForPluginOperations", "WaitingForPluginOperationsPartiallyFailed":
+		return false, false, 0, "Waiting for volume preparation and data restoration to complete.", ""
 	case "Finalizing", "FinalizingPartiallyFailed":
 		return false, false, 0, "Resource restoration finalization is in progress.", ""
 	case "New":
@@ -3385,13 +3376,23 @@ func preserveRestoreVolumeEvidence(progress *kube.VolumeProgress, samples []volu
 	return evidence
 }
 
+func restorePreparationFailed(volumePayload map[string]any) bool {
+	items, _ := volumePayload["items"].([]map[string]any)
+	for _, item := range items {
+		if item["errorCode"] == "RESTORE_TEMPORARY_VOLUME_UNAVAILABLE" {
+			return true
+		}
+	}
+	return false
+}
+
 func restoreVolumeFailureDetails(volumePayload map[string]any) (string, string) {
 	code := "RESTORE_VOLUME_DATA_PATH_FAILED"
 	message := "Volume data restore validation failed."
 	if items, ok := volumePayload["items"].([]map[string]any); ok {
 		for _, item := range items {
 			phase := strings.TrimSpace(fmt.Sprint(item["phase"]))
-			if phase != "" && phase != "<nil>" && !strings.EqualFold(phase, "Failed") && !strings.EqualFold(phase, "FailedValidation") && !strings.EqualFold(phase, "Canceled") && !strings.EqualFold(phase, "PartiallyFailed") {
+			if item["errorCode"] != "RESTORE_TEMPORARY_VOLUME_UNAVAILABLE" && phase != "" && phase != "<nil>" && !strings.EqualFold(phase, "Failed") && !strings.EqualFold(phase, "FailedValidation") && !strings.EqualFold(phase, "Canceled") && !strings.EqualFold(phase, "PartiallyFailed") {
 				continue
 			}
 			if itemCode := strings.TrimSpace(fmt.Sprint(item["errorCode"])); itemCode != "" && itemCode != "<nil>" {

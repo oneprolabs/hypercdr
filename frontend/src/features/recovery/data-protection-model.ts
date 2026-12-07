@@ -99,12 +99,17 @@ export function initialDataProtection(plan?: { dataProtection?: DataProtectionSe
   return structuredClone(plan.dataProtection ?? { mode: 'live-filesystem' });
 }
 
-export type SnapshotPrerequisiteInventory = { capabilities: SnapshotCapability[]; collectedAt?: string; namespaceErrors?: Record<string, string> };
+export type SnapshotNamespaceCheck = { namespace: string; status: string; volumes: SnapshotCapability[]; error?: string };
+export type SnapshotPrerequisiteInventory = { capabilities: SnapshotCapability[]; collectedAt?: string; namespaceErrors?: Record<string, string>; namespaceChecks?: Record<string, SnapshotNamespaceCheck> };
 
-export function snapshotPrerequisiteResult(inventory: SnapshotPrerequisiteInventory, namespaces: string[], now: number) {
-  const checks = namespaceSnapshotPrerequisites(inventory.capabilities, namespaces, inventory.collectedAt, now).map(check => {
-    const error = inventory.namespaceErrors?.[check.namespace];
-    return error ? { ...check, status: 'error', volumes: [], error } : { ...check, error: undefined };
+export function snapshotPrerequisiteResult(inventory: SnapshotPrerequisiteInventory, namespaces: string[]) {
+  const checks = [...new Set(namespaces)].map(namespace => {
+    const check = inventory.namespaceChecks?.[namespace];
+    const error = inventory.namespaceErrors?.[namespace] || check?.error;
+    if (!check || check.namespace !== namespace || !['configured', 'unsupported', 'error'].includes(check.status) || error) {
+      return { namespace, status: 'error', volumes: [] as SnapshotCapability[], error: error || 'Complete snapshot inventory could not be verified. Retry detection.' };
+    }
+    return { ...check, error: undefined };
   });
   const status: 'supported' | 'unsupported' | 'error' = !checks.length || checks.some(check => check.status === 'error' || check.status === 'unknown')
     ? 'error' : checks.some(check => check.status === 'unsupported') ? 'unsupported' : 'supported';

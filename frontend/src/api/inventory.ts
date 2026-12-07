@@ -15,6 +15,11 @@ export interface InventorySubmission {
 }
 
 export interface InventoryRequestStatus {
+  requestId: string;
+  clusterId: string;
+  namespace?: string;
+  completedAt?: string;
+  snapshotCheck?: import('../features/recovery/data-protection-model').SnapshotNamespaceCheck;
   status: string;
   message?: string;
   errorCode?: string;

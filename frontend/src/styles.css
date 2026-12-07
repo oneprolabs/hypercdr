@@ -7769,6 +7769,19 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 .hbdr-task-status-summary.is-progress > strong { color: #475569; }
 
+#root .hbdr-task-status-summary.is-warning > .hbdr-task-status-stage {
+  color: var(--hc-warn) !important;
+}
+
+#root .hbdr-task-detail-error.is-warning {
+  border-color: var(--hc-warn);
+  color: var(--hc-warn);
+}
+
+#root .hbdr-task-detail-error.is-warning :is(strong, b, span, p) {
+  color: inherit !important;
+}
+
 .hbdr-task-status-stage {
   display: inline-flex;
   align-items: center;
@@ -30181,6 +30194,56 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-recovery-namespace-mapping input:focus-visible { outline:2px solid var(--hc-primary, #337ab7); outline-offset:1px; }
 .hbdr-review-mappings { display:grid; gap:7px; }
 .hbdr-review-namespace-mapping + .hbdr-review-namespace-mapping { margin-top:0; }
+
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel { padding: 0 !important; border: 0 !important; background: transparent !important; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-target-main { gap: 8px !important; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-target-section-head { padding: 6px 10px !important; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-namespace-options { gap: 6px !important; padding: 6px !important; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-namespace-options button { min-height: 36px !important; padding: 6px 8px !important; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-namespace-mappings { gap: 5px; margin: 6px 10px 8px; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-namespace-mapping input { height: 32px; min-height: 32px; margin: 0; }
+#root .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-plain-field { padding: 4px 10px; }
+#root .premium-app .hbdr-recovery-target-panel .hbdr-recovery-cluster-field > .hbdr-recovery-target-section { padding-bottom: 4px; }
+#root .premium-app .hbdr-recovery-target-panel .hbdr-recovery-cluster-cache-content { min-height: 28px; gap: 8px; }
+#root .premium-app .hbdr-recovery-target-panel .hbdr-recovery-cluster-field > .hbdr-recovery-target-section > .hbdr-recovery-cluster-cache { margin-top: 4px; padding-top: 4px; }
+
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-target-section {
+  border-color: var(--hc-border) !important;
+  border-radius: 8px !important;
+  background: var(--hc-surface) !important;
+}
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-cluster-field > .hbdr-recovery-target-section { border: 0 !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-target-panel .hbdr-recovery-target-section-head {
+  background: var(--hc-surface) !important;
+  border-bottom: 0 !important;
+  padding: 8px 10px 2px !important;
+}
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-target-section-head strong { color: var(--hc-text-2) !important; font-size: 11.5px; font-weight: 500; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-options button {
+  color: var(--hc-text) !important;
+  border-color: var(--hc-border) !important;
+  background: var(--hc-surface) !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-options button strong { font-size: 12px !important; font-weight: 500 !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-options button.is-active {
+  border-color: var(--hc-accent) !important;
+  background: color-mix(in srgb, var(--hc-accent) 7%, var(--hc-surface)) !important;
+}
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-options button:not(.is-active):hover { border-color: var(--hc-border-strong) !important; background: var(--hc-sunken) !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-options button:focus-visible { outline: 2px solid var(--hc-accent); outline-offset: 2px; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-mapping-heading { font-size: 10.5px; font-weight: 500; color: var(--hc-text-3); }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-mapping-source,
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-namespace-mapping > span:last-child { background: var(--hc-sunken); border-color: var(--hc-border); }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced { padding: 0 12px !important; border-radius: 8px !important; border-color: var(--hc-border) !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced.is-open { border-color: var(--hc-border-strong) !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-toggle { background: transparent !important; min-height: 40px !important; padding: 6px 0 !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-heading { display: flex !important; flex-direction: row; align-items: center; gap: 8px !important; min-width: 0; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-heading svg { flex-shrink: 0; color: var(--hc-text-3); }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-heading strong { color: var(--hc-text) !important; font-size: 12px !important; font-weight: 500 !important; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-heading em { margin: 0; color: var(--hc-text-3); font-size: 10.5px; font-style: normal; font-weight: 400; }
+#root .premium-app .hbdr-drill-wizard .hbdr-recovery-advanced-toggle input { accent-color: var(--hc-accent); }
 
 #root .hbdr-resource-summary-list {
   display: block;

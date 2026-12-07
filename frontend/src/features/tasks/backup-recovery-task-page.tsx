@@ -14,7 +14,7 @@ import { formatLocalDateTime } from '../../lib/date-time';
 import type { Cluster } from '../clusters/types';
 import type { ApiCluster, ApiStorageRepo } from '../recovery/platform-types';
 import { listItems, type ApiApplication, type ApiList, type ApiRestorePoint, type ApiTask, type ApiTaskEvent } from '../recovery/types';
-import { isActiveTaskStatus, isFailedStatus, isSucceededStatus, taskHasWarning } from '../recovery/task-status';
+import { isActiveTaskStatus, isFailedStatus, isSucceededStatus, taskAbortPending, taskHasWarning } from '../recovery/task-status';
 import { takeoverPresentation } from '../recovery/takeover-lifecycle-model';
 import {
   TaskErrorDetailBlock, TaskErrorStatus, TaskFinalResult, TaskProcessTimeline,
@@ -543,7 +543,7 @@ export default function BackupRecoveryTaskPage({
                 </>}
               </div>
 
-              {(selectedRow.task.errorCode || selectedRow.task.errorMessage || taskFailureDetails(selectedRow.task, selectedTaskEvents).length > 0) && (
+              {!taskAbortPending(selectedRow.task) && (selectedRow.task.errorCode || selectedRow.task.errorMessage || taskFailureDetails(selectedRow.task, selectedTaskEvents).length > 0) && (
                 <TaskErrorDetailBlock
                   failure={taskFailureSummary(selectedRow.task, selectedTaskEvents)}
                   details={taskFailureDetails(selectedRow.task, selectedTaskEvents)}

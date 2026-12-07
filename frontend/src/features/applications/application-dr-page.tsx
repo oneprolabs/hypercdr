@@ -1108,13 +1108,13 @@ export default function ApplicationDrPage(props: {
       toast('Failed to request inventory refresh: ' + (error instanceof Error ? error.message : 'unknown error'));
     }
   };
-  const requestResourceCatalog = async (app: AppItem) => {
+  const requestResourceCatalog = async (app: AppItem, fresh = false) => {
     const clusterId = app.clusterId || currentClusterId;
     const namespace = app.namespace || app.name;
     if (!clusterId) throw new Error(`Missing cluster for ${namespace}`);
     const key = `${clusterId}:${namespace}`;
     const pending = resourceCatalogRequestsRef.current.get(key);
-    if (pending) return { ...pending, key };
+    if (pending && !fresh) return { ...pending, key };
     const submitted = await requestClusterInventory(clusterId, {
       scope: 'capabilities',
       namespace,
@@ -1123,25 +1123,28 @@ export default function ApplicationDrPage(props: {
       includeRecentVeleroObjects: false,
     });
     const request = { clusterId, requestId: submitted.requestId };
-    resourceCatalogRequestsRef.current.set(key, request);
+    if (!fresh) resourceCatalogRequestsRef.current.set(key, request);
     return { ...request, key };
   };
-  const refreshResourceCatalog = async (app: AppItem) => {
-    const submitted = await requestResourceCatalog(app);
+  const refreshResourceCatalog = async (app: AppItem, fresh = false) => {
+    const submitted = await requestResourceCatalog(app, fresh);
     for (let attempt = 0; attempt < 35; attempt += 1) {
       await new Promise(resolve => window.setTimeout(resolve, 1000));
       const status = await getInventoryRequestStatus(submitted.clusterId, submitted.requestId);
+      if (status.requestId !== submitted.requestId || status.clusterId !== submitted.clusterId) throw new Error('Inventory response does not match the detection request. Retry detection.');
       if (status.status === 'succeeded') {
-        resourceCatalogRequestsRef.current.delete(submitted.key);
-        await refreshPlatformData();
-        return;
+        if (!fresh) {
+          resourceCatalogRequestsRef.current.delete(submitted.key);
+          await refreshPlatformData();
+        }
+        return status;
       }
       if (status.status === 'failed' || status.status === 'timeout') {
-        resourceCatalogRequestsRef.current.delete(submitted.key);
+        if (!fresh) resourceCatalogRequestsRef.current.delete(submitted.key);
         throw new Error(status.message || status.errorCode || 'Resource discovery failed');
       }
     }
-    resourceCatalogRequestsRef.current.delete(submitted.key);
+    if (!fresh) resourceCatalogRequestsRef.current.delete(submitted.key);
     throw new Error('Resource discovery timed out');
   };
   const loadWizardCustomResources = async () => {
@@ -1871,15 +1874,17 @@ export default function ApplicationDrPage(props: {
     progress,
     onDetails,
     waiting = false,
+    warning = false,
   }: {
     stage: string;
     detail: string;
     progress?: number;
     waiting?: boolean;
+    warning?: boolean;
     onDetails: (event: React.MouseEvent<HTMLButtonElement>) => void;
   }) => (
-    <button type="button" className={`hbdr-task-status-summary is-progress hbdr-task-status-clickable${waiting ? ' hbdr-takeover-handover-status' : ''}`} aria-label={`View task details: ${stage}`} onClick={onDetails}>
-      <strong className="hbdr-task-status-stage" title={stage}>{waiting ? <Clock size={12} aria-hidden="true" /> : <i className="hbdr-task-status-running" aria-hidden="true" />}{stage}</strong>
+    <button type="button" className={`hbdr-task-status-summary is-progress hbdr-task-status-clickable${waiting ? ' hbdr-takeover-handover-status' : ''}${warning ? ' is-warning' : ''}`} aria-label={`View task details: ${stage}`} onClick={onDetails}>
+      <strong className="hbdr-task-status-stage" title={stage}>{warning ? <AlertTriangle size={12} aria-hidden="true" /> : waiting ? <Clock size={12} aria-hidden="true" /> : <i className="hbdr-task-status-running" aria-hidden="true" />}{stage}</strong>
       <span className="hbdr-task-status-detail" title={detail}>
         {progress !== undefined && <i className="hbdr-task-status-inline-track"><b style={{ width: `${progress}%` }} /></i>}
         <em>{progress !== undefined ? `${formatPercent(progress)}% · ${detail}` : detail}</em>
@@ -1938,6 +1943,7 @@ export default function ApplicationDrPage(props: {
       }
       return renderTaskStatusCell({
         stage: display.stage,
+        warning: display.warning,
         detail: progressFreshnessDetail(task, clusters.find(cluster => cluster.id === task.clusterId), display.detail),
         progress: display.progress,
         onDetails: event => { event.stopPropagation(); setSyncTaskDetail({ app, task }); },
@@ -1993,6 +1999,7 @@ export default function ApplicationDrPage(props: {
       const display = taskStatusDisplay(task, events);
       return renderTaskStatusCell({
         stage: display.stage,
+        warning: display.warning,
         detail: progressFreshnessDetail(task, clusters.find(cluster => cluster.id === task.clusterId), display.detail),
         progress: display.progress,
         onDetails: event => { event.stopPropagation(); setSyncTaskDetail({ app, task }); },
@@ -2781,16 +2788,21 @@ export default function ApplicationDrPage(props: {
       const namespaces = new Set<string>();
       if (!currentClusterId || !members.length) throw new Error('Select a source cluster and application first.');
       const namespaceErrors: Record<string, string> = {};
+      const namespaceChecks: Record<string, import('../recovery/data-protection-model').SnapshotNamespaceCheck> = {};
       for (const member of members) {
         const namespace = member.namespace || member.name;
         if (namespaces.has(namespace)) continue;
         namespaces.add(namespace);
-        try { await refreshResourceCatalog(member); }
+        try {
+          const result = await refreshResourceCatalog(member, true);
+          if (result.namespace !== namespace || result.clusterId !== currentClusterId || !result.snapshotCheck || result.snapshotCheck.namespace !== namespace) {
+            throw new Error('The platform did not return this request’s snapshot detection result. Refresh or upgrade the platform and retry.');
+          }
+          namespaceChecks[namespace] = result.snapshotCheck;
+        }
         catch (error) { namespaceErrors[namespace] = error instanceof Error ? error.message : 'Namespace inventory could not be read.'; }
       }
-      const cluster = listItems(await listClusters()).find(item => item.id === currentClusterId);
-      if (!cluster) throw new Error('Source cluster is no longer available.');
-      return { capabilities: cluster.capabilities || [], collectedAt: cluster.capabilitiesCollectedAt, namespaceErrors };
+      return { capabilities: [], namespaceChecks, namespaceErrors };
     },
     open: protectWizardOpen,
     step: protectWizardStep,

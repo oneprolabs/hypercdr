@@ -1,7 +1,7 @@
 import type { ApiTask, ApiTaskEvent } from './types';
-import { isActiveTaskStatus, isFailedStatus } from './task-status.ts';
+import { isActiveTaskStatus, isFailedStatus, taskAbortPending, taskAbortUnconfirmed } from './task-status.ts';
 
-export type TaskStageStatus = 'completed' | 'in_progress' | 'failed' | 'not_started';
+export type TaskStageStatus = 'completed' | 'in_progress' | 'failed' | 'warning' | 'not_started';
 
 export type TaskStageGroup = {
   id: string;
@@ -128,7 +128,10 @@ export function groupTaskEventsByStage(task: ApiTask, events: ApiTaskEvent[]): T
   const taskType = String(task.type || '').toLowerCase();
   const recovery = ['drill', 'restore', 'takeover'].includes(taskType);
   const storageSync = taskType === 'storage-sync';
-  const taskEvents = keyTaskEvents(events.filter(event => !event.taskId || event.taskId === task.id));
+  const allEvents = keyTaskEvents(events.filter(event => !event.taskId || event.taskId === task.id));
+  const termination = recovery && (taskAbortPending(task) || taskAbortUnconfirmed(task) || Boolean(task.payload?.abortConfirmed));
+  const terminationEvents = termination ? allEvents.filter(event => /^(task_abort|abort_|force_abort)/i.test(event.reason || '') || /^TASK_ABORT/.test(String(event.payload?.errorCode || ''))) : [];
+  const taskEvents = allEvents.filter(event => !terminationEvents.includes(event));
   const currentEvent = taskEvents.at(-1);
   const snapshots = recovery ? taskRecoveryStages(task, taskEvents) : [];
   const definitions = recovery
@@ -156,10 +159,10 @@ export function groupTaskEventsByStage(task: ApiTask, events: ApiTaskEvent[]): T
     );
     currentStageID = definitions[quotaPending && isActiveTaskStatus(task.status) ? 2 : reachedIndex].id;
   }
-  const taskFailed = isFailedStatus(task.status);
+  const taskFailed = isFailedStatus(task.status) && !termination;
   const taskActive = isActiveTaskStatus(task.status);
   const taskSucceeded = !taskActive && !taskFailed && ['succeeded', 'completed', 'success'].includes(String(task.status || '').toLowerCase());
-  return definitions.map((definition, index) => {
+  const groups: TaskStageGroup[] = definitions.map((definition, index) => {
     const eventsForStage = eventMap.get(definition.id) || [];
     const snapshot = snapshots.find(stage => stage.id === definition.id);
     let status = normalizedStageStatus(snapshot?.status || '');
@@ -182,6 +185,10 @@ export function groupTaskEventsByStage(task: ApiTask, events: ApiTaskEvent[]): T
       else if (taskActive) status = 'in_progress';
       else if (eventsForStage.length > 0) status = 'completed';
     }
+    if (termination && (normalizedStageStatus(snapshot?.status || '') === 'in_progress' || definition.id === currentStageID && status === 'in_progress')) status = 'warning';
+    if (!taskActive && status === 'in_progress') status = taskFailed && definition.id === currentStageID ? 'failed' : 'warning';
     return { id: definition.id, name: String(definition.name), status, events: eventsForStage, currentEventId: definition.id === currentStageID ? currentEvent?.id : undefined };
   });
+  if (termination) groups.push({ id: 'task_termination', name: 'Stopping Task and Cleaning Up', status: task.payload?.abortConfirmed ? 'completed' : taskAbortUnconfirmed(task) ? 'warning' : 'in_progress', events: terminationEvents });
+  return groups;
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"hypercdr-platform/agent/comm-agent/internal/config"
+	"hypercdr-platform/agent/comm-agent/internal/executor"
 	"hypercdr-platform/agent/comm-agent/internal/kube"
 	"hypercdr-platform/agent/comm-agent/pkg/protocol"
 )
@@ -153,3 +154,79 @@ func TestAbortDoesNotCancelOtherTaskContexts(t *testing.T) {
 }
 
 var _ kube.ManifestApplier = (*blockingCleanupApplier)(nil)
+
+type abortDrillApplier struct {
+	forceCleanupApplier
+	steps  []string
+	failAt string
+}
+
+func (applier *abortDrillApplier) step(name string) error {
+	applier.steps = append(applier.steps, name)
+	if applier.failAt == name {
+		return errors.New("injected " + name + " failure")
+	}
+	return nil
+}
+
+func (applier *abortDrillApplier) CancelRestoreVolumeOperations(context.Context, string, string) error {
+	return applier.step("cancel")
+}
+
+func (applier *abortDrillApplier) DeleteObject(context.Context, kube.AppliedObject) error {
+	return applier.step("restore")
+}
+
+func (applier *abortDrillApplier) DeleteOwnedRecoveryNamespace(_ context.Context, proof kube.RecoveryNamespaceOwnership, mode string) error {
+	if proof.UID != "owned-uid" || proof.TaskID != "drill-task" || mode != "drill" {
+		return errors.New("unowned namespace")
+	}
+	return applier.step("namespace")
+}
+
+func TestAbortDrillCleanupOrderedAndRetryable(t *testing.T) {
+	for _, failAt := range []string{"", "cancel", "restore", "namespace"} {
+		t.Run("failure-"+failAt, func(t *testing.T) {
+			ledger, err := newTaskLedger(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := protocol.TaskDispatchPayload{TaskID: "drill-task", Type: "drill", Restore: &protocol.RestoreCommand{SourceNamespace: "source", TargetNamespace: "target", VeleroBackupName: "backup"}}
+			if err := ledger.recordTask(task.TaskID, "command", "", task, taskLedgerObject{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.recordNamespaceOwnership(task.TaskID, protocol.RecoveryNamespaceOwnership{Namespace: "target", UID: "owned-uid", TaskID: task.TaskID, Type: "drill", Created: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.recordNamespaceOwnership(task.TaskID, protocol.RecoveryNamespaceOwnership{Namespace: "target-second", UID: "owned-uid", TaskID: task.TaskID, Type: "drill", Created: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.recordNamespaceOwnership(task.TaskID, protocol.RecoveryNamespaceOwnership{Namespace: "preexisting", UID: "existing-uid", TaskID: task.TaskID, Type: "drill", Created: false}); err != nil {
+				t.Fatal(err)
+			}
+			applier := &abortDrillApplier{failAt: failAt}
+			client := &Client{ledger: ledger, applier: applier, restoreExec: executor.NewRestoreExecutor(executor.Config{AgentNamespace: "agent"})}
+			err = client.stopTaskObjects(context.Background(), task)
+			if (err != nil) != (failAt != "") {
+				t.Fatalf("unexpected cleanup result: %v", err)
+			}
+			want := []string{"cancel", "restore", "namespace", "namespace"}
+			for index, step := range applier.steps {
+				if step != want[index] {
+					t.Fatalf("wrong cleanup order: %v", applier.steps)
+				}
+			}
+			if failAt != "" && applier.steps[len(applier.steps)-1] != failAt {
+				t.Fatalf("cleanup continued after failure: %v", applier.steps)
+			}
+			applier.failAt = ""
+			applier.steps = nil
+			if err := client.stopTaskObjects(context.Background(), task); err != nil {
+				t.Fatalf("retry failed: %v", err)
+			}
+			if len(applier.steps) != 4 {
+				t.Fatalf("retry skipped cleanup: %v", applier.steps)
+			}
+		})
+	}
+}

@@ -133,3 +133,46 @@ func TestReconcileCleanupFailureImmediatelyAndMaintenanceTimeoutUpdatesPlan(t *t
 		})
 	}
 }
+
+func TestDrillAbortFailureRemainsUnconfirmedUntilRetryCompletes(t *testing.T) {
+	repo := newTestStore(t)
+	plan := testTenantPlan(t, repo, store.DefaultTenantID)
+	target, err := repo.CreateTask(store.TaskInput{ClusterID: plan.SourceClusterID, ProtectionPlanID: plan.ID, Type: "drill", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.CreateTask(store.TaskInput{ClusterID: target.ClusterID, ProtectionPlanID: plan.ID, Type: "task-abort", Status: "accepted", Payload: map[string]any{"targetTaskId": target.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &Router{store: repo, logger: slog.Default()}
+	if _, _, err := repo.UpdateTaskStatus(store.TaskStatusInput{TaskID: first.ID, Status: "failed", MarkDone: true}); err != nil {
+		t.Fatal(err)
+	}
+	router.markTaskAbortFailed(first, "temporary restore resource cleanup not confirmed")
+	current, _, err := repo.GetTask(target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != "running" || !current.CompletedAt.IsZero() || current.ErrorCode != "TASK_ABORT_FAILED" || current.Payload["abortFailed"] != true {
+		t.Fatalf("failed cleanup was incorrectly finalized: %+v", current)
+	}
+	retry, err := repo.CreateTask(store.TaskInput{ClusterID: target.ClusterID, ProtectionPlanID: plan.ID, Type: "task-abort", Status: "accepted", Payload: map[string]any{"targetTaskId": target.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := router.finishTaskAbort(target.ClusterID, first, protocol.TaskCompletedPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	current, _, _ = repo.GetTask(target.ID)
+	if !current.CompletedAt.IsZero() {
+		t.Fatal("stale abort confirmation completed the retried task")
+	}
+	if err := router.finishTaskAbort(target.ClusterID, retry, protocol.TaskCompletedPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	current, _, _ = repo.GetTask(target.ID)
+	if current.ErrorCode != "TASK_ABORTED_BY_USER" || current.CompletedAt.IsZero() || current.Payload["abortConfirmed"] != true {
+		t.Fatalf("retry did not finalize confirmed termination: %+v", current)
+	}
+}

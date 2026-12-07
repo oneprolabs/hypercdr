@@ -2,6 +2,9 @@
 
 ## GitHub release checklist
 
+- When changing the bundled Velero implementation, increment the `hcdr.N`
+  revision in `third_party/velero/HYPERCDR_VERSION` before publishing. A changed
+  image fingerprint does not replace a visible version increment.
 - Push commits and tags only to the `github` remote (`oneprolabs/hypercdr`).
   Never push to `origin` unless the user explicitly requests it.
 - A request to submit code and tag includes pushing both to GitHub.

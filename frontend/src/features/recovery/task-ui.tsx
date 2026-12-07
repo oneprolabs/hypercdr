@@ -6,7 +6,7 @@ import { AlertTriangle, Boxes, Calendar, ClipboardList, Clock, FileCog, Gauge, H
 import { formatLocalDateTime, parseUTCInstant } from '../../lib/date-time';
 import type { AppItem, ResourceCategoryKey, ResourceKindSummary, ResourceRef } from '../clusters/types';
 import type { ApiRestorePoint, ApiTask, ApiTaskEvent, VolumeProgressInfo } from './types';
-import { isActiveTaskStatus, isFailedStatus, taskHasWarning } from './task-status';
+import { isActiveTaskStatus, isFailedStatus, taskAbortPending, taskAbortUnconfirmed, taskHasWarning, taskTerminationPresentation } from './task-status';
 import { transferPercent } from './progress-snapshot';
 import { SyncVolumeProgress } from './sync-volume-progress';
 import { syncVolumeDisplay } from './sync-volume-model';
@@ -411,6 +411,13 @@ export const ERROR_MESSAGE_CATALOG: ErrorMessageDefinition[] = [
     detail: 'Check the task’s cluster connectivity and background operation status, then retry Force Abort. Do not assume that the task has stopped.',
   },
   {
+    code: 'RESTORE_TEMPORARY_VOLUME_UNAVAILABLE',
+    aliases: [],
+    title: 'Restore storage unavailable',
+    description: 'The target storage cannot provision or attach the temporary restore volume.',
+    detail: 'Review the reported Pod, storage class, capacity, and replica scheduling. Free or expand target storage, then retry Drill. Source data is unchanged.',
+  },
+  {
     code: 'TARGET_CLUSTER_API_UNAVAILABLE',
     aliases: ['TARGET_API_UNAVAILABLE'],
     title: 'Target cluster API unavailable',
@@ -537,6 +544,7 @@ export function taskFailureSummary(task: ApiTask, events?: ApiTaskEvent[]): { co
   const taskLabel = taskDetailLabel(task.type);
   const unmatched = code === '100000';
   const originalCode = String(task.errorCode || '').trim();
+  const termination = taskTerminationPresentation(task);
   const fullText = [
     originalCode && !/^\d{6}$/.test(originalCode) ? `Original error code: ${originalCode}` : '',
     definition.detail,
@@ -544,16 +552,17 @@ export function taskFailureSummary(task: ApiTask, events?: ApiTaskEvent[]): { co
   ].filter(Boolean).join('\n');
   return {
     code,
-    title: unmatched ? `${taskLabel} failed` : definition.title,
-    description: unmatched
+    title: termination?.title || (unmatched ? `${taskLabel} failed` : definition.title),
+    description: termination?.detail || (unmatched
       ? `The ${taskLabel.toLowerCase()} task failed. Open details to review the reported cause.`
-      : definition.description,
+      : definition.description),
     fullText,
   };
 }
 
 export function normalizeErrorCode(code?: string): string {
   const raw = String(code || '').trim();
+  if (ERROR_MESSAGE_BY_CODE.has(raw)) return raw;
   if (/^\d{6}$/.test(raw)) return raw;
   const normalized = raw.replace(/[^a-zA-Z0-9_:-]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
   const mapped = ERROR_CODE_BY_ALIAS.get(normalized);
@@ -669,10 +678,11 @@ export function TaskErrorDetailBlock({
   const definition = errorMessageDefinition(failure.code);
   const possibleCause = productTaskMessage(fullDetails[0] || failure.description || 'No specific cause was reported.');
   const solution = taskFailureSolution(failure.code, fullDetails, definition.detail);
+  const unconfirmed = failure.code === 'TASK_ABORT_FAILED' && failure.title === 'Abort not confirmed';
   return (
-    <div className="hbdr-task-detail-error">
+    <div className={`hbdr-task-detail-error${unconfirmed ? ' is-warning' : ''}`}>
       <header>
-        <small>Error summary</small>
+        <small>{unconfirmed ? 'Termination status' : 'Error summary'}</small>
         <strong>[{failure.code}] {failure.title}</strong>
         <span>{productTaskMessage(failure.description)}</span>
       </header>
@@ -730,11 +740,16 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
     if (timelineRef.current) return followTimeline(timelineRef.current);
   }, [task.id]);
   const terminal = !isActiveTaskStatus(task.status);
+  const abortPending = taskAbortPending(task);
+  const abortUnconfirmed = taskAbortUnconfirmed(task);
+  const aborting = abortPending || abortUnconfirmed;
+  const termination = taskTerminationPresentation(task);
   const visibleEvents = keyTaskEvents(events.filter(event => !event.taskId || event.taskId === task.id));
   const stageGroups = groupTaskEventsByStage(task, visibleEvents);
   const reachedStages = reachedTaskStages(stageGroups);
   const transferStage = ['drill', 'restore', 'takeover'].includes(task.type) ? 'restoring_data' : 'backing_up_data';
   const transferCompleted = stageGroups.find(stage => stage.id === transferStage)?.status === 'completed';
+  const transferActive = !terminal && !aborting && stageGroups.find(stage => stage.id === transferStage)?.status === 'in_progress';
   let transferProgress = taskProgressInfo(task, events) || latestVolumeProgress(events);
   if (transferCompleted && !transferProgress?.knownTotal) {
     const completedEvents = events.filter(event => {
@@ -746,21 +761,25 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
   const workloadEvents = workloadReadinessEvents(task, events);
   return (
     <div className="hbdr-task-detail-section" ref={timelineRef}>
+      {aborting && <div className="hbdr-recovery-preflight-warning" role="status">
+        <strong>{termination?.title}</strong>
+        <p>{termination?.detail}</p>
+      </div>}
       <div className="hbdr-task-stage-groups" aria-label="Task stages" aria-live="polite">
         {reachedStages.map(stage => {
           const stageEvents = stage.events.filter(event => !(stage.id === 'backing_up_data' && ['progress', 'backup_progress'].includes(event.reason) && event.level !== 'error' && event.level !== 'warning' && event.level !== 'warn' && event.payload?.velero?.volumeProgress));
           return (
           <TimelineItem
             key={stage.id}
-            status={stage.status}
+            status={aborting && stage.status === 'in_progress' ? 'warning' : stage.status}
             title={task.type === 'takeover' ? stage.name.replace(/Drill/gi, 'Restore') : stage.name}
             className="hbdr-task-stage-group"
           >
             {stage.id === transferStage && stage.status !== 'not_started' && transferStage === 'backing_up_data' && <SyncVolumeProgress task={task} events={events} completed={transferCompleted} />}
-            {stage.id === transferStage && stage.status !== 'not_started' && transferStage !== 'backing_up_data' && (
+            {stage.id === transferStage && stage.status !== 'not_started' && transferStage !== 'backing_up_data' && !aborting && (
               <div className="hbdr-task-status-detail hbdr-task-log-progress" role="status" aria-live="polite">
-                <TransferProgress percent={transferCompleted ? 100 : transferProgress?.knownTotal ? transferProgress.percent : undefined} label="Volume data restore progress" />
-                <span>{transferProgress?.knownTotal ? `${formatPercent(transferProgress.percent)}% · ${formatBytes(transferProgress.bytesDone)} / ${formatBytes(transferProgress.totalBytes)}${transferProgress.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(transferProgress.speedBytesPerSecond)}` : ''}` : transferCompleted ? 'Data transfer completed.' : 'Determining transfer size…'}</span>
+                <TransferProgress percent={transferCompleted ? 100 : transferProgress?.knownTotal ? transferProgress.percent : undefined} label="Volume data restore progress" active={transferActive} />
+                <span>{!transferActive && !transferCompleted ? 'Data restoration stopped. ' : ''}{transferProgress?.knownTotal ? `${formatPercent(transferProgress.percent)}% · ${formatBytes(transferProgress.bytesDone)} / ${formatBytes(transferProgress.totalBytes)}${transferActive && transferProgress.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(transferProgress.speedBytesPerSecond)}` : ''}` : transferCompleted ? 'Data transfer completed.' : transferActive ? 'Determining transfer size…' : 'Total size was not determined.'}</span>
               </div>
             )}
             {stage.id === 'waiting_for_workloads' && workloadEvents.length > 0 && <div className="hbdr-task-detail-events" aria-label="Workload readiness events">
@@ -770,7 +789,7 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
             {stageEvents.length > 0 && !(stage.id === 'waiting_for_workloads' && workloadEvents.length > 0) && (
               <div className="hbdr-task-detail-events" aria-label={`${stage.name} events`}>
                 {stageEvents.map(event => (
-                  <TaskStageEvent key={event.id} event={event} current={!terminal && event.id === stage.currentEventId} />
+                  <TaskStageEvent key={event.id} event={event} current={!terminal && !aborting && event.id === stage.currentEventId} />
                 ))}
               </div>
             )}
@@ -827,10 +846,15 @@ export type TaskStatusDisplay = {
   detail: string;
   progress?: number;
   dataTransfer: boolean;
+  warning?: boolean;
 };
 
 /** Stable two-line status model: stage title on line one, event/data on line two. */
 export function taskStatusDisplay(task: ApiTask, events: ApiTaskEvent[]): TaskStatusDisplay {
+	const termination = taskTerminationPresentation(task);
+	if (termination) {
+		return { stage: termination.title, detail: termination.detail, dataTransfer: false, warning: termination.warning };
+	}
 	const takeover = takeoverPresentation(task);
 	if (takeover && !isActiveTaskStatus(task.status)) return { stage: takeover.label, detail: takeover.detail, dataTransfer: false };
 	if (task.type === 'backup' && task.status === 'queued' && !(Date.parse(task.dispatchedAt || '') > 0) && !(Date.parse(task.startedAt || '') > 0)) {

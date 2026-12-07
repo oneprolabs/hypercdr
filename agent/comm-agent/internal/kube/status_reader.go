@@ -105,7 +105,31 @@ func (a *DynamicManifestApplier) CancelRestoreVolumeOperations(ctx context.Conte
 			return err
 		}
 		if progress.RunningCount == 0 {
-			return nil
+			remaining := ""
+			if items != nil {
+				for _, item := range items.Items {
+					for _, resource := range []string{"pods", "persistentvolumeclaims"} {
+						object, readErr := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: resource}).Namespace(namespace).Get(ctx, item.GetName(), metav1.GetOptions{})
+						if apierrors.IsNotFound(readErr) {
+							continue
+						}
+						if readErr != nil {
+							return fmt.Errorf("verify temporary %s %s/%s cleanup: %w", resource, namespace, item.GetName(), readErr)
+						}
+						for _, owner := range object.GetOwnerReferences() {
+							if owner.UID == item.GetUID() && owner.Kind == "DataDownload" {
+								remaining = fmt.Sprintf("%s %s/%s", resource, namespace, item.GetName())
+							}
+						}
+					}
+				}
+			}
+			if remaining == "" {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return fmt.Errorf("temporary restore resource cleanup not confirmed: %s: %w", remaining, ctx.Err())
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -530,6 +554,9 @@ func (a *DynamicManifestApplier) getVolumeProgress(ctx context.Context, namespac
 	for _, resource := range resources {
 		items, err := a.client.Resource(resource.GVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				return result, fmt.Errorf("read %s volume operations in %s: %w", resource.Kind, namespace, err)
+			}
 			continue
 		}
 		for _, item := range items.Items {

@@ -6,6 +6,12 @@ The dialog queries persisted drill and cleanup tasks on opening. Running recover
 
 Force Abort uses the same batch interaction. Selection starts empty, repeated submission is blocked, and a target that finishes naturally is shown as already finished rather than falsely reported as aborted. Confirmed termination requires the target task's recorded abort result.
 
+Restore cancellation waits for terminal volume operations and removal of their DataDownload-owned temporary pods and claims. It then removes the Restore and only namespaces with persisted Drill creation ownership and matching UIDs. Preexisting namespaces and takeover resources are preserved. Failure remains explicitly unconfirmed and can be retried; a cancel request alone is not completion. Accepted DataDownloads handle cancellation before waiting for storage preparation.
+
+During preparation, current-Pod storage scheduling and attachment errors such as insufficient capacity are reported with the affected resource and original error, without projecting the actual DataDownload into a terminal state. Pending temporary PVC provisioning failures with explicit configuration, permission, quota, or capacity errors are also detected, using the current PVC UID and events no older than the DataDownload. Transient provisioning failures remain retryable. Both status polling paths stop on this preparation error even when the DataDownload's failed count is still zero. This keeps failure diagnostics separate from cancellation confirmation. Plugin-operation waits participate in bounded stall detection.
+
+The recovery wizard places advanced mappings on Target, after cluster selection. Changing the target clears storage, image, and NodePort overrides; target StorageClass choices and the review summary follow the selected cluster.
+
 `POST /api/v1/tasks/{id}/cleanup-drill` accepts an optional JSON `namespaces` array. Omitting it preserves the previous behavior of cleaning all recorded target namespaces. A supplied array must be nonempty and a subset of the drill's recorded targets; arbitrary namespaces are rejected. This permits cleanup of the remaining subset when later drills reused only some targets.
 
 The control plane verifies the persisted plan and protects agent, data-protection, system, and same-cluster source namespaces. Cross-cluster targets may intentionally retain the source namespace name; name equality across different clusters does not identify the source resource. Existing agents receive the established cleanup command structure without a protocol change.

@@ -23,6 +23,21 @@ func (c *Client) deleteFailedOwnedDrillNamespace(ctx context.Context, task proto
 	return fmt.Errorf("namespace %q has no persisted creation ownership; manual inspection is required", namespace)
 }
 
+func (c *Client) deleteFailedOwnedDrillNamespaces(ctx context.Context, task protocol.TaskDispatchPayload) error {
+	for _, proof := range c.ledger.recoveryNamespaceOwnership(task.TaskID) {
+		if !proof.Created {
+			continue
+		}
+		if task.Type != "drill" || proof.TaskID != task.TaskID || proof.Type != "drill" || proof.Namespace == c.cfg.Namespace {
+			return fmt.Errorf("invalid Drill namespace ownership for %q; cleanup not confirmed", proof.Namespace)
+		}
+		if err := c.deleteFailedOwnedDrillNamespace(ctx, task, proof.Namespace); err != nil {
+			return fmt.Errorf("clean up Drill namespace %q: %w", proof.Namespace, err)
+		}
+	}
+	return nil
+}
+
 func validateRecoveryCleanupCommand(command *protocol.ProtectionCleanupCommand, mode, agentNamespace string) ([]protocol.RecoveryNamespaceOwnership, error) {
 	if command == nil || command.RecoveryTaskID == "" || len(command.DrillNamespaces) == 0 || len(command.NamespaceOwnership) != len(command.DrillNamespaces) {
 		return nil, fmt.Errorf("complete recovery creation evidence is required")

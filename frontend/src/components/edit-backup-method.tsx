@@ -35,12 +35,12 @@ export function EditBackupMethod(props: Props) {
         if (!latest.current.onCheck) throw new Error('CSI detection is unavailable.');
         const inventory = await latest.current.onCheck();
         if (!canceled) {
-          setResult(snapshotPrerequisiteResult(inventory, latest.current.namespaces, Date.now()));
+          setResult(snapshotPrerequisiteResult(inventory, latest.current.namespaces));
           setCheckedScope(scopeKey);
         }
       } catch (failure) {
         if (!canceled) {
-          setResult(snapshotPrerequisiteResult({ capabilities: [] }, latest.current.namespaces, Date.now()));
+          setResult(snapshotPrerequisiteResult({ capabilities: [] }, latest.current.namespaces));
           setCheckedScope(scopeKey);
           setError(failure instanceof Error ? failure.message : 'CSI detection failed.');
         }
@@ -64,7 +64,7 @@ export function EditBackupMethod(props: Props) {
       </label>
     </div>
     {!supported && (checking ? <div className="hbdr-protect-backup-status" role="status"><LoaderCircle size={14} className="animate-spin" />Checking CSI snapshot support…</div> : <>
-      {error && <p role="alert">{error}</p>}
+      <p role="status">{result?.status === 'unsupported' ? 'Selected storage does not meet CSI snapshot requirements.' : `CSI detection failed. ${error || result?.checks.find(check => check.error)?.error || 'Complete snapshot inventory could not be verified.'}`}</p>
       <details className="hbdr-csi-volume-details" key={`${scopeKey}:${retry}`}>
         <summary>{summary.namespaces} namespaces · {summary.volumes} volumes: {summary.supported} supported · {summary.unsupported} unsupported{summary.failed > 0 && ` · ${summary.failed} detection failed`}{summary.unverifiedNamespaces > 0 && ` · ${summary.unverifiedNamespaces} namespaces not verified`}</summary>
         <div className="hbdr-csi-volume-groups"><table><caption className="sr-only">CSI snapshot support</caption><thead><tr><th>Namespace</th><th>PVC</th><th>Storage / CSI driver</th><th>Status</th><th>Reason / next step</th></tr></thead><tbody>

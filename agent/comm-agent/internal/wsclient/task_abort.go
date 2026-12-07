@@ -165,7 +165,7 @@ func (c *Client) executeTaskAbort(task protocol.TaskDispatchPayload) {
 		_ = c.sendTaskFailed(task, "TASK_ABORT_LEDGER_FAILED", err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	c.taskRunMu.Lock()
 	run := c.taskRuns[target.TaskID]
@@ -246,7 +246,13 @@ func (c *Client) stopTaskObjects(ctx context.Context, task protocol.TaskDispatch
 		if err := canceler.CancelRestoreVolumeOperations(ctx, manifest.Metadata.Namespace, manifest.Metadata.Name); err != nil {
 			return err
 		}
-		return deleter.DeleteObject(ctx, kube.AppliedObject{APIVersion: manifest.APIVersion, Kind: manifest.Kind, Namespace: manifest.Metadata.Namespace, Name: manifest.Metadata.Name})
+		if err := deleter.DeleteObject(ctx, kube.AppliedObject{APIVersion: manifest.APIVersion, Kind: manifest.Kind, Namespace: manifest.Metadata.Namespace, Name: manifest.Metadata.Name}); err != nil {
+			return fmt.Errorf("delete Restore %s/%s: %w", manifest.Metadata.Namespace, manifest.Metadata.Name, err)
+		}
+		if task.Type == "drill" {
+			return c.deleteFailedOwnedDrillNamespaces(ctx, task)
+		}
+		return nil
 	}
 	return fmt.Errorf("unsupported abort task type %q", task.Type)
 }

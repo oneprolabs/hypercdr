@@ -10,14 +10,15 @@ test('multi-namespace CSI summary keeps same-name PVCs separate and preserves pa
     { type: 'CSISnapshotVolumePrerequisite', name: 'data', fields: { namespace, uid: namespace + '-data', status: 'configured', storageClass: 'longhorn' } },
     { type: 'CSISnapshotVolumePrerequisite', name: 'logs', fields: { namespace, uid: namespace + '-logs', status: namespace === 'alpha' ? 'unsupported' : 'error' } },
   ]);
-  const result = snapshotPrerequisiteResult({ capabilities, collectedAt }, ['alpha', 'beta', 'alpha'], now);
+  const namespaceChecks = Object.fromEntries(['alpha', 'beta'].map(namespace => [namespace, { namespace, status: namespace === 'alpha' ? 'unsupported' : 'error', volumes: capabilities.filter(item => item.type === 'CSISnapshotVolumePrerequisite' && item.fields.namespace === namespace) }]));
+  const result = snapshotPrerequisiteResult({ capabilities, namespaceChecks }, ['alpha', 'beta', 'alpha']);
   assert.deepEqual(snapshotPrerequisiteSummary(result.checks), { namespaces: 2, volumes: 4, supported: 2, unsupported: 1, failed: 1, unverifiedNamespaces: 0 });
   assert.deepEqual(result.checks.map(check => check.volumes[0].name), ['data', 'data']);
-  const partial = snapshotPrerequisiteResult({ capabilities, collectedAt, namespaceErrors: { beta: 'Agent request timed out' } }, ['alpha', 'beta'], now);
+  const partial = snapshotPrerequisiteResult({ capabilities, namespaceChecks, namespaceErrors: { beta: 'Agent request timed out' } }, ['alpha', 'beta']);
   assert.equal(partial.status, 'error');
   assert.equal(partial.checks[1].error, 'Agent request timed out');
   assert.deepEqual(snapshotPrerequisiteSummary(partial.checks), { namespaces: 2, volumes: 2, supported: 1, unsupported: 1, failed: 0, unverifiedNamespaces: 1 });
-  assert.equal(snapshotPrerequisiteSummary(snapshotPrerequisiteResult({ capabilities: [] }, ['alpha', 'beta'], now).checks).unverifiedNamespaces, 2);
+  assert.equal(snapshotPrerequisiteSummary(snapshotPrerequisiteResult({ capabilities: [] }, ['alpha', 'beta']).checks).unverifiedNamespaces, 2);
 });
 
 test('one-shot CSI checks distinguish supported, unsupported and failed detection', () => {
@@ -27,20 +28,38 @@ test('one-shot CSI checks distinguish supported, unsupported and failed detectio
     { type: 'CSISnapshotNamespaceInventory', name: 'app', fields: { namespace: 'app', collectedAt, complete: 'true', volumeCount: '1' } },
     { type: 'CSISnapshotVolumePrerequisite', name: 'data', fields: { namespace: 'app', uid: 'pvc-uid', status: 'configured' } },
   ] };
-  const completed = snapshotPrerequisiteResult(inventory, ['app'], now);
+  inventory.namespaceChecks = { app: { namespace: 'app', status: 'configured', volumes: [inventory.capabilities[1]] } };
+  const completed = snapshotPrerequisiteResult(inventory, ['app']);
   assert.equal(completed.status, 'supported');
   for (const status of ['unsupported', 'error', 'unknown']) {
     const changed = structuredClone(inventory);
-    changed.capabilities[1].fields.status = status;
-    assert.equal(snapshotPrerequisiteResult(changed, ['app'], now).status, status === 'unsupported' ? 'unsupported' : 'error');
+    changed.namespaceChecks.app.status = status;
+    assert.equal(snapshotPrerequisiteResult(changed, ['app']).status, status === 'unsupported' ? 'unsupported' : 'error');
   }
-  assert.equal(snapshotPrerequisiteResult(inventory, ['app', 'missing'], now).status, 'error');
-  assert.equal(snapshotPrerequisiteResult(inventory, [], now).status, 'error');
-  assert.equal(snapshotPrerequisiteResult({ capabilities: [] }, ['app'], now).status, 'error');
-  assert.equal(snapshotPrerequisiteResult(inventory, ['app'], now + 120_001).status, 'error');
+  assert.equal(snapshotPrerequisiteResult(inventory, ['app', 'missing']).status, 'error');
+  assert.equal(snapshotPrerequisiteResult(inventory, []).status, 'error');
+  assert.equal(snapshotPrerequisiteResult({ capabilities: [] }, ['app']).status, 'error');
+  const expired = structuredClone(inventory);
+  expired.namespaceChecks.app = { namespace: 'app', status: 'error', volumes: [], error: 'Snapshot detection has expired. Retry detection.' };
+  assert.equal(snapshotPrerequisiteResult(expired, ['app']).status, 'error');
   inventory.capabilities.length = 0;
   assert.equal(completed.status, 'supported');
   assert.equal(completed.checks[0].volumes.length, 1);
+});
+
+test('snapshot detection ignores client clocks and rejects shared inventory without a request result', () => {
+  const inventory = { capabilities: [], namespaceChecks: { app: { namespace: 'app', status: 'configured', volumes: [] } } };
+  const original = Date.now;
+  try {
+    for (const offset of [-86400000, 86400000]) {
+      Date.now = () => original() + offset;
+      assert.equal(snapshotPrerequisiteResult(inventory, ['app']).status, 'supported');
+    }
+    assert.equal(snapshotPrerequisiteResult({ capabilities: [{ type: 'CSISnapshotNamespaceInventory', name: 'app', fields: { complete: 'true' } }] }, ['app']).status, 'error');
+    const failed = { ...inventory, namespaceErrors: { app: 'Agent is offline' } };
+    assert.equal(snapshotPrerequisiteResult(failed, ['app']).status, 'error');
+    assert.equal(snapshotPrerequisiteResult(inventory, ['app']).status, 'supported');
+  } finally { Date.now = original; }
 });
 
 test('workload choices require fresh, complete and exact namespace resource inventory', () => {

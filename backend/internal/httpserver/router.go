@@ -252,16 +252,17 @@ func WithProductInfoProvider(provider func() ProductInfo) RouterOption {
 }
 
 type inventoryRequestStatus struct {
-	RequestID   string    `json:"requestId"`
-	MessageID   string    `json:"messageId,omitempty"`
-	ClusterID   string    `json:"clusterId"`
-	Scope       string    `json:"scope"`
-	Namespace   string    `json:"namespace,omitempty"`
-	Status      string    `json:"status"`
-	ErrorCode   string    `json:"errorCode,omitempty"`
-	Message     string    `json:"message,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	CompletedAt time.Time `json:"completedAt,omitempty"`
+	RequestID     string                     `json:"requestId"`
+	MessageID     string                     `json:"messageId,omitempty"`
+	ClusterID     string                     `json:"clusterId"`
+	Scope         string                     `json:"scope"`
+	Namespace     string                     `json:"namespace,omitempty"`
+	Status        string                     `json:"status"`
+	ErrorCode     string                     `json:"errorCode,omitempty"`
+	Message       string                     `json:"message,omitempty"`
+	CreatedAt     time.Time                  `json:"createdAt"`
+	CompletedAt   time.Time                  `json:"completedAt,omitempty"`
+	SnapshotCheck *snapshotPrerequisiteCheck `json:"snapshotCheck,omitempty"`
 }
 
 type imageDigestCacheEntry struct {
