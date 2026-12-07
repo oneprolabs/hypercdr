@@ -3,6 +3,20 @@ import test from 'node:test';
 import { apiGet, apiUpload, apiDownload, ensureApiResponse, ApiRequestError } from './client.ts';
 import { writeStoredAuthSession } from '../auth/session.ts';
 
+test('a bounded catalog request can be canceled without canceling another reader', async t => {
+ setup(t);
+ globalThis.fetch.mock.mockImplementation((_path, options) => new Promise((resolve, reject) => {
+  if (!options.signal) { resolve(new Response('{"items":[]}')); return; }
+  options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+ }));
+ const controller = new AbortController();
+ const bounded = apiGet('/api/v1/platform/available-releases', controller.signal);
+ const shared = apiGet('/api/v1/platform/available-releases');
+ controller.abort(new DOMException('Catalog detection timed out', 'TimeoutError'));
+ await assert.rejects(bounded, { name: 'TimeoutError' });
+ assert.deepEqual(await shared, { items: [] });
+});
+
 function setup(t) {
  const storage = new Map();
  const events = [];

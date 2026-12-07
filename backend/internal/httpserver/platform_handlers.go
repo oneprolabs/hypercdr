@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"context"
+	"fmt"
 	"hypercdr-platform/platform/backend/internal/buildinfo"
 	"hypercdr-platform/platform/backend/internal/store"
 	"net/http"
@@ -64,6 +66,8 @@ var requiredReleaseComponents = []string{
 }
 
 func (r *Router) createPlatformRelease(w http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 60*time.Second)
+	defer cancel()
 	var body platformReleaseRequest
 	if decodeJSON(req, &body) != nil || strings.TrimSpace(body.Version) == "" {
 		writeJSON(w, 400, map[string]any{"error": "version_required"})
@@ -76,9 +80,9 @@ func (r *Router) createPlatformRelease(w http.ResponseWriter, req *http.Request)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "release_manifest_incomplete", "message": "Release manifest is missing component " + name + "."})
 			return
 		}
-		digest, resolveErr := r.resolveImageDigest(req.Context(), component.Image)
+		digest, resolveErr := r.resolveImageDigest(ctx, component.Image)
 		if resolveErr != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_component_unavailable", "component": name, "message": resolveErr.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_component_unavailable", "component": name, "image": component.Image, "message": fmt.Sprintf("Could not verify %s (%s): %v. The upgrade has not started. Check registry connectivity and retry.", name, component.Image, resolveErr)})
 			return
 		}
 		if component.ImageDigest != "" && component.ImageDigest != digest {

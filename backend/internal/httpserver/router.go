@@ -33,6 +33,7 @@ type Router struct {
 	imageDigests           map[string]imageDigestCacheEntry
 	releaseCatalogMu       sync.Mutex
 	releaseCatalogItems    []store.PlatformRelease
+	releaseCatalogErrors   map[string]string
 	releaseCatalogAt       time.Time
 	releaseCatalogFailure  time.Time
 	logRequestMu           sync.Mutex

@@ -384,7 +384,11 @@ func (r *Router) completeVeleroUpgradeAfterHeartbeat(cluster store.Cluster) {
 	}
 }
 
+var registryDigestTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // nolint:gosec -- preserve internal registry CA compatibility.
+
 func (r *Router) resolveImageDigest(ctx context.Context, image string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	image = strings.TrimSpace(image)
 	now := time.Now()
 	r.imageDigestMu.Lock()
@@ -403,11 +407,16 @@ func (r *Router) resolveImageDigest(ctx context.Context, image string) (string, 
 		return "", fmt.Errorf("invalid image reference %q", image)
 	}
 	client := &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // nolint:gosec -- lab Harbor commonly uses an internal CA.
+		Timeout:   8 * time.Second,
+		Transport: registryDigestTransport,
 	}
 	manifestURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", registry, repository, reference)
-	digest, err := resolveRegistryManifestDigest(ctx, client, manifestURL, repository)
+	var digest string
+	err := retryReleaseRead(ctx, func() error {
+		var err error
+		digest, err = resolveRegistryManifestDigest(ctx, client, manifestURL, repository)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -446,6 +455,9 @@ func resolveRegistryManifestDigest(ctx context.Context, client *http.Client, man
 		digest := strings.TrimSpace(manifestResp.Header.Get("Docker-Content-Digest"))
 		contentType := strings.TrimSpace(strings.Split(manifestResp.Header.Get("Content-Type"), ";")[0])
 		_ = manifestResp.Body.Close()
+		if transientReleaseError(&releaseHTTPError{status: manifestResp.StatusCode}) {
+			return "", &releaseHTTPError{status: manifestResp.StatusCode, operation: "registry manifest request"}
+		}
 		if manifestResp.StatusCode < http.StatusMultipleChoices && digest != "" && slices.Contains(group.allowed, contentType) {
 			return digest, nil
 		}
@@ -514,7 +526,7 @@ func registryRequest(ctx context.Context, client *http.Client, method, targetURL
 	}
 	defer tokenResp.Body.Close()
 	if tokenResp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("registry token request failed: %s", tokenResp.Status)
+		return nil, &releaseHTTPError{status: tokenResp.StatusCode, operation: "registry token request"}
 	}
 	var tokenBody struct {
 		Token       string `json:"token"`

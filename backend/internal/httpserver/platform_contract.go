@@ -14,8 +14,9 @@ type platformVersionResponse struct {
 	DeployMode            string `json:"deployMode"`
 }
 type availableReleaseResponse struct {
-	Items  []store.PlatformRelease `json:"items"`
-	Cached bool                    `json:"cached"`
+	Items          []store.PlatformRelease `json:"items"`
+	Cached         bool                    `json:"cached"`
+	ManifestErrors map[string]string       `json:"manifestErrors,omitempty"`
 }
 
 // Camel-case wire names match installed pipelines; encoding/json retains
@@ -113,6 +114,9 @@ func applyPlatformPayloadContract(pattern string, operation map[string]any) bool
 		return false
 	}
 	applyPayloadShape(operation, c, status)
+	if pattern == "GET /api/v1/platform/available-releases" {
+		operation["parameters"] = append(operation["parameters"].([]any), map[string]any{"name": "refresh", "in": "query", "schema": map[string]any{"type": "boolean"}, "description": "Bypass cached metadata and retry release manifest downloads."})
+	}
 	operation["description"] = "Installation-wide release/upgrade operation. Releases and upgrades require System Administrator; version and available release catalog permit authenticated users. Pipeline release-token access is limited to the security alternatives on each operation."
 	if pattern == "GET /api/v1/platform/upgrades/precheck" {
 		operation["parameters"] = append(operation["parameters"].([]any), map[string]any{"name": "releaseId", "in": "query", "schema": map[string]any{"type": "string"}})

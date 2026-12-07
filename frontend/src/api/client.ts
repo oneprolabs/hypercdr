@@ -47,16 +47,16 @@ export function apiHeaders(json = false, token = requestSessionToken()): Record<
 
 const getRequests = new Map<string, Promise<unknown>>();
 
-export async function apiGet<T>(path: string): Promise<T> {
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const token = requestSessionToken();
   const key = `${token}\n${path}`;
-  const existing = getRequests.get(key);
+  const existing = signal ? undefined : getRequests.get(key);
   if (existing) return existing as Promise<T>;
   const request = (async () => {
-    const response = await ensureApiResponse(await fetch(path, { cache: 'no-store', headers: apiHeaders(false, token) }), path, token);
+    const response = await ensureApiResponse(await fetch(path, { cache: 'no-store', headers: apiHeaders(false, token), signal }), path, token);
     return response.json() as Promise<T>;
-  })().finally(() => getRequests.delete(key));
-  getRequests.set(key, request);
+  })().finally(() => { if (!signal) getRequests.delete(key); });
+  if (!signal) getRequests.set(key, request);
   return request;
 }
 

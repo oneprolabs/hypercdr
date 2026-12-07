@@ -1,158 +1,204 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"hypercdr-platform/platform/backend/internal/store"
 )
 
 type githubRelease struct {
-	ID          int64  `json:"id"`
-	TagName     string `json:"tag_name"`
-	Name        string `json:"name"`
-	Body        string `json:"body"`
-	Draft       bool   `json:"draft"`
-	Prerelease  bool   `json:"prerelease"`
-	PublishedAt string `json:"published_at"`
-	Assets      []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-	} `json:"assets"`
-	AssetsURL string `json:"assets_url"`
+	ID          int64         `json:"id"`
+	TagName     string        `json:"tag_name"`
+	Name        string        `json:"name"`
+	Body        string        `json:"body"`
+	Draft       bool          `json:"draft"`
+	Prerelease  bool          `json:"prerelease"`
+	PublishedAt string        `json:"published_at"`
+	Assets      []githubAsset `json:"assets"`
+	AssetsURL   string        `json:"assets_url"`
 }
-
 type githubAsset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	APIURL string `json:"url"`
 }
 
-// listAvailableReleases reads immutable release metadata from GitHub. A network
-// failure is reported to the UI and never affects the current local manifest.
+func readReleaseJSON(ctx context.Context, client *http.Client, url string, target any) error {
+	return retryReleaseRead(ctx, func() error {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Accept", "application/json, application/octet-stream")
+		if strings.Contains(url, "/releases/assets/") {
+			request.Header.Set("Accept", "application/octet-stream")
+		}
+		request.Header.Set("User-Agent", "hypercdr-platform")
+		response, err := client.Do(request)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return &releaseHTTPError{status: response.StatusCode, operation: "read release metadata"}
+		}
+		var body json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&body); err != nil {
+			return err
+		}
+		return json.Unmarshal(body, target)
+	})
+}
+
+func loadReleaseEntry(ctx context.Context, client *http.Client, item githubRelease) (store.PlatformRelease, error) {
+	version := strings.TrimPrefix(item.TagName, "v")
+	publishedAt, _ := time.Parse(time.RFC3339, item.PublishedAt)
+	entry := store.PlatformRelease{ID: item.TagName, Version: version, ReleaseNotes: item.Body, Status: "published", PublishedAt: publishedAt}
+	assets := item.Assets
+	if len(assets) == 0 && item.AssetsURL != "" {
+		if err := readReleaseJSON(ctx, client, item.AssetsURL, &assets); err != nil {
+			return entry, err
+		}
+	}
+	for _, asset := range assets {
+		if asset.Name != "release-manifest.json" {
+			continue
+		}
+		var manifest struct {
+			Version               string                            `json:"version"`
+			DatabaseSchemaVersion string                            `json:"databaseSchemaVersion"`
+			RollbackSupported     bool                              `json:"rollbackSupported"`
+			ComponentManifest     map[string]store.ReleaseComponent `json:"componentManifest"`
+		}
+		downloadURL := asset.APIURL
+		if downloadURL == "" {
+			downloadURL = asset.URL
+		}
+		err := readReleaseJSON(ctx, client, downloadURL, &manifest)
+		// GitHub's official asset API avoids an extra github.com hop. Some
+		// installations return asset metadata instead of the attachment; retain
+		// the published browser URL as a fallback within the same deadline.
+		if (err != nil || manifest.Version == "") && asset.APIURL != "" && asset.URL != "" && ctx.Err() == nil {
+			err = readReleaseJSON(ctx, client, asset.URL, &manifest)
+		}
+		if err != nil {
+			return entry, err
+		}
+		if manifest.Version != version {
+			return entry, fmt.Errorf("release manifest version does not match %s", version)
+		}
+		for _, name := range requiredReleaseComponents {
+			component := manifest.ComponentManifest[name]
+			if component.Image == "" || component.Version == "" || !validImageDigest(component.ImageDigest) {
+				return entry, fmt.Errorf("release manifest is missing a complete %s entry", name)
+			}
+		}
+		entry.ComponentManifest = manifest.ComponentManifest
+		entry.DatabaseSchemaVersion = manifest.DatabaseSchemaVersion
+		entry.RollbackSupported = manifest.RollbackSupported
+		entry.APIImage, entry.APIImageDigest = manifest.ComponentManifest["platform-api"].Image, manifest.ComponentManifest["platform-api"].ImageDigest
+		entry.FrontendImage, entry.FrontendImageDigest = manifest.ComponentManifest["platform-frontend"].Image, manifest.ComponentManifest["platform-frontend"].ImageDigest
+		return entry, nil
+	}
+	return entry, fmt.Errorf("release-manifest.json is not available for %s", version)
+}
+
+// Four workers share the request deadline, so historical timeouts do not add
+// up serially. Every entry retains its identity even if its manifest fails.
+func loadReleaseEntries(ctx context.Context, client *http.Client, releases []githubRelease, edition string) ([]store.PlatformRelease, map[string]string) {
+	eligible := make([]githubRelease, 0, len(releases))
+	for _, release := range releases {
+		if !release.Draft && !release.Prerelease && releaseTagMatchesEdition(release.TagName, edition) {
+			eligible = append(eligible, release)
+		}
+	}
+	items := make([]store.PlatformRelease, len(eligible))
+	failures := make([]error, len(eligible))
+	jobs := make(chan int, len(eligible))
+	for i := range eligible {
+		jobs <- i
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := range jobs {
+				release := eligible[i]
+				if ctx.Err() != nil {
+					items[i] = store.PlatformRelease{ID: release.TagName, Version: strings.TrimPrefix(release.TagName, "v"), Status: "published"}
+					failures[i] = ctx.Err()
+					continue
+				}
+				items[i], failures[i] = loadReleaseEntry(ctx, client, release)
+			}
+		}()
+	}
+	workers.Wait()
+	manifestErrors := map[string]string{}
+	for i, err := range failures {
+		if err != nil {
+			manifestErrors[items[i].Version] = err.Error()
+		}
+	}
+	return items, manifestErrors
+}
+
 func (r *Router) listAvailableReleases(w http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 25*time.Second)
+	defer cancel()
 	if strings.TrimSpace(r.cfg.ReleaseRepository) == "" {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "release_repository_not_configured"})
 		return
 	}
 	r.releaseCatalogMu.Lock()
-	if time.Since(r.releaseCatalogAt) < 5*time.Minute && r.releaseCatalogItems != nil {
-		items := append([]store.PlatformRelease(nil), r.releaseCatalogItems...)
+	ttl := 5 * time.Minute
+	if len(r.releaseCatalogErrors) > 0 {
+		ttl = 30 * time.Second
+	}
+	if req.URL.Query().Get("refresh") != "true" && time.Since(r.releaseCatalogAt) < ttl && r.releaseCatalogItems != nil {
+		response := availableReleaseResponse{Items: nonNilSlice(append([]store.PlatformRelease(nil), r.releaseCatalogItems...)), Cached: true, ManifestErrors: r.releaseCatalogErrors}
 		r.releaseCatalogMu.Unlock()
-		writeJSON(w, http.StatusOK, availableReleaseResponse{Items: nonNilSlice(items), Cached: true})
+		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	if time.Since(r.releaseCatalogFailure) < 30*time.Second {
+	if time.Since(r.releaseCatalogFailure) < 5*time.Second {
 		r.releaseCatalogMu.Unlock()
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "release_catalog_backoff"})
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "release_catalog_backoff", "message": "Release catalog is temporarily unavailable. Retry in a few seconds."})
 		return
 	}
 	r.releaseCatalogMu.Unlock()
 	client := &http.Client{Timeout: 15 * time.Second}
 	url := "https://api.github.com/repos/" + strings.TrimSpace(r.cfg.ReleaseRepository) + "/releases?per_page=30"
-	request, _ := http.NewRequestWithContext(req.Context(), http.MethodGet, url, nil)
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "hypercdr-platform")
-	response, err := client.Do(request)
-	if err != nil {
-		r.releaseCatalogMu.Lock()
-		r.releaseCatalogFailure = time.Now()
-		r.releaseCatalogMu.Unlock()
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_catalog_unavailable", "message": err.Error()})
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		r.releaseCatalogMu.Lock()
-		r.releaseCatalogFailure = time.Now()
-		r.releaseCatalogMu.Unlock()
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_catalog_unavailable"})
-		return
-	}
 	var releases []githubRelease
-	if err := json.NewDecoder(response.Body).Decode(&releases); err != nil {
+	if err := readReleaseJSON(ctx, client, url, &releases); err != nil {
 		r.releaseCatalogMu.Lock()
 		r.releaseCatalogFailure = time.Now()
 		r.releaseCatalogMu.Unlock()
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_catalog_invalid"})
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "release_catalog_unavailable", "message": fmt.Sprintf("Could not load release metadata: %v. Check GitHub connectivity and retry.", err)})
 		return
 	}
-	items := make([]store.PlatformRelease, 0, len(releases))
-	for _, item := range releases {
-		if item.Draft || item.Prerelease || strings.TrimSpace(item.TagName) == "" {
-			continue
-		}
-		if !releaseTagMatchesEdition(item.TagName, r.productInfo.Edition) {
-			continue
-		}
-		version := strings.TrimPrefix(item.TagName, "v")
-		publishedAt, _ := time.Parse(time.RFC3339, item.PublishedAt)
-		entry := store.PlatformRelease{ID: item.TagName, Version: version, ReleaseNotes: item.Body, Status: "published", PublishedAt: publishedAt}
-		assets := make([]githubAsset, 0, len(item.Assets))
-		for _, asset := range item.Assets {
-			assets = append(assets, githubAsset{Name: asset.Name, URL: asset.URL})
-		}
-		// GitHub already embeds assets in the release response. Only request
-		// the separate assets endpoint when the embedded list is absent.
-		if len(assets) == 0 && item.AssetsURL != "" {
-			assetsReq, _ := http.NewRequestWithContext(req.Context(), http.MethodGet, item.AssetsURL, nil)
-			assetsReq.Header.Set("Accept", "application/vnd.github+json")
-			assetsReq.Header.Set("User-Agent", "hypercdr-platform")
-			if assetsResp, assetsErr := client.Do(assetsReq); assetsErr == nil && assetsResp.StatusCode >= 200 && assetsResp.StatusCode < 300 {
-				var remoteAssets []githubAsset
-				if json.NewDecoder(assetsResp.Body).Decode(&remoteAssets) == nil {
-					assets = remoteAssets
-				}
-				assetsResp.Body.Close()
-			}
-		}
-		for _, asset := range assets {
-			if asset.Name != "release-manifest.json" {
-				continue
-			}
-			manifestReq, _ := http.NewRequestWithContext(req.Context(), http.MethodGet, asset.URL, nil)
-			manifestReq.Header.Set("Accept", "application/octet-stream")
-			manifestReq.Header.Set("User-Agent", "hypercdr-platform")
-			manifestResp, manifestErr := client.Do(manifestReq)
-			if manifestErr != nil || manifestResp.StatusCode < 200 || manifestResp.StatusCode >= 300 {
-				if manifestResp != nil {
-					manifestResp.Body.Close()
-				}
-				continue
-			}
-			var manifest struct {
-				Version               string                            `json:"version"`
-				DatabaseSchemaVersion string                            `json:"databaseSchemaVersion"`
-				RollbackSupported     bool                              `json:"rollbackSupported"`
-				ComponentManifest     map[string]store.ReleaseComponent `json:"componentManifest"`
-			}
-			manifestErr = json.NewDecoder(manifestResp.Body).Decode(&manifest)
-			manifestResp.Body.Close()
-			if manifestErr == nil && manifest.Version == version {
-				entry.ComponentManifest = manifest.ComponentManifest
-				entry.DatabaseSchemaVersion = manifest.DatabaseSchemaVersion
-				entry.RollbackSupported = manifest.RollbackSupported
-				if c := entry.ComponentManifest["platform-api"]; c.Image != "" {
-					entry.APIImage, entry.APIImageDigest = c.Image, c.ImageDigest
-				}
-				if c := entry.ComponentManifest["platform-frontend"]; c.Image != "" {
-					entry.FrontendImage, entry.FrontendImageDigest = c.Image, c.ImageDigest
-				}
-			}
-		}
-		items = append(items, entry)
+	items, manifestErrors := loadReleaseEntries(ctx, client, releases, r.productInfo.Edition)
+	if req.Context().Err() != nil {
+		return
 	}
 	r.releaseCatalogMu.Lock()
-	r.releaseCatalogItems = append([]store.PlatformRelease(nil), items...)
+	r.releaseCatalogItems = append([]store.PlatformRelease{}, items...)
+	r.releaseCatalogErrors = manifestErrors
 	r.releaseCatalogAt = time.Now()
 	r.releaseCatalogFailure = time.Time{}
 	r.releaseCatalogMu.Unlock()
-	writeJSON(w, http.StatusOK, availableReleaseResponse{Items: nonNilSlice(items), Cached: false})
+	writeJSON(w, http.StatusOK, availableReleaseResponse{Items: nonNilSlice(items), Cached: false, ManifestErrors: manifestErrors})
 }
 
-// The public delivery repository contains both editions. Never offer the other
-// edition as an upgrade, including historical Enterprise tags.
 func releaseTagMatchesEdition(tag, edition string) bool {
 	enterprise := strings.HasPrefix(tag, "ee-v") || strings.Contains(tag, "-ent.")
 	if edition == "enterprise" {

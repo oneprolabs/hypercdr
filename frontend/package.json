@@ -22,7 +22,7 @@
     "lint": "eslint src && tsc --noEmit",
     "test:api": "node --experimental-strip-types --test src/api/client.test.mjs src/app/platform-snapshots.test.mjs src/app/session-mutation.test.mjs src/app/module-loader.test.mjs src/auth/challenge.test.mjs src/features/saas/signup-feedback.test.mjs src/features/saas/subscription-model.test.mjs src/features/saas/billing-return.test.mjs",
     "test:dashboard": "node --experimental-strip-types --test src/features/dashboard/overview-model.test.mjs",
-    "test:versions": "node --experimental-strip-types --test src/features/upgrades/release-version.test.mjs",
+    "test:versions": "node --experimental-strip-types --test src/features/upgrades/release-version.test.mjs src/features/upgrades/upgrade-state.test.mjs",
     "test:build-css": "node --test scripts/verify-build-css.test.mjs"
   },
   "dependencies": {
