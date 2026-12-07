@@ -2,6 +2,20 @@ export function releaseManifestReady(manifest: Record<string, unknown> | undefin
   return Boolean(manifest && Object.keys(manifest).length);
 }
 
+export function upgradeStageMessage(step: string): string {
+  return ({
+    queued: 'Waiting to start',
+    preparing: 'Preparing upgrade',
+    downloading_images: 'Downloading platform images',
+    starting_services: 'Starting and checking the new services',
+    switching_traffic: 'Switching traffic to the new version',
+    verifying_services: 'Verifying the new version after traffic switching',
+    updating_executor: 'Updating the cluster registration executor',
+    draining_old_services: 'New version is serving traffic; waiting for old connections to close',
+    completed: 'Upgrade completed',
+  } as Record<string, string>)[step] || step;
+}
+
 export function releaseManifestMessage(loading: boolean, error: string, version?: string): string {
   if (loading) return 'Loading release component information…';
   if (error) return `Release component information could not be loaded. ${error}`;

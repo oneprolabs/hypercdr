@@ -305,7 +305,7 @@ const locales: Record<LocaleCode, {
       users: ['User Management', 'Create and maintain platform users'],
       tenants: ['Tenant Management', 'Create and maintain isolated tenants'],
       email_settings: ['Email Service', 'Configure SMTP and test email delivery'],
-      upgrades: ['Platform Upgrade', 'Check releases and perform a manual blue-green upgrade'],
+      upgrades: ['Platform Version', 'View the installed platform version and available updates'],
       profile: ['Basic Information', 'View and update your account'],
       login: ['', ''],
       dashboard: ['', ''],
@@ -1582,13 +1582,13 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       items: productCapabilities.advancedIdentity?.enabled
         ? [
             ...visibleExtensionModules.filter(module => module.navigation.group === 'settings').map(module => ({ label: module.navigation.label, desc: module.navigation.description, view: module.view as View, icon: module.navigation.icon })),
-            ...(authSession?.user.systemAdmin ? [{ label: 'Platform Upgrade', desc: 'Check releases and perform a manual blue-green upgrade', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
+            ...(authSession?.user.systemAdmin ? [{ label: 'Platform Version', desc: 'View the installed platform version and available updates', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
           ]
         : [
             ...(authSession?.user.systemAdmin && !modules.some(m=>m.id==='platform-users') ? [{ label: 'User Management', desc: 'Manage the built-in Community administrator', view: 'users' as View, icon: User }] : []),
             ...(modules.some(m=>m.id==='platform-users') ? [{label:'Personal Information',desc:'Your account details and organization',view:'profile' as View,icon:User}] : []),
             ...visibleExtensionModules.filter(module => module.navigation.group === 'settings').map(module => ({ label: module.navigation.label, desc: module.navigation.description, view: module.view as View, icon: module.navigation.icon })),
-            ...(authSession?.user.systemAdmin ? [{ label: 'Platform Upgrade', desc: 'Check releases and perform a manual blue-green upgrade', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
+            ...(authSession?.user.systemAdmin ? [{ label: 'Platform Version', desc: 'View the installed platform version and available updates', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
           ],
     };
   }, [activeModule, authSession?.user.systemAdmin, hasEnterpriseAuditModule, productCapabilities.advancedAudit?.enabled, productCapabilities.advancedIdentity?.enabled, visibleExtensionModules, view, modules]);

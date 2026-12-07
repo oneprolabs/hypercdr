@@ -6,6 +6,7 @@ import (
 	"hypercdr-platform/platform/backend/internal/store"
 	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -87,8 +88,10 @@ func TestPlatformPayloadContractsMountedAndAuthentication(t *testing.T) {
 		validateWireObject(t, v, wireSchema(c.Response))
 	}
 	router.cfg.ReleaseRepository = "oneprolabs/hypercdr"
-	router.releaseCatalogItems = []store.PlatformRelease{}
-	router.releaseCatalogAt = time.Now()
+	fixture := newStaticUpdateFixture(t)
+	router.cfg.UpdateBaseURL = fixture.server.URL
+	router.cfg.UpdatePublicKeyFile = filepath.Join(fixture.directory, "public.pem")
+	router.cfg.DeployDir = t.TempDir()
 	v := run("GET", "/api/v1/platform/available-releases", "", ordinary.Token, "", 200)
 	c, _, _ := platformPayloadContract("GET /api/v1/platform/available-releases")
 	validateWireObject(t, v, wireSchema(c.Response))

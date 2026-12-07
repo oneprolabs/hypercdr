@@ -8,6 +8,8 @@ export HCDR_INSTALL_DIR="$tmp"
 source "$root/scripts/release/platform-upgrade-runner.sh"
 cat > "$tmp/deploy-blue-green.sh" <<'DEPLOY'
 #!/usr/bin/env bash
+[[ "$HCDR_UPGRADE_JOB_ID" == job ]]
+[[ "$HCDR_UPGRADE_RUNNER_URL" == https://127.0.0.1:12443 ]]
 touch "$HCDR_INSTALL_DIR/deployed"
 DEPLOY
 chmod +x "$tmp/deploy-blue-green.sh"

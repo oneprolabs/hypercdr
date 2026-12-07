@@ -6,7 +6,7 @@ pr_workflow=.github/workflows/pr-check.yml
 root=$(pwd)
 review_workflow=.github/workflows/pr_agent.yml
 installer=scripts/release/install-blue-green.sh
-grep -A1 '^  deploy:' "$workflow" | grep -Fxq '    needs: publish'
+grep -A1 '^  deploy:' "$workflow" | grep -Fxq '    needs: [publish, sync-updates]'
 grep -Fq 'needs.publish.outputs.image_version' "$workflow"
 grep -Fq 'needs.publish.outputs.release_ref' "$workflow"
 grep -Fq 'prepare-release:' "$workflow"

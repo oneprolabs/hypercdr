@@ -8,9 +8,9 @@ on:
       version: {description: 'Community release tag, for example ce-v0.0.0', required: true}
       registry_profile: {description: 'Profile from config/registries.conf', required: true, default: aliyun_acr}
       deploy: {description: 'Deploy the published version to the configured environment', required: true, default: false, type: boolean}
-# A newer immutable release supersedes an older queued build. Keeping the
-# newest tag moving prevents a slow dependency mirror from blocking delivery.
-concurrency: {group: hypercdr-release, cancel-in-progress: true}
+# Serialize releases so a newer run cannot cancel an older publication between
+# GitHub Release publication and static catalog synchronization.
+concurrency: {group: hypercdr-release, cancel-in-progress: false}
 permissions: {contents: write}
 jobs:
   prepare-release:
@@ -26,6 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test static catalog publication and deployment independence
+        run: |
+          python3 -m pip install --user PyYAML==6.0.3
+          python3 scripts/tests/static-update-catalog.py
       - name: Resolve release and registry
         id: release
         shell: bash
@@ -259,6 +263,21 @@ jobs:
           export HCDR_REGISTRY_CONFIG="${GITHUB_WORKSPACE}/config/registries.conf"
           export HCDR_REGISTRY_PROFILE="${{ needs.prepare-release.outputs.registry_profile }}"
           ./scripts/release/release-all.sh --config "${RUNNER_TEMP}/release.conf"
+      - name: Sign update manifest and latest index
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.HCDR_UPDATE_SIGNING_KEY }}
+          UPDATE_VERSION: ${{ needs.prepare-release.outputs.image_version }}
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_SIGNING_KEY" || { echo 'Configure HCDR_UPDATE_SIGNING_KEY before publishing signed updates' >&2; exit 1; }
+          key="${RUNNER_TEMP}/update-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key")
+          python3 scripts/release/update-catalog.py prepare \
+            --version "$UPDATE_VERSION" --repository "$GITHUB_REPOSITORY" \
+            --assets "/tmp/hypercdr-runtime/releases/community/${UPDATE_VERSION}" \
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --key "$key" --public-key backend/internal/httpserver/update-public-key.pub
       - uses: actions/upload-artifact@v4
         with:
           name: hypercdr-installer-${{ needs.prepare-release.outputs.image_version }}
@@ -275,19 +294,48 @@ jobs:
           test -s "${RELEASE_DIR}/hypercdr-installer-${{ needs.prepare-release.outputs.image_version }}.tar.gz"
           test -s "${RELEASE_DIR}/hypercdr-installer-${{ needs.prepare-release.outputs.image_version }}.sha256"
           test -s "${RELEASE_DIR}/release-manifest.json"
-          printf '{"version":"%s"}\n' '${{ needs.prepare-release.outputs.image_version }}' > "${RELEASE_DIR}/latest.json"
-          gh release view "${RELEASE_TAG}" >/dev/null 2>&1 || gh release create "${RELEASE_TAG}" --generate-notes --latest
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            existing="${RUNNER_TEMP}/existing-release"
+            mkdir -p "$existing"
+            if test "$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[] | select(.name == "release-manifest.json")] | length')" -gt 0; then
+              gh release download "${RELEASE_TAG}" --pattern release-manifest.json --dir "$existing" --clobber
+              cmp "$existing/release-manifest.json" "$RELEASE_DIR/release-manifest.json" || { echo 'Existing release manifest is immutable' >&2; exit 1; }
+            fi
+          else
+            gh release create "${RELEASE_TAG}" --generate-notes --draft
+          fi
           gh release upload "${RELEASE_TAG}" \
             "${RELEASE_DIR}/hypercdr-installer-${{ needs.prepare-release.outputs.image_version }}.tar.gz" \
             "${RELEASE_DIR}/hypercdr-installer-${{ needs.prepare-release.outputs.image_version }}.sha256" \
             "${RELEASE_DIR}/release-manifest.json" \
-            "${RELEASE_DIR}/latest.json" --clobber
+            "${RELEASE_DIR}/release-manifest.json.sig" \
+            "${RELEASE_DIR}/latest.json" \
+            "${RELEASE_DIR}/latest.json.sig" --clobber
           asset_count="$(gh release view "${RELEASE_TAG}" --json assets --jq '.assets | length')"
-          test "${asset_count}" -eq 4 || { echo "expected 4 GitHub Release assets, got ${asset_count}" >&2; gh release view "${RELEASE_TAG}" --json assets; exit 1; }
+          test "${asset_count}" -eq 6 || { echo "expected 6 GitHub Release assets, got ${asset_count}" >&2; gh release view "${RELEASE_TAG}" --json assets; exit 1; }
+          # Re-running an older release must not move GitHub's latest backward.
+          current_latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
+          export CURRENT_LATEST="$current_latest"
+          make_latest="$(python3 - <<'PY'
+          import os, re
+          def version(tag):
+              match = re.fullmatch(r'ce-v(\d+)\.(\d+)\.(\d+)', tag)
+              return tuple(map(int, match.groups())) if match else ()
+          current, target = version(os.environ['CURRENT_LATEST']), version(os.environ['RELEASE_TAG'])
+          print('false' if current and target and current > target else 'true')
+          PY
+          )"
+          gh release edit "${RELEASE_TAG}" --draft=false --latest="$make_latest"
+
+  sync-updates:
+    needs: publish
+    uses: ./.github/workflows/sync-updates.yml
+    with:
+      version: ${{ needs.publish.outputs.image_version }}
 
   deploy:
-    needs: publish
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true) }}
+    needs: [publish, sync-updates]
+    if: ${{ always() && needs.publish.result == 'success' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true)) }}
     runs-on: ubuntu-latest
     environment: production
     steps:

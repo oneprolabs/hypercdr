@@ -9,6 +9,8 @@ import (
 type Config struct {
 	ReleaseManifestPath           string
 	ReleaseRepository             string
+	UpdateBaseURL                 string
+	UpdatePublicKeyFile           string
 	HTTPAddr                      string
 	TLSEnabled                    bool
 	TLSCertFile                   string
@@ -65,6 +67,8 @@ func Load() Config {
 	return Config{
 		ReleaseManifestPath:           strings.TrimSpace(os.Getenv("HCDR_RELEASE_MANIFEST_PATH")),
 		ReleaseRepository:             getEnv("HCDR_RELEASE_REPOSITORY", "oneprolabs/hypercdr"),
+		UpdateBaseURL:                 strings.TrimRight(os.Getenv("HCDR_UPDATE_BASE_URL"), "/"),
+		UpdatePublicKeyFile:           strings.TrimSpace(os.Getenv("HCDR_UPDATE_PUBLIC_KEY_FILE")),
 		HTTPAddr:                      getEnv("HCDR_HTTP_ADDR", ":8080"),
 		TLSEnabled:                    parseBool("HCDR_TLS_ENABLED", false),
 		TLSCertFile:                   os.Getenv("HCDR_TLS_CERT_FILE"),

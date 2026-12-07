@@ -14,9 +14,17 @@ type platformVersionResponse struct {
 	DeployMode            string `json:"deployMode"`
 }
 type availableReleaseResponse struct {
-	Items          []store.PlatformRelease `json:"items"`
-	Cached         bool                    `json:"cached"`
-	ManifestErrors map[string]string       `json:"manifestErrors,omitempty"`
+	Items            []store.PlatformRelease `json:"items"`
+	Cached           bool                    `json:"cached"`
+	ManifestErrors   map[string]string       `json:"manifestErrors,omitempty"`
+	CheckedAt        string                  `json:"checkedAt,omitempty"`
+	LastAttemptAt    string                  `json:"lastAttemptAt,omitempty"`
+	NextCheckAt      string                  `json:"nextCheckAt,omitempty"`
+	Warning          string                  `json:"warning,omitempty"`
+	Stale            bool                    `json:"stale,omitempty"`
+	Checking         bool                    `json:"checking,omitempty"`
+	InstalledRelease *store.PlatformRelease  `json:"installedRelease,omitempty"`
+	ReleaseURL       string                  `json:"releaseUrl,omitempty"`
 }
 
 // Camel-case wire names match installed pipelines; encoding/json retains

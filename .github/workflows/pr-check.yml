@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore: ['updates/**']
 
 concurrency:
   group: pr-check-${{ github.workflow }}-${{ github.ref }}

@@ -41,7 +41,7 @@ run_once() {
   fi
   mv "${manifest_file}.tmp" "$manifest_file" || return 1
   chmod 0644 "$manifest_file" || return 1
-  if HCDR_INSTALL_DIR="$INSTALL_DIR" HCDR_COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yaml" "${INSTALL_DIR}/deploy-blue-green.sh" "$version"; then
+  if HCDR_UPGRADE_JOB_ID="$id" HCDR_UPGRADE_RUNNER_URL="$API_URL" HCDR_INSTALL_DIR="$INSTALL_DIR" HCDR_COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yaml" "${INSTALL_DIR}/deploy-blue-green.sh" "$version"; then
     update_job "$id" succeeded completed 100
   else
     update_job "$id" failed failed 100 "blue-green deployment failed"

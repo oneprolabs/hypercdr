@@ -25,6 +25,18 @@ DEPLOY_TURNSTILE_SECRET_KEY="${HCDR_TURNSTILE_SECRET_KEY:-}"
 log() { printf '[blue-green] %s\n' "$*"; }
 die() { printf '[blue-green] ERROR: %s\n' "$*" >&2; exit 1; }
 
+report_upgrade_progress() {
+  [[ -n "${HCDR_UPGRADE_JOB_ID:-}" ]] || return 0
+  local step="$1" progress="$2"
+  # Reporting must not interrupt traffic switching or rollback on an API restart.
+  curl -ksSf --connect-timeout 2 --max-time 5 -X POST \
+    -H "X-HyperCDR-Release-Token: ${HCDR_RELEASE_TOKEN}" -H 'Content-Type: application/json' \
+    --data "$(jq -nc --arg step "$step" --argjson progress "$progress" --arg executor "$(hostname):$$" \
+      '{status:"running",step:$step,progress:$progress,executorId:$executor}')" \
+    "${HCDR_UPGRADE_RUNNER_URL:-https://127.0.0.1:12443}/api/v1/platform/upgrades/${HCDR_UPGRADE_JOB_ID}/status" \
+    >/dev/null || log "could not report upgrade stage: $step"
+}
+
 other_color() {
   case "${1:-}" in
     blue) echo green ;;
@@ -298,9 +310,12 @@ deploy_version() {
   # if [[ "${HCDR_INSTALL_WEBSITE:-false}" == "true" ]]; then
   #   compose --profile website up -d hypercdr-website
   # fi
+  report_upgrade_progress downloading_images 15
   compose pull "hypercdr-platform-api-${candidate}" "hypercdr-platform-frontend-${candidate}"
+  report_upgrade_progress starting_services 45
   start_color "$candidate" || die "candidate color $candidate failed health checks; active color remains $current"
 
+  report_upgrade_progress switching_traffic 65
   if [[ "$first_install" == true ]]; then
     render_upstream "$candidate" "${INSTALL_DIR}/nginx/conf.d/upstream.conf"
     docker exec "$EDGE_SERVICE" nginx -t >/dev/null || die "initial Nginx configuration is invalid"
@@ -313,6 +328,7 @@ deploy_version() {
     printf '%s\n' "${previous_version}" > "${INSTALL_DIR}/.rollback_version"
     chmod 600 "${INSTALL_DIR}/.rollback_version"
   fi
+  report_upgrade_progress verifying_services 75
   if ! wait_for_public_ready; then
     log "public health failed after switch; restoring $current"
     if [[ "$first_install" != true ]]; then
@@ -333,6 +349,7 @@ deploy_version() {
   fi
   set_env_value "$ENV_FILE" REGISTRATION_EXECUTOR_IMAGE "$(image_ref "${registry}" "cluster-registration-executor" "${version}")"
   load_runtime_env
+  report_upgrade_progress updating_executor 85
   compose pull hypercdr-cluster-registration-executor
   compose up -d hypercdr-cluster-registration-executor
   if [[ -s "$manifest" ]]; then
@@ -343,6 +360,7 @@ deploy_version() {
     install -m 0644 "$manifest" "${INSTALL_DIR}/current-release.json.tmp"
     mv "${INSTALL_DIR}/current-release.json.tmp" "${INSTALL_DIR}/current-release.json"
   fi
+  report_upgrade_progress draining_old_services 95
   if [[ "$first_install" != true && "$DRAIN_SECONDS" != 0 ]]; then sleep "$DRAIN_SECONDS"; fi
   if [[ "$first_install" != true ]]; then
     compose stop "hypercdr-platform-api-${current}" "hypercdr-platform-frontend-${current}"

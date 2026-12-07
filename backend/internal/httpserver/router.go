@@ -32,10 +32,10 @@ type Router struct {
 	imageDigestMu          sync.Mutex
 	imageDigests           map[string]imageDigestCacheEntry
 	releaseCatalogMu       sync.Mutex
-	releaseCatalogItems    []store.PlatformRelease
-	releaseCatalogErrors   map[string]string
-	releaseCatalogAt       time.Time
-	releaseCatalogFailure  time.Time
+	updateCatalog          *verifiedUpdateCache
+	updateCatalogLoaded    bool
+	updateCatalogFlight    chan struct{}
+	updateCatalogOnce      sync.Once
 	logRequestMu           sync.Mutex
 	logRequests            map[string]chan protocol.LogReportPayload
 	backupContentRequestMu sync.Mutex

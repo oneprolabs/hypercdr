@@ -1,0 +1,25 @@
+name: Synchronize Update Catalog
+on:
+  workflow_call:
+    inputs:
+      version: {type: string, required: true}
+  workflow_dispatch:
+    inputs:
+      version: {description: 'Existing published community tag to synchronize', type: string, required: true}
+permissions:
+  contents: write
+concurrency:
+  group: hypercdr-update-catalog
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify release assets and synchronize the static catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_VERSION: ${{ inputs.version }}
+        run: bash scripts/release/sync-update-catalog.sh "$UPDATE_VERSION"

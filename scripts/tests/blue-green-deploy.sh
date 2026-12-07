@@ -68,6 +68,11 @@ exit 0
 EOF
 cat >"${FAKE_BIN}/curl" <<'EOF'
 #!/usr/bin/env bash
+if [[ -n "${FAKE_PROGRESS_LOG:-}" ]]; then
+  for arg in "$@"; do
+    [[ "$arg" == *'"progress"'* ]] && printf '%s\n' "$arg" >> "$FAKE_PROGRESS_LOG"
+  done
+fi
 exit "${FAKE_CURL_EXIT:-0}"
 EOF
 cat >"${FAKE_BIN}/ss" <<'EOF'
@@ -105,6 +110,7 @@ grep -Fq 'map $host $hypercdr_api_active { default hypercdr-platform-api-blue:18
 
 touch "${RUNTIME_DIR}/running"
 FAKE_RUNNING_FILE="${RUNTIME_DIR}/running" \
+HCDR_UPGRADE_JOB_ID=test-job FAKE_PROGRESS_LOG="${RUNTIME_DIR}/progress.jsonl" \
 HCDR_INSTALL_DIR="${RUNTIME_DIR}" \
 HCDR_COMPOSE_FILE="${RUNTIME_DIR}/docker-compose.yaml" \
 HCDR_POST_SWITCH_OBSERVE_SECONDS=0 \
@@ -116,6 +122,7 @@ grep -Fxq green "${RUNTIME_DIR}/.active_color"
 grep -Fxq 'PLATFORM_API_GREEN_IMAGE=registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:platform-api-1.0.34.20260916' "${RUNTIME_DIR}/.env"
 grep -Fq 'map $host $hypercdr_api_active { default hypercdr-platform-api-green:18080; }' "${RUNTIME_DIR}/nginx/conf.d/upstream.conf"
 grep -Fxq 1.0.33.20260916 "${RUNTIME_DIR}/.rollback_version"
+jq -s -e 'map(.step) == ["downloading_images","starting_services","switching_traffic","verifying_services","updating_executor","draining_old_services"] and (map(.progress) == [15,45,65,75,85,95]) and all(.[]; .status == "running")' "${RUNTIME_DIR}/progress.jsonl" >/dev/null
 
 FAKE_RUNNING_FILE="${RUNTIME_DIR}/running" \
 HCDR_INSTALL_DIR="${RUNTIME_DIR}" \

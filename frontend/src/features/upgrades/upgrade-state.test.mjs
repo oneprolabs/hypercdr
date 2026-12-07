@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { releaseManifestReady, releaseManifestMessage, upgradeFailureMessage } from './upgrade-state.ts';
+import { releaseManifestReady, releaseManifestMessage, upgradeFailureMessage, upgradeStageMessage } from './upgrade-state.ts';
+
+test('traffic switching and draining remain explicit unfinished upgrade stages', () => {
+ assert.match(upgradeStageMessage('switching_traffic'), /Switching traffic/);
+ assert.match(upgradeStageMessage('draining_old_services'), /serving traffic.*old connections/);
+ assert.doesNotMatch(upgradeStageMessage('draining_old_services'), /completed/i);
+ assert.equal(upgradeStageMessage('future_stage'), 'future_stage');
+});
 
 test('unloaded and failed manifests are not presented as missing components', () => {
  assert.equal(releaseManifestReady(undefined), false);

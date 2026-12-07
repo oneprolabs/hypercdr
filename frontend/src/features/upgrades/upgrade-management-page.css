@@ -1,0 +1,115 @@
+.hbdr-upgrade-page { display: grid; gap: 12px; }
+/* The application shell has legacy heading/hover overrides; keep this page on theme tokens. */
+#root .premium-app .hbdr-upgrade-page h4 { color: var(--hc-text) !important; }
+#root .premium-app .hbdr-upgrade-component-toggle:hover { background: var(--hc-sunken) !important; color: var(--hc-text) !important; }
+.hbdr-upgrade-page .hbdr-section-card { min-width: 0; overflow: hidden; }
+.hbdr-upgrade-overview-top, .hbdr-upgrade-version-row, .hbdr-upgrade-check-line,
+.hbdr-upgrade-section-head, .hbdr-upgrade-component-toggle { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.hbdr-upgrade-overview-top { padding: 14px 16px 0; }
+.hbdr-upgrade-product, .hbdr-upgrade-section-head > div, .hbdr-upgrade-transition,
+.hbdr-upgrade-component-toggle > span, .hbdr-upgrade-check-line > span { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hbdr-upgrade-product-icon { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 1px solid color-mix(in srgb, var(--hc-accent) 16%, var(--hc-border)); border-radius: 6px; background: color-mix(in srgb, var(--hc-accent) 6%, var(--hc-surface)); color: var(--hc-accent); }
+.hbdr-upgrade-page .hbdr-upgrade-product h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--hc-text); }
+.hbdr-upgrade-product p { margin: 3px 0 0; font-size: 11.5px; color: var(--hc-text-3); }
+.hbdr-upgrade-badge { --upgrade-tone: var(--hc-text-2); display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; border: 1px solid color-mix(in srgb, var(--upgrade-tone) 17%, transparent); border-radius: 5px; padding: 3px 8px; color: var(--upgrade-tone); background: color-mix(in srgb, var(--upgrade-tone) 7%, var(--hc-surface)); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.hbdr-upgrade-badge.is-current { --upgrade-tone: var(--hc-ok); }
+.hbdr-upgrade-badge.is-available, .hbdr-upgrade-badge.is-progress { --upgrade-tone: var(--hc-accent); }
+.hbdr-upgrade-badge.is-warning { --upgrade-tone: var(--hc-warn); }
+.hbdr-upgrade-badge.is-error { --upgrade-tone: var(--hc-crit); }
+.hbdr-upgrade-version-row { justify-content: flex-start; padding: 12px 16px 14px; gap: 16px; }
+.hbdr-upgrade-version { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.hbdr-upgrade-version > span { font-size: 10.5px; letter-spacing: .065em; text-transform: uppercase; color: var(--hc-text-3); }
+.hbdr-upgrade-page .hbdr-upgrade-version > strong { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 20px; line-height: 1.35; letter-spacing: -.5px; font-weight: 500; color: var(--hc-text); overflow-wrap: anywhere; }
+.hbdr-upgrade-page .hbdr-upgrade-version > strong.is-new { color: var(--hc-accent); }
+.hbdr-upgrade-version small { font-size: 11px; color: var(--hc-text-3); }
+.hbdr-upgrade-version-arrow { flex-shrink: 0; color: var(--hc-text-3); }
+.hbdr-upgrade-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; min-height: 34px; border: 1px solid var(--hc-accent); border-radius: 5px; padding: 0 15px; background: var(--hc-accent); color: white; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.hbdr-upgrade-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.hbdr-upgrade-page button:disabled { opacity: .5; cursor: not-allowed; }
+.hbdr-upgrade-check-line { flex-wrap: wrap; padding: 8px 16px; border-top: 1px solid var(--hc-border); background: color-mix(in srgb, var(--hc-sunken) 45%, var(--hc-surface)); color: var(--hc-text-3); font-size: 11px; }
+.hbdr-upgrade-check-line > span { gap: 6px; }
+.hbdr-upgrade-check-line > span + span { color: var(--hc-ok); }
+.hbdr-upgrade-notice { --notice-tone: var(--hc-warn); display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-top: 1px solid color-mix(in srgb, var(--notice-tone) 20%, var(--hc-border)); color: var(--notice-tone); background: color-mix(in srgb, var(--notice-tone) 5%, var(--hc-surface)); }
+.hbdr-upgrade-notice.is-error { --notice-tone: var(--hc-crit); }
+.hbdr-upgrade-notice > svg { flex-shrink: 0; margin-top: 2px; }
+.hbdr-upgrade-notice > div { flex: 1; min-width: 0; }
+.hbdr-upgrade-notice strong { font-size: 12px; font-weight: 600; }
+.hbdr-upgrade-notice p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--hc-text-2); overflow-wrap: anywhere; }
+.hbdr-upgrade-notice details { margin-top: 7px; font-size: 11px; }
+.hbdr-upgrade-notice details summary { cursor: pointer; }
+.hbdr-upgrade-link { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: transparent; color: var(--hc-accent); cursor: pointer; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.hbdr-upgrade-section-head { padding: 10px 16px; border-bottom: 1px solid var(--hc-border); }
+.hbdr-upgrade-section-head svg { color: var(--hc-text-3); flex-shrink: 0; }
+.hbdr-upgrade-page .hbdr-upgrade-section-head h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--hc-text); }
+.hbdr-upgrade-count { display: grid; place-items: center; min-width: 19px; height: 18px; border: 1px solid var(--hc-border); border-radius: 4px; background: var(--hc-sunken); font-size: 10px; color: var(--hc-text-3); }
+.hbdr-upgrade-transition { gap: 8px; font-size: 11.5px; color: var(--hc-text-2); }
+.hbdr-upgrade-transition strong { font-weight: 500; color: var(--hc-text); }
+.hbdr-upgrade-transition svg { flex-shrink: 0; color: var(--hc-text-3); }
+.hbdr-upgrade-progress-body { padding: 20px; }
+.hbdr-upgrade-stage { display: flex; align-items: center; justify-content: space-between; gap: 15px; font-size: 12px; color: var(--hc-text); }
+.hbdr-upgrade-stage strong { font-weight: 500; }
+.hbdr-upgrade-stage > span { font-family: 'IBM Plex Mono', ui-monospace, monospace; color: var(--hc-accent); }
+.hbdr-upgrade-track { height: 5px; margin-top: 12px; overflow: hidden; border-radius: 4px; background: var(--hc-sunken); }
+.hbdr-upgrade-track > span { display: block; height: 100%; border-radius: inherit; background: var(--hc-accent); transition: width .25s ease; }
+.hbdr-upgrade-progress-body > p { margin: 10px 0 0; color: var(--hc-text-3); font-size: 11.5px; }
+.hbdr-upgrade-component-toggle { width: 100%; padding: 10px 16px; border: 0; background: var(--hc-surface); color: var(--hc-text-2); cursor: pointer; text-align: left; }
+.hbdr-upgrade-component-toggle strong { font-size: 12px; font-weight: 500; }
+.hbdr-upgrade-component-toggle small { color: var(--hc-text-3); font-size: 11px; }
+.hbdr-upgrade-component-toggle > svg { transition: transform .15s; }
+.hbdr-upgrade-component-toggle > svg.is-open { transform: rotate(180deg); }
+.hbdr-upgrade-component-help { margin: 0; padding: 9px 16px; border-top: 1px solid var(--hc-border); background: var(--hc-sunken); font-size: 11.5px; color: var(--hc-text-3); }
+.hbdr-upgrade-component { border-top: 1px solid var(--hc-border); }
+.hbdr-upgrade-component > summary { display: flex; align-items: center; gap: 8px; padding: 9px 16px; list-style: none; cursor: pointer; color: var(--hc-text-2); font-size: 11.5px; }
+.hbdr-upgrade-component > summary::-webkit-details-marker { display: none; }
+.hbdr-upgrade-component > summary > svg { color: var(--hc-text-3); flex-shrink: 0; }
+.hbdr-upgrade-component[open] > summary > svg { transform: rotate(90deg); }
+.hbdr-upgrade-component > summary > strong { margin-left: auto; max-width: 55%; overflow-wrap: anywhere; font-weight: 400; color: var(--hc-text); font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 10.5px; }
+.hbdr-upgrade-component > div { display: grid; grid-template-columns: 45px minmax(0,1fr); gap: 8px 12px; padding: 0 20px 14px 40px; color: var(--hc-text-3); font-size: 10.5px; }
+.hbdr-upgrade-component code, .hbdr-upgrade-detail code { overflow-wrap: anywhere; color: var(--hc-text-2); font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 10.5px; }
+.hbdr-upgrade-empty { display: grid; justify-items: start; gap: 10px; padding: 18px 20px; font-size: 12px; color: var(--hc-text-3); }
+.hbdr-upgrade-notes > summary { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; list-style: none; cursor: pointer; color: var(--hc-text-2); font-size: 12px; }
+.hbdr-upgrade-notes > p { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 20px 18px; font-size: 12px; color: var(--hc-text-2); }
+.hbdr-upgrade-detail { display: grid; justify-items: start; gap: 20px; padding: 20px; }
+.hbdr-upgrade-detail dl { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 16px; width: 100%; font-size: 12px; }
+.hbdr-upgrade-detail dt { color: var(--hc-text-3); }
+.hbdr-upgrade-detail dd { margin: 0; overflow-wrap: anywhere; color: var(--hc-text); }
+.hbdr-upgrade-page button:focus-visible, .hbdr-upgrade-page summary:focus-visible { outline: 2px solid var(--hc-accent); outline-offset: 3px; }
+.hbdr-upgrade-update-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; color: var(--hc-text-2); }
+@media (max-width: 760px) {
+  .hbdr-upgrade-overview-top { padding: 12px 14px 0; gap: 10px; flex-wrap: wrap; }
+  .hbdr-upgrade-version-row { gap: 14px; padding: 12px 14px; flex-wrap: wrap; }
+  .hbdr-upgrade-page .hbdr-upgrade-version > strong { font-size: 20px; }
+  .hbdr-upgrade-version { flex-basis: 38%; }
+  .hbdr-upgrade-primary { margin-left: auto; }
+  .hbdr-upgrade-check-line { padding: 8px 14px; gap: 8px; }
+  .hbdr-upgrade-section-head { flex-wrap: wrap; gap: 10px; }
+  .hbdr-upgrade-component-toggle > span { flex-wrap: wrap; gap: 6px; }
+  .hbdr-upgrade-notice { flex-wrap: wrap; }
+}
+
+/* Compact platform version overview and current-release component table. */
+.hbdr-upgrade-page .hbdr-upgrade-overview-top { padding: 18px 20px; gap: 20px; flex-wrap: wrap; }
+.hbdr-upgrade-page .hbdr-upgrade-product-icon { width: 36px; height: 36px; }
+.hbdr-upgrade-installed { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
+.hbdr-upgrade-installed > strong { font: 500 19px/1.2 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: -.5px; color: var(--hc-text); }
+.hbdr-upgrade-installed > span { font-size: 10px; color: var(--hc-text-3); padding: 2px 6px; border: 1px solid var(--hc-border); border-radius: 4px; background: var(--hc-sunken); }
+.hbdr-upgrade-version-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-left: auto; }
+.hbdr-upgrade-latest-tag { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--hc-accent) 14%, var(--hc-border)); border-radius: 5px; color: var(--hc-accent); background: color-mix(in srgb, var(--hc-accent) 5%, var(--hc-surface)); font: 11px 'IBM Plex Mono', ui-monospace, monospace; }
+.hbdr-upgrade-latest-tag.is-warning { color: var(--hc-warn); border-color: color-mix(in srgb, var(--hc-warn) 25%, var(--hc-border)); background: color-mix(in srgb, var(--hc-warn) 5%, var(--hc-surface)); }
+.hbdr-upgrade-known-version { font: 11px 'IBM Plex Mono', ui-monospace, monospace; color: var(--hc-text-3); }
+#root .premium-app .hbdr-upgrade-page button.hbdr-upgrade-link { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0; border: 0 !important; box-shadow: none !important; background: transparent !important; color: var(--hc-accent) !important; font-size: 11.5px; }
+#root .premium-app .hbdr-upgrade-page button.hbdr-upgrade-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.hbdr-upgrade-component-release { color: var(--hc-text-3); font-size: 10.5px; }
+.hbdr-upgrade-component-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+#root .premium-app .hbdr-upgrade-component-table th { width: 50%; height: 31px; padding: 0 16px; text-align: left; font-size: 10.5px !important; font-weight: 600 !important; letter-spacing: .07em; text-transform: uppercase; color: var(--hc-text-3) !important; background: var(--hc-sunken) !important; border-bottom: 1px solid var(--hc-border); }
+#root .premium-app .hbdr-upgrade-component-table td { height: 35px; padding: 7px 16px; font-size: 11.5px; font-weight: 400; color: var(--hc-text-2); border-bottom: 1px solid var(--hc-border); overflow-wrap: anywhere; }
+#root .premium-app .hbdr-upgrade-component-table td:first-child { font-size: 12.5px; font-weight: 600; color: var(--hc-text); }
+#root .premium-app .hbdr-upgrade-component-table td:nth-child(2) { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; }
+.hbdr-upgrade-openshift > summary { display: flex; align-items: center; gap: 7px; padding: 10px 16px; color: var(--hc-text-3); font-size: 11px; list-style: none; cursor: pointer; }
+.hbdr-upgrade-openshift > summary::-webkit-details-marker { display: none; }
+.hbdr-upgrade-openshift:not([open]) > summary > svg { transform: rotate(-90deg); }
+.hbdr-upgrade-components .hbdr-upgrade-component-help { background: var(--hc-surface); font-size: 10.5px; }
+@media (max-width: 760px) {
+  .hbdr-upgrade-page .hbdr-upgrade-overview-top { padding: 14px; }
+  .hbdr-upgrade-version-actions { gap: 12px; margin-left: 0; }
+}
