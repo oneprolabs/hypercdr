@@ -175,19 +175,16 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
             >{{ action.label }}</a>
           </div>
         </div>
-        <div class="install-panel">
-          <div class="install-card">
-            <div>
-              <b>{{ copy.openSource.install.badge }}</b>
-              <span>{{ copy.openSource.install.note }}</span>
-              <button type="button" data-copy-command @click="copyInstallCommand">
-                {{ copied ? copy.openSource.install.copied : copy.openSource.install.copy }}
-              </button>
-            </div>
-            <code data-install-command>{{ copy.openSource.install.command }}</code>
+        <div class="install-card">
+          <div>
+            <b>{{ copy.openSource.install.badge }}</b>
+            <span>{{ copy.openSource.install.note }}</span>
+            <button type="button" data-copy-command @click="copyInstallCommand">
+              {{ copied ? copy.openSource.install.copied : copy.openSource.install.copy }}
+            </button>
           </div>
+          <code data-install-command>{{ copy.openSource.install.command }}</code>
         </div>
-        <p class="install-guidance">{{ copy.openSource.install.guidance }}</p>
       </section>
 
       <!-- 联系我们 -->

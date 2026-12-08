@@ -95,7 +95,6 @@ export interface HomeCopy {
       copied: string
       command: string
       clipboardCommand: string
-      guidance: string
     }
   }
   contact: {
@@ -262,7 +261,6 @@ const zh: HomeCopy = {
       copied: '已复制',
       command: INSTALL_COMMAND_ZH,
       clipboardCommand: INSTALL_CMD_TAIL,
-      guidance: '请将 your-host 替换为浏览器和集群可访问的服务器 IP 或域名；服务器需安装 Docker，并可访问 GitHub。',
     },
   },
   contact: {
@@ -454,7 +452,6 @@ const en: HomeCopy = {
       copied: 'Copied',
       command: INSTALL_COMMAND_EN,
       clipboardCommand: INSTALL_CMD_TAIL,
-      guidance: 'Replace your-host with a server IP or domain reachable by browsers and clusters; Docker and GitHub access are required.',
     },
   },
   contact: {

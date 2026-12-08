@@ -496,8 +496,7 @@ html:has(.hcdr-home) {
 .install-section {
   display:grid;
   grid-template-columns:1fr 1fr;
-  column-gap:70px;
-  row-gap:12px;
+  gap:70px;
   background:#f4f6fb;
   max-width:none;
   padding-left:max(32px,calc((100vw - 1176px)/2));
@@ -537,15 +536,6 @@ html:has(.hcdr-home) {
   font:12px/1.7 'DM Mono';
   white-space:pre-wrap;
   color:#334155
-}
-.install-panel { min-width:0; display:flex; }
-.install-panel .install-card { width:100%; min-height:220px; }
-.install-section > .install-guidance {
-  grid-column:1 / -1;
-  margin:0;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.7;
 }
 .contact-grid {
   display:grid;
@@ -783,12 +773,10 @@ html:has(.hcdr-home) {
   }
   .install-section {
     grid-template-columns:1fr;
-    row-gap:12px;
+    gap:30px;
     padding-left:20px;
     padding-right:20px
   }
-  .install-panel .install-card { min-height:0; }
-  .install-section > div:first-child { margin-bottom:18px; }
   .site-footer {
     grid-template-columns:1fr 1fr;
     padding-left:20px;
