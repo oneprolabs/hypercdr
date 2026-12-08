@@ -262,7 +262,7 @@ const zh: HomeCopy = {
       copied: '已复制',
       command: INSTALL_COMMAND_ZH,
       clipboardCommand: INSTALL_CMD_TAIL,
-      guidance: '安装前须知：请将 your-host 替换为部署中控平台服务器的真实 IP 地址或域名。该地址必须能被浏览器及待注册的集群访问。安装服务器需已安装 Docker，并能访问 GitHub 下载文件。',
+      guidance: '请将 your-host 替换为浏览器和集群可访问的服务器 IP 或域名；服务器需安装 Docker，并可访问 GitHub。',
     },
   },
   contact: {
@@ -454,7 +454,7 @@ const en: HomeCopy = {
       copied: 'Copied',
       command: INSTALL_COMMAND_EN,
       clipboardCommand: INSTALL_CMD_TAIL,
-      guidance: 'Before installation: replace your-host with the real IP address or domain name of your control-plane server. Both your browser and the clusters you register must be able to reach this address. The installation server must have Docker installed and be able to download files from GitHub.',
+      guidance: 'Replace your-host with a server IP or domain reachable by browsers and clusters; Docker and GitHub access are required.',
     },
   },
   contact: {
