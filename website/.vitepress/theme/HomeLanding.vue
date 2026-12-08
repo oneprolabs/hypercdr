@@ -15,7 +15,7 @@ const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
 async function copyInstallCommand() {
-  const command = copy.value.openSource.install.command
+  const command = copy.value.openSource.install.clipboardCommand
   try {
     await navigator.clipboard.writeText(command)
   } catch {
@@ -184,6 +184,7 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
             </button>
           </div>
           <code data-install-command>{{ copy.openSource.install.command }}</code>
+          <p class="install-guidance">{{ copy.openSource.install.guidance }}</p>
         </div>
       </section>
 

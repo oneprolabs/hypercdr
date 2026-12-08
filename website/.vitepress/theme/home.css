@@ -537,6 +537,13 @@ html:has(.hcdr-home) {
   white-space:pre-wrap;
   color:#334155
 }
+.install-card .install-guidance {
+  margin:0;
+  padding:0 22px 20px;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.7;
+}
 .contact-grid {
   display:grid;
   grid-template-columns:1fr 1fr;

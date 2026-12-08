@@ -94,6 +94,8 @@ export interface HomeCopy {
       copy: string
       copied: string
       command: string
+      clipboardCommand: string
+      guidance: string
     }
   }
   contact: {
@@ -259,6 +261,8 @@ const zh: HomeCopy = {
       copy: '复制命令',
       copied: '已复制',
       command: INSTALL_COMMAND_ZH,
+      clipboardCommand: INSTALL_CMD_TAIL,
+      guidance: '执行前，请将 your-host 替换为部署中控平台服务器的真实 IP 地址或域名。该地址必须能被浏览器及待注册的集群访问。安装服务器需已安装 Docker，并能访问 GitHub 下载文件。',
     },
   },
   contact: {
@@ -449,6 +453,8 @@ const en: HomeCopy = {
       copy: 'Copy command',
       copied: 'Copied',
       command: INSTALL_COMMAND_EN,
+      clipboardCommand: INSTALL_CMD_TAIL,
+      guidance: 'Before running, replace your-host with the real IP address or domain name of your control-plane server. Both your browser and the clusters you register must be able to reach this address. The installation server must have Docker installed and be able to download files from GitHub.',
     },
   },
   contact: {
