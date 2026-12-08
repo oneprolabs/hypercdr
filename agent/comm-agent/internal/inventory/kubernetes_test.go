@@ -62,7 +62,7 @@ func TestKubernetesCollectorCollectsNamespaceApplications(t *testing.T) {
 	if report.Cluster.Name != "prod-a" || report.Cluster.KubeVersion != "v1.30.1" {
 		t.Fatalf("unexpected cluster summary: %#v", report.Cluster)
 	}
-	if report.Cluster.NodeCount != 2 || report.Cluster.NamespaceCount != 2 {
+	if report.Cluster.NodeCount != 1 || report.Cluster.NamespaceCount != 2 {
 		t.Fatalf("unexpected cluster counts: %#v", report.Cluster)
 	}
 	if len(report.Nodes) != 2 {
@@ -103,4 +103,18 @@ type fakeClusterReader struct {
 
 func (r fakeClusterReader) ReadCluster(ctx context.Context) (kube.ClusterState, error) {
 	return r.state, nil
+}
+
+func TestWorkerNodeCountIgnoresSchedulingState(t *testing.T) {
+	for _, unschedulable := range []bool{false, true} {
+		nodes := []kube.Node{
+			{Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""}, Unschedulable: unschedulable},
+			{Labels: map[string]string{"node-role.kubernetes.io/master": ""}, Unschedulable: unschedulable},
+			{Labels: map[string]string{"node-role.kubernetes.io/control-plane": "", "node-role.kubernetes.io/worker": ""}, Unschedulable: unschedulable},
+			{Unschedulable: unschedulable, Ready: false},
+		}
+		if got := billableNodeCount(nodes); got != 2 {
+			t.Fatalf("unschedulable=%v: got %d, want 2", unschedulable, got)
+		}
+	}
 }

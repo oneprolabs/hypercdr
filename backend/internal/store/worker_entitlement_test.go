@@ -25,19 +25,19 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC()
-	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=2 where tenant_id=$1`, owner.TenantID); err != nil {
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=case when id=(select id from clusters where tenant_id=$1 limit 1) then 1 else 0 end where tenant_id=$1`, owner.TenantID); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
-	if err != nil || usage.MaxWorkerNodes != 5 || usage.WorkerNodesOverLimit || usage.WorkerNodes != 4 {
-		t.Fatalf("four nodes should be free: %+v %v", usage, err)
+	if err != nil || usage.MaxWorkerNodes != 2 || usage.WorkerNodesOverLimit || usage.WorkerNodes != 1 {
+		t.Fatalf("one node should be free: %+v %v", usage, err)
 	}
-	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=3 where id=(select id from clusters where tenant_id=$1 limit 1)`, owner.TenantID); err != nil {
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=1 where tenant_id=$1`, owner.TenantID); err != nil {
 		t.Fatal(err)
 	}
 	usage, err = ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
-	if err != nil || usage.WorkerNodes != 5 || usage.WorkerNodesOverLimit {
-		t.Fatalf("five-node free boundary: %+v %v", usage, err)
+	if err != nil || usage.WorkerNodes != 2 || usage.WorkerNodesOverLimit {
+		t.Fatalf("two-node free boundary: %+v %v", usage, err)
 	}
 	if _, err := repo.db.ExecContext(ctx, `update tenant_worker_entitlement_state set overage_started_at=$2 where tenant_id=$1`, owner.TenantID, now.Add(-31*24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -49,11 +49,18 @@ func TestWorkerEntitlementGraceAndUnlimited(t *testing.T) {
 	defer boundary.Rollback()
 	for _, taskType := range []string{"backup", "drill", "restore", "takeover", "failback"} {
 		if err := CheckWorkerTaskAdmission(ctx, boundary, owner.TenantID, taskType, now); err != nil {
-			t.Fatalf("five-node Free admission denied: %s %v", taskType, err)
+			t.Fatalf("two-node Free admission denied: %s %v", taskType, err)
 		}
 	}
 	if err := boundary.Commit(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=2 where id=(select id from clusters where tenant_id=$1 limit 1)`, owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	usage, err = ReadTenantLicenseUsage(ctx, repo.db, owner.TenantID)
+	if err != nil || usage.WorkerNodes != 3 || !usage.WorkerNodesOverLimit {
+		t.Fatalf("three nodes must exceed Free quota: %+v %v", usage, err)
 	}
 	if _, err := repo.db.ExecContext(ctx, `update clusters set node_count=3 where tenant_id=$1`, owner.TenantID); err != nil {
 		t.Fatal(err)

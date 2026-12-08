@@ -15,11 +15,11 @@ export function TaskOperationTable({ mode, rows, selected, results, submitting, 
       <tbody>{rows.map(row => {
         const result = results[row.id];
         const outcome = result ? operationOutcome(mode, result) : undefined;
-        const error = outcome?.retryable ? result?.operationTask?.errorMessage || result?.message : '';
+        const error = outcome?.retryable || outcome?.tone === 'warning' ? result?.operationTask?.errorMessage || result?.message : '';
         return <tr key={row.id}>
           <td>{started ? result && <span className="hbdr-operation-mark" aria-label="Included in this operation">✓</span> : <input type="checkbox" aria-label={`Select ${row.name} ${row.cluster}`} checked={selected.includes(row.id)} disabled={submitting || row.blocked} onChange={event => onSelect(row.id, event.target.checked)} />}</td>
           <td><strong title={row.name}>{row.name}</strong>{row.detail && <span title={row.detail}>{row.detail}</span>}<time title={formatDateTime(row.time)}>{formatDateTime(row.time)}</time>
-            {error && <details className="hbdr-operation-error"><summary>{outcome?.label} · View details</summary><p>{error}</p></details>}
+            {error && <details className={`hbdr-operation-error${outcome?.tone === 'warning' ? ' is-warning' : ''}`}><summary>{outcome?.label} · View details</summary><p>{error}</p></details>}
           </td>
           <td title={row.cluster}>{row.cluster}</td>
           <td><span className={`hbdr-operation-status is-${outcome?.tone || 'neutral'}`} role="status">{outcome?.label || (started && !result ? 'Not selected' : row.status)}</span>

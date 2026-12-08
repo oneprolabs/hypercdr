@@ -184,7 +184,7 @@ func billableNodeCount(nodes []kube.Node) int {
 	count := 0
 	for _, node := range nodes {
 		role := nodeRole(node.Labels)
-		if role == "control-plane" && node.Unschedulable {
+		if !protocol.IsWorkerNodeRole(role) {
 			continue
 		}
 		count++

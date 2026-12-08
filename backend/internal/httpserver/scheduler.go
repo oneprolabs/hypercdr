@@ -89,6 +89,19 @@ func (r *Router) reconcileAbandonedMaintenanceTasks(now time.Time) {
 		return
 	}
 	for _, task := range tasks {
+		if task.Type == "protection-cleanup" && stringPayload(task.Payload, "cleanupMode") == "drill" && isActiveTaskStatus(task.Status) {
+			missing, err := r.drillCleanupTargetMissing(task)
+			if err != nil {
+				r.logger.Warn("failed to verify drill cleanup target", "task_id", task.ID, "error", err)
+				continue
+			}
+			if missing {
+				if _, err := r.completeMissingDrillCleanup(task); err != nil {
+					r.logger.Warn("failed to complete orphaned drill cleanup", "task_id", task.ID, "error", err)
+				}
+				continue
+			}
+		}
 		if !maintenanceTaskTimedOut(task, now) {
 			continue
 		}
@@ -189,6 +202,9 @@ func (r *Router) reconcileProtectionCleanupPlans(now time.Time) {
 				continue
 			}
 			mode := firstNonEmptyString(stringPayload(task.Payload, "cleanupMode"), "source")
+			if mode != "source" && mode != "target" {
+				continue
+			}
 			if previous, exists := latest[mode]; !exists || task.CreatedAt.After(previous.CreatedAt) {
 				latest[mode] = task
 			}

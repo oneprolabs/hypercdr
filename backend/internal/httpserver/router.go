@@ -383,9 +383,7 @@ func requiresSystemAdmin(req *http.Request) bool {
 	if p == "/api/v1/community-migrations" || p == "/api/v1/community-migrations/authorizations" {
 		return true
 	}
-	if p == "/api/v1/support-bundles" || strings.HasPrefix(p, "/api/v1/support-bundles/") {
-		return true
-	}
+
 	if strings.HasPrefix(p, "/api/v1/tenants") {
 		return true
 	}

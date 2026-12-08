@@ -60,3 +60,50 @@ func TestInventoryFailurePreservesAgentConnection(t *testing.T) {
 		t.Fatal("subsequent inventory was not processed")
 	}
 }
+
+type workerCountInventoryStore struct {
+	store.Store
+	counts chan int
+}
+
+func (s *workerCountInventoryStore) ApplyInventory(input store.InventoryInput) (store.Cluster, bool, error) {
+	s.counts <- input.NodeCount
+	return store.Cluster{}, false, errors.New("stop after observing count")
+}
+func TestInventoryRecomputesWorkerUsage(t *testing.T) {
+	server, client := clusterContractSocket(t)
+	repo := &workerCountInventoryStore{counts: make(chan int, 1)}
+	router := &Router{store: repo, logger: slog.Default()}
+	done := make(chan struct{})
+	go func() { defer close(done); router.readAgentMessages(server, "cluster") }()
+	defer func() { client.Close(); <-done }()
+	for _, tc := range []struct {
+		full  bool
+		scope string
+		want  int
+	}{
+		{true, "", 2}, {false, "", 2}, {true, "summary", 2}, {false, "summary", 2}, {true, "capabilities", 99},
+	} {
+		err := client.WriteJSON(protocol.Message[protocol.InventoryReportPayload]{
+			Type: protocol.MessageAgentInventoryReport, ClusterID: "cluster",
+			Payload: protocol.InventoryReportPayload{Full: tc.full, Scope: tc.scope,
+				Cluster: protocol.ClusterSummary{NodeCount: 99},
+				Nodes: []protocol.NodeInventory{
+					{Role: "control-plane"}, {Role: "master", Unschedulable: true},
+					{Role: "control-plane,worker", Unschedulable: true}, {Role: "<none>", Status: "notReady"},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-repo.counts:
+			if got != tc.want {
+				t.Fatalf("full=%v scope=%q got=%d want=%d", tc.full, tc.scope, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("inventory not processed")
+		}
+	}
+}

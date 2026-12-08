@@ -42,6 +42,7 @@ import {
   type PolicyItem, type StorageRepo, type TagItem,
 } from '../recovery/types';
 import { isActiveTaskStatus, isCompletedTaskStatus, isFailedStatus, isSucceededStatus, taskHasWarning } from '../recovery/task-status';
+import { mergeTaskSnapshots } from '../recovery/submission-feedback';
 import { selectPointedPlanTask } from '../recovery/plan-task-selection';
 import { preferTaskSnapshot } from '../recovery/progress-snapshot';
 import { protectionCleanupBlockingTasks, forceAbortCandidates, forceAbortBlockedReason } from '../recovery/protection-cleanup-guard';
@@ -116,6 +117,7 @@ export default function ApplicationDrPage(props: {
   const [expandedPlanNamespaces, setExpandedPlanNamespaces] = useState<string[]>([]);
   const [submittedSyncTasks, setSubmittedSyncTasks] = useState<Record<string, ApiTask>>({});
   const [submittedRecoveryTasks, setSubmittedRecoveryTasks] = useState<Record<string, ApiTask>>({});
+  const [submittedTaskPointers, setSubmittedTaskPointers] = useState<Record<string, string | undefined>>({});
   const [syncSubmitting, setSyncSubmitting] = useState(false);
   const [stageMoving, setStageMoving] = useState(false);
   const stageMovingRef = useRef(false);
@@ -300,6 +302,10 @@ export default function ApplicationDrPage(props: {
     setDrSupportErrorDetail(null);
     setSyncTaskDetail(null);
     setSubmittedSyncTasks({});
+    setSubmittedRecoveryTasks({});
+    setSubmittedTaskPointers({});
+    setPlatformTasks([]);
+    setRefreshedDrTasks({});
     setSyncSubmitting(false);
     setRecoverySubmitting(false);
 	setCleaningPlanIds([]);
@@ -454,8 +460,13 @@ export default function ApplicationDrPage(props: {
         const result = await listTasks({ protectionPlanIds: runPlanKey.split('|'), latestPerPlanType: true, view: 'summary', types: ['backup', 'restore', 'drill', 'takeover', 'storage-sync', 'schedule-sync', 'protection-cleanup', 'retention-cleanup', 'task-abort'] });
         if (cancelled) return;
         const tasks = listItems(result);
-        setPlatformTasks(tasks);
-        if (tasks.some(task => isActiveTaskStatus(task.status))) timer = setTimeout(load, 2000);
+        setPlatformTasks(previous => mergeTaskSnapshots(previous.filter(item => tasks.some(task => task.id === item.id)), tasks));
+        const awaitingSubmission = [...Object.values(submittedSyncTasks), ...Object.values(submittedRecoveryTasks)].some(task => {
+          const plan = protectionPlans.find(item => item.id === task.protectionPlanId);
+          const pointer = task.type === 'backup' ? plan?.latestSyncTaskId : plan?.latestRecoveryTaskId;
+          return (!pointer || pointer === task.id || pointer === submittedTaskPointers[task.id]) && !tasks.some(item => item.id === task.id);
+        });
+        if (awaitingSubmission || tasks.some(task => isActiveTaskStatus(task.status))) timer = setTimeout(load, 2000);
       } catch {
         if (!cancelled) timer = setTimeout(load, 5000);
       }
@@ -595,7 +606,7 @@ export default function ApplicationDrPage(props: {
     const plan = protectionPlanForApp(app);
     const localTasks = Object.values(tasks);
     const platformPlanTasks = platformTasks.filter(task => allowedTypes.includes(task.type) && String(task.protectionPlanId || task.payload?.protectionPlanId || '').trim() === planId);
-    const candidates = [...platformPlanTasks, ...localTasks.filter(local => !platformPlanTasks.some(remote => remote.id === local.id))];
+    const candidates = mergeTaskSnapshots(localTasks, platformPlanTasks).map(task => preferTaskSnapshot(refreshedDrTasks[task.id], task));
     const matching = candidates
       .filter(task => {
         const taskPlanId = String(task?.protectionPlanId || task?.payload?.protectionPlanId || '').trim();
@@ -606,21 +617,16 @@ export default function ApplicationDrPage(props: {
       : allowedTypes.some(type => ['drill', 'restore', 'takeover'].includes(type))
         ? plan?.latestRecoveryTaskId
         : '';
-    const selected = selectPointedPlanTask(matching, latestTaskId);
+    const submitted = selectPointedPlanTask(Object.values(allowedTypes.includes('backup') ? submittedSyncTasks : submittedRecoveryTasks)
+      .filter(task => allowedTypes.includes(task.type) && String(task.protectionPlanId || task.payload?.protectionPlanId || '').trim() === planId));
+    const submission = submitted && Object.hasOwn(submittedTaskPointers, submitted.id)
+      ? { id: submitted.id, previousTaskId: submittedTaskPointers[submitted.id] } : undefined;
+    const selected = selectPointedPlanTask(matching, latestTaskId, submission);
     return selected ? preferTaskSnapshot(refreshedDrTasks[selected.id], selected) : undefined;
   };
   const recoveryTaskForUnit = (app: AppItem) => taskForUnit(recoveryTasks, app, ['restore', 'drill', 'takeover']);
-  useEffect(() => {
-    const confirmedTaskIds = new Set(platformTasks.map(task => task.id));
-    setSubmittedSyncTasks(prev => {
-      const next = Object.fromEntries(Object.entries(prev).filter(([, task]) => !confirmedTaskIds.has(task.id)));
-      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
-    });
-    setSubmittedRecoveryTasks(prev => {
-      const next = Object.fromEntries(Object.entries(prev).filter(([, task]) => !confirmedTaskIds.has(task.id)));
-      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
-    });
-  }, [platformTasks]);
+  // Keep the accepted task as an anchor until another operation replaces it.
+  // Seeing it in a task poll does not mean the plan pointer has caught up yet.
   const normalizedQuery = query.trim().toLowerCase();
   const queryValueForApp = (app: AppItem, field: string) => {
     const profile = profileOf(app);
@@ -1803,6 +1809,8 @@ export default function ApplicationDrPage(props: {
       throw new Error(clusterCompatibilityMessage(sourceCluster?.clusterType));
     }
     const action = restoreAction;
+    const submissionClusterId = currentClusterId;
+    const previousRecoveryTaskId = protectionPlanForApp(action.app)?.latestRecoveryTaskId;
     const submittedMessage = `${action.mode === 'drill' ? 'Drill' : 'Takeover'} job submitted: ${action.config.targetCluster} / ${targetNamespace} / ${point?.time || 'selected recovery point'}`;
     setRecoverySubmitting(true);
     try {
@@ -1837,6 +1845,7 @@ export default function ApplicationDrPage(props: {
           contentCatalogLoaded: action.config.contentCatalogLoaded,
           persistentDataExpected: action.config.persistentDataExpected,
       });
+      if (currentClusterIdRef.current !== submissionClusterId) return;
       // Keep the just-created task visible before the next platform refresh.
       // Store it under every member namespace; selection later still filters by
       // the exact protection plan id and stable creation time.
@@ -1844,6 +1853,7 @@ export default function ApplicationDrPage(props: {
         ...createdTask,
         protectionPlanId: createdTask.protectionPlanId || livePoint.protectionPlanId || action.app.protectionPlanId,
       };
+      setSubmittedTaskPointers(previous => ({ ...previous, [immediateTask.id]: previousRecoveryTaskId }));
       setLiveRecoveryTasks(prev => {
         const next = { ...prev };
         unitMembers(action.app).forEach(member => { next[member.name] = immediateTask; });
@@ -1896,7 +1906,7 @@ export default function ApplicationDrPage(props: {
     // snapshot is being refreshed.  During that short window the refreshed
     // row can temporarily omit protectionPlanId, so taskForUnit cannot match
     // it even though the sync request has already been accepted by the API.
-    const task = submittedSyncTasks[app.name] || taskForUnit(syncTasks, app);
+    const task = taskForUnit(syncTasks, app) || submittedSyncTasks[app.name];
     const sourceClusterId = unitMembers(app).map(member => member.clusterId).find(Boolean) || app.clusterId || currentClusterId;
     const sourceCluster = clusters.find(cluster => cluster.id === sourceClusterId) || currentCluster || clusters[0] || null;
     const sourceClusterOffline = Boolean(sourceCluster && sourceCluster.connectionStatus !== 'online');
@@ -2152,9 +2162,11 @@ export default function ApplicationDrPage(props: {
     syncSubmittingRef.current = true;
     setSyncSubmitting(true);
     try {
-      const responses = await Promise.all(selectedRunRows.map(app => {
+      const submissionClusterId = currentClusterId;
+      const previousSyncTaskIds = selectedRunRows.map(app => protectionPlanForApp(app)?.latestSyncTaskId);
+      const responses = await Promise.all(selectedRunRows.map(async (app, index) => {
         const plan = protectionPlanForApp(app);
-        return createBackupTask({
+        const response = await createBackupTask({
           clusterId: plan?.sourceClusterId || app.clusterId || currentClusterId,
           appId: app.isMergedPlan ? '' : app.apiId || '',
           protectionPlanId: app.protectionPlanId || '',
@@ -2162,34 +2174,18 @@ export default function ApplicationDrPage(props: {
           sourceNamespaces: app.isMergedPlan ? unitNamespaces(app) : undefined,
           trigger: 'manual',
         });
+        if (currentClusterIdRef.current !== submissionClusterId) return response;
+        const task = 'task' in response ? response.task : response;
+        if (task?.id) {
+          const acceptedTask = { ...task, protectionPlanId: task.protectionPlanId || app.protectionPlanId };
+          const keys = [app.name, ...unitMembers(app).map(member => member.name)];
+          setSubmittedTaskPointers(previous => ({ ...previous, [task.id]: previousSyncTaskIds[index] }));
+          setLiveAppTasks(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, acceptedTask])) }));
+          setSubmittedSyncTasks(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, acceptedTask])) }));
+        }
+        return response;
       }));
       syncWarning = responses.map(response => 'warning' in response ? response.warning : '').find(Boolean) || '';
-      setSyncTasks(prev => {
-        const next = { ...prev };
-        selectedRunRows.forEach((app, index) => {
-          const response = responses[index];
-          const task = 'task' in response ? response.task : response;
-          if (task?.id) {
-            next[app.name] = task;
-            unitMembers(app).forEach(member => {
-              next[member.name] = task;
-            });
-          }
-        });
-        return next;
-      });
-      setSubmittedSyncTasks(prev => {
-        const next = { ...prev };
-        selectedRunRows.forEach((app, index) => {
-          const response = responses[index];
-          const task = 'task' in response ? response.task : response;
-          if (!task?.id) return;
-          [app.name, ...unitMembers(app).map(member => member.name)].forEach(key => {
-            next[key] = task;
-          });
-        });
-        return next;
-      });
     } catch (error) {
       toast('Failed to submit sync job: ' + (error instanceof Error ? error.message : 'unknown error'));
       return;
@@ -2202,7 +2198,7 @@ export default function ApplicationDrPage(props: {
       void refreshPlatformData();
     }, 1300);
     setSelectedRunApps(selectedRunApps);
-    toast(syncWarning || 'Sync job started');
+    toast(syncWarning || 'Sync task submitted');
   };
   const forceAbort = async (retry = false) => {
     const targets = retry ? displayedAbortTasks.filter(task => abortResults[task.id] && operationOutcome('abort', abortResults[task.id]).retryable) : selectedAbortTasks;
@@ -2674,7 +2670,7 @@ export default function ApplicationDrPage(props: {
     } else if (activating) {
       toast('DR configuration saved. Protection plan activation is in progress.');
     } else {
-      toast(protectWizardMode === 'modify' ? 'DR configuration updated' : 'DR protection enabled');
+      toast(protectWizardMode === 'modify' ? 'DR configuration updated' : 'DR configuration saved');
     }
     protectSubmittingRef.current = false;
     setProtectSubmitting(false);

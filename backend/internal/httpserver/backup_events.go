@@ -1350,6 +1350,9 @@ func (r *Router) protectionCleanupTasksComplete(plan store.ProtectionPlan, clean
 		if mode == "" {
 			mode = "source"
 		}
+		if mode != "source" && mode != "target" {
+			continue
+		}
 		if cleanupRunID == "" {
 			candidate := item
 			if mode == "target" {

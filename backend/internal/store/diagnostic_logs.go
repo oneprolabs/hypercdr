@@ -2,6 +2,7 @@ package store
 
 import "strings"
 import "time"
+import "regexp"
 
 func normalizeDiagnosticLevel(level string) string {
 	switch strings.ToLower(strings.TrimSpace(level)) {
@@ -27,6 +28,10 @@ func redactDiagnosticDetails(value map[string]any) map[string]any {
 		switch nested := item.(type) {
 		case map[string]any:
 			result[key] = redactDiagnosticDetails(nested)
+		case []any:
+			result[key] = redactDiagnosticArray(nested)
+		case string:
+			result[key] = redactDiagnosticText(nested)
 		default:
 			result[key] = item
 		}
@@ -52,7 +57,7 @@ func diagnosticLogFromInput(input DiagnosticLogInput, now time.Time) DiagnosticL
 	if eventAt.IsZero() {
 		eventAt = now
 	}
-	return DiagnosticLog{ID: newID(), TenantID: input.TenantID, Scope: scope, Level: normalizeDiagnosticLevel(input.Level), Component: strings.TrimSpace(input.Component), Operation: strings.TrimSpace(input.Operation), Message: strings.TrimSpace(input.Message), ClusterID: input.ClusterID, TaskID: input.TaskID, CommandID: input.CommandID, RequestID: input.RequestID, ErrorCode: input.ErrorCode, Status: input.Status, DurationMS: input.DurationMS, Details: redactDiagnosticDetails(input.Details), EventAt: eventAt.UTC(), CreatedAt: now, Fingerprint: strings.TrimSpace(input.Fingerprint)}
+	return DiagnosticLog{ID: newID(), TenantID: input.TenantID, Scope: scope, Level: normalizeDiagnosticLevel(input.Level), Component: strings.TrimSpace(input.Component), Operation: strings.TrimSpace(input.Operation), Message: redactDiagnosticText(strings.TrimSpace(input.Message)), ClusterID: input.ClusterID, TaskID: input.TaskID, CommandID: input.CommandID, RequestID: input.RequestID, ErrorCode: input.ErrorCode, Status: input.Status, DurationMS: input.DurationMS, Details: redactDiagnosticDetails(input.Details), EventAt: eventAt.UTC(), CreatedAt: now, Fingerprint: strings.TrimSpace(input.Fingerprint)}
 }
 
 func diagnosticLogMatches(item DiagnosticLog, f DiagnosticLogFilter) bool {
@@ -87,4 +92,32 @@ func paginateDiagnosticLogs(items []DiagnosticLog, f DiagnosticLogFilter) []Diag
 		end = len(items)
 	}
 	return items[offset:end]
+}
+
+func redactDiagnosticArray(values []any) []any {
+	result := make([]any, len(values))
+	for i, v := range values {
+		switch x := v.(type) {
+		case map[string]any:
+			result[i] = redactDiagnosticDetails(x)
+		case []any:
+			result[i] = redactDiagnosticArray(x)
+		case string:
+			result[i] = redactDiagnosticText(x)
+		default:
+			result[i] = v
+		}
+	}
+	return result
+}
+
+var diagnosticSecretAssignment = regexp.MustCompile(`(?i)(password|passwd|token|secret(?:key)?|access[_-]?key|authorization|credential)\s*[:=]\s*[^\s,;]+`)
+var diagnosticBearer = regexp.MustCompile(`(?i)Bearer\s+[a-z0-9._~+/-]+=*`)
+
+var diagnosticJSONSecret = regexp.MustCompile(`(?i)("[^"\n]*(?:password|passwd|token|secret|access[_-]?key|credential|authorization|kubeconfig)[^"\n]*"\s*:\s*)"(?:\\.|[^"\\])*"`)
+
+func redactDiagnosticText(s string) string {
+	s = diagnosticJSONSecret.ReplaceAllString(s, `${1}"[REDACTED]"`)
+
+	return diagnosticBearer.ReplaceAllString(diagnosticSecretAssignment.ReplaceAllString(s, "$1=[REDACTED]"), "Bearer [REDACTED]")
 }

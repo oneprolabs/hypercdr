@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,16 @@ func TestSubscriptionChangePortal(t *testing.T) {
 	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "quantity", "quantity": 4}, principal(owner))
 	if response.Code != 200 || provider.values.Get("flow_data[subscription_update_confirm][items][0][quantity]") != "4" || provider.configuration.Get("features[subscription_update][schedule_at_period_end][conditions][0][type]") != "decreasing_item_amount" {
 		t.Fatalf("scheduled reduction: %d %s %v", response.Code, response.Body.String(), provider.configuration)
+	}
+	if _, err := service.db.Exec(`insert into clusters(id,tenant_id,name,node_count) values($1,$2,'quota-boundary',3)`, store.NewPublicID(), owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "cancel"}, principal(owner))
+	if response.Code != 409 || !strings.Contains(response.Body.String(), "at most 2 worker nodes") {
+		t.Fatalf("three-node downgrade accepted: %d %s", response.Code, response.Body.String())
+	}
+	if _, err := service.db.Exec(`update clusters set node_count=2 where tenant_id=$1`, owner.TenantID); err != nil {
+		t.Fatal(err)
 	}
 	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "cancel"}, principal(owner))
 	if response.Code != 200 || provider.values.Get("flow_data[type]") != "subscription_cancel" || provider.configuration.Get("features[subscription_cancel][mode]") != "at_period_end" {

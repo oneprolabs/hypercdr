@@ -2,10 +2,15 @@ package httpserver
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"hypercdr-platform/platform/backend/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type auditResponseWriter struct {
@@ -149,24 +154,208 @@ func validAuditUUID(value string) string {
 	return ""
 }
 
-func (r *Router) listAuditLogs(w http.ResponseWriter, req *http.Request) {
-	limit, _ := strconv.Atoi(req.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
-	if limit <= 0 || limit > 500 {
-		limit = 100
+func tenantManagementAuditActions() []string {
+	return []string{"Change Password", "Create User", "Update User", "Delete User", "Reset User Password", "Sign Out", "Update Profile", "Update Appearance", "Update Organization", "Update Role", "Create Role", "Delete Role", "Update Billing Configuration"}
+}
+func (r *Router) auditFilter(req *http.Request) (store.AuditLogFilter, error) {
+	u, ok := requestUser(req)
+	if !ok || u.TenantID == "" {
+		return store.AuditLogFilter{}, errors.New("authentication required")
 	}
-	if offset < 0 {
-		offset = 0
+	if !canReadAdministrativeLogs(u) && !hasBusinessPermission(u, "resources.view") {
+		return store.AuditLogFilter{}, errors.New("resource visibility required")
 	}
-	tenantID := ""
-	if user, ok := requestUser(req); ok {
-		tenantID = user.TenantID
-	}
-	items, err := r.store.ListTenantAuditLogs(tenantID, limit, offset)
+	scope, err := r.operationsScope(req, true)
 	if err != nil {
-		r.logger.Error("list audit logs failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "list_audit_logs_failed"})
+		return store.AuditLogFilter{}, err
+	}
+	f := store.AuditLogFilter{TenantID: scope.TenantID, Query: strings.TrimSpace(req.URL.Query().Get("q")), Result: req.URL.Query().Get("result"), Action: req.URL.Query().Get("action")}
+	category := req.URL.Query().Get("category")
+	if scope.System {
+		if category != "" && category != "platform" {
+			return f, errors.New("platform scope only exposes platform management records")
+		}
+		category = "platform"
+	}
+	if category != "" && category != "business" && category != "tenant" && category != "platform" {
+		return f, errors.New("invalid audit category")
+	}
+	if !canReadAdministrativeLogs(u) {
+		if category != "" && category != "business" {
+			return f, errors.New("audit category forbidden")
+		}
+		f.Actions = businessAuditActions()
+	} else if !u.SystemAdmin {
+		if category == "platform" {
+			return f, errors.New("platform audit requires system administrator")
+		}
+		f.Actions = append(businessAuditActions(), tenantManagementAuditActions()...)
+	}
+	if category == "business" {
+		f.Actions = businessAuditActions()
+	}
+	if category == "tenant" {
+		f.Actions = tenantManagementAuditActions()
+	}
+	// Platform category is an explicit allowlist, never a catch-all for future types.
+	if category == "platform" {
+		f.Actions = []string{"Register HyperCDR Release", "Start Platform Upgrade", "View Operations Health", "Read Diagnostic Logs", "Read Operation Records", "Generate Support Bundle", "Download Support Bundle", "Delete Support Bundle", "List Support Bundles", "Collect Cluster Diagnostics"}
+	}
+	f.Limit, _ = strconv.Atoi(req.URL.Query().Get("limit"))
+	if f.Limit < 1 || f.Limit > 500 {
+		f.Limit = 50
+	}
+	f.Offset, _ = strconv.Atoi(req.URL.Query().Get("offset"))
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	for key, dest := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
+		if value := req.URL.Query().Get(key); value != "" {
+			parsed, e := time.Parse(time.RFC3339, value)
+			if e != nil {
+				return f, fmt.Errorf("invalid %s time", key)
+			}
+			*dest = parsed
+		}
+	}
+	if !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To) {
+		return f, errors.New("invalid time range")
+	}
+	if err = r.recordOperationsAccess(req, scope, "Read Operation Records"); err != nil {
+		return f, err
+	}
+	return f, nil
+}
+func presentAudit(items []store.AuditLog, user store.User) []store.AuditLog {
+	business := map[string]bool{}
+	for _, a := range businessAuditActions() {
+		business[a] = true
+	}
+	tenant := map[string]bool{}
+	for _, a := range tenantManagementAuditActions() {
+		tenant[a] = true
+	}
+	for i := range items {
+		item := &items[i]
+		item.Category = "platform"
+		if business[item.Action] {
+			item.Category = "business"
+		} else if tenant[item.Action] {
+			item.Category = "tenant"
+		}
+		item.Message = redactSensitive(item.Message)
+		item.ResourceName = redactSensitive(item.ResourceName)
+		if item.Payload != nil {
+			if raw, err := json.Marshal(item.Payload); err == nil {
+				var sanitized map[string]any
+				if json.Unmarshal([]byte(redactSensitive(string(raw))), &sanitized) == nil {
+					item.Payload = sanitized
+				} else {
+					item.Payload = nil
+				}
+			} else {
+				item.Payload = nil
+			}
+		}
+		if item.Result == "Success" && (item.Action == "Start Sync" || item.Action == "Start Drill" || item.Action == "Start Restore" || item.Action == "Start Takeover") {
+			item.Result = "Submitted"
+			item.TaskID = item.ResourceID
+		}
+		if !user.SystemAdmin {
+			item.Payload = nil
+		}
+	}
+	return nonNilSlice(items)
+}
+func (r *Router) listAuditLogs(w http.ResponseWriter, req *http.Request) {
+	f, err := r.auditFilter(req)
+	if err != nil {
+		writeJSON(w, 403, map[string]string{"error": "audit_scope_forbidden", "message": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": nonNilSlice(items)})
+	limit := f.Limit
+	f.Limit++
+	items, err := r.store.QueryAuditLogs(f)
+	if err != nil {
+		writeJSON(w, 503, map[string]string{"error": "list_audit_logs_failed"})
+		return
+	}
+	more := len(items) > limit
+	if more {
+		items = items[:limit]
+	}
+	u, _ := requestUser(req)
+	writeJSON(w, 200, map[string]any{"items": presentAudit(items, u), "hasMore": more, "limit": limit, "offset": f.Offset})
+}
+func (r *Router) exportAuditLogs(w http.ResponseWriter, req *http.Request) {
+	f, err := r.auditFilter(req)
+	if err != nil {
+		writeJSON(w, 403, map[string]string{"error": "audit_scope_forbidden"})
+		return
+	}
+	f.Offset = 0
+	f.Limit = 500
+	if f.To.IsZero() {
+		f.To = time.Now().UTC()
+	}
+	// Validate storage access before sending the download headers.
+	items, err := r.store.QueryAuditLogs(f)
+	if err != nil {
+		writeJSON(w, 503, map[string]string{"error": "export_audit_logs_failed"})
+		return
+	}
+	u, _ := requestUser(req)
+	location := time.UTC
+	if tz := req.URL.Query().Get("timezone"); tz != "" {
+		if l, e := time.LoadLocation(tz); e == nil {
+			location = l
+		}
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="hypercdr-activity.csv"`)
+	writer := csv.NewWriter(w)
+	_ = writer.Write([]string{"Time", "User", "Category", "Operation", "Resource", "Result", "Task ID"})
+	for {
+		for _, item := range presentAudit(items, u) {
+			values := []string{item.CreatedAt.In(location).Format(time.RFC3339), item.Actor, item.Category, item.Action, item.ResourceName, item.Result, item.TaskID}
+			for i, v := range values {
+				if strings.HasPrefix(v, "=") || strings.HasPrefix(v, "+") || strings.HasPrefix(v, "-") || strings.HasPrefix(v, "@") {
+					values[i] = "'" + v
+				}
+			}
+			if writer.Write(values) != nil {
+				return
+			}
+		}
+		writer.Flush()
+		if writer.Error() != nil || len(items) < f.Limit {
+			return
+		}
+		if req.Context().Err() != nil {
+			return
+		}
+		f.Offset += len(items)
+		items, err = r.store.QueryAuditLogs(f)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	}
+}
+
+// Fail closed for unknown/new audit categories. An administrator's business
+// actions remain visible; identity, billing and platform management do not.
+func businessAuditActions() []string {
+	return []string{
+		"Update Cluster", "Delete Cluster", "Set Default Cluster", "Force Clean Cluster", "Unregister Cluster",
+		"Upgrade Comm Agent", "Upgrade Velero Agent", "Refresh Cluster Inventory",
+		"Update Application", "Update Application Tags", "Create Tag", "Update Tag", "Delete Tag",
+		"Create Storage", "Update Storage", "Delete Storage", "Test Storage Connection", "Sync Storage",
+		"Create Policy", "Update Policy", "Delete Policy", "Create DR Configuration", "Reconfigure DR Storage", "Delete DR Configuration",
+		"Delete Restore Point", "Cancel Task", "Start Sync", "Start Restore", "Start Drill", "Start Takeover",
+		"Confirm Takeover", "Retire Takeover Environment",
+	}
+}
+
+func canReadAdministrativeLogs(user store.User) bool {
+	return user.SystemAdmin || user.Role == "admin"
 }

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -131,5 +133,16 @@ func TestTruncatedClusterLogCoverageKeepsShortArchiveCycle(t *testing.T) {
 	coverage, _ := s.UpsertClusterLogCoverage(ClusterLogCoverageInput{ClusterID: cluster.ID, TenantID: DefaultTenantID, Component: "velero", CoveredFrom: now.Add(-5 * time.Minute), CoveredTo: now.Add(15 * time.Minute), CollectedAt: now.Add(15 * time.Minute), Truncated: false})
 	if !coverage.Truncated {
 		t.Fatal("high-volume component lost its shortened archive-cycle marker")
+	}
+}
+
+func TestDiagnosticNestedArraySecretsAreRedacted(t *testing.T) {
+	input := map[string]any{"items": []any{map[string]any{"apiToken": "hidden", "message": "Bearer abc123"}, []any{map[string]any{"password": "hunter2"}}}}
+	output := redactDiagnosticDetails(input)
+	raw, _ := json.Marshal(output)
+	for _, secret := range []string{"hidden", "hunter2", "abc123"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("secret retained: %s", raw)
+		}
 	}
 }

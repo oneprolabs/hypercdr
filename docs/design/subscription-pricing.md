@@ -1,13 +1,13 @@
 # Subscription pricing
 
-Free grants five worker nodes permanently. Cluster registration remains unlimited
+Free grants two worker nodes permanently. Cluster registration remains unlimited
 in SaaS mode. Free capacity is enforced by the same store admission path used by
 Sync, Drill and recovery, not just the UI. Existing overage state is cleared on subscription
 refresh or admission when usage falls within the new allowance.
 
 Flex costs USD 49 per subscribed node per month, or USD 490 per node per year.
-Every subscribed node is charged, including the first five. Subscribed capacity
-defaults to the current worker-node count, or six when usage is five or fewer.
+Every subscribed node is charged, including the first two. Subscribed capacity
+defaults to the current worker-node count, or three when usage is two or fewer.
 Users can edit this estimate without changing their subscription. The UI keeps
 billing cycle and capacity controls inside the Flex configuration section; selecting a
 card or changing capacity never grants subscription access. The live price summary

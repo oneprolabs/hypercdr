@@ -271,6 +271,8 @@ type AuditRepository interface {
 	CreateAuditLog(input AuditLogInput) (AuditLog, error)
 	ListAuditLogs(limit, offset int) ([]AuditLog, error)
 	ListTenantAuditLogs(tenantID string, limit, offset int) ([]AuditLog, error)
+	ListTenantAuditLogsByActions(tenantID string, actions []string, limit, offset int) ([]AuditLog, error)
+	QueryAuditLogs(filter AuditLogFilter) ([]AuditLog, error)
 }
 
 // UpgradeRepository defines the persisted upgrade operations.
@@ -368,6 +370,8 @@ type EmailSettingsInput struct {
 }
 
 type AuditLog struct {
+	TaskID       string         `json:"taskId,omitempty"`
+	Category     string         `json:"category,omitempty"`
 	ID           string         `json:"id"`
 	TenantID     string         `json:"tenantId"`
 	ActorID      string         `json:"actorId,omitempty"`
@@ -1266,4 +1270,13 @@ func normalizeStorageRegionValue(region string) string {
 	default:
 		return region
 	}
+}
+
+// Audit filters are applied in storage before pagination.
+type AuditLogFilter struct {
+	TenantID              string
+	Actions               []string
+	Limit, Offset         int
+	Query, Result, Action string
+	From, To              time.Time
 }

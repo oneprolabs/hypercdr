@@ -58,7 +58,7 @@ func describeRoute(pattern string) RouteContract {
 		c.Scope = "session-owner"
 	case "users", "tenants", "email-settings", "platform":
 		c.Scope = "role-or-system-admin"
-	case "cluster-registrations", "agent-tokens", "community-migrations", "restore-points", "diagnostic-logs", "diagnostic-log-sources", "support-bundles", "audit-logs", "schema":
+	case "operations", "cluster-registrations", "agent-tokens", "community-migrations", "restore-points", "diagnostic-logs", "diagnostic-log-sources", "support-bundles", "audit-logs", "schema":
 		c.Scope = "handler-scoped"
 	default:
 		panic("API route has no access policy: " + pattern)
@@ -111,7 +111,7 @@ func (r *Router) apiSchema(w http.ResponseWriter, req *http.Request) {
 			},
 		}
 		operation := operations[strings.ToLower(method)].(map[string]any)
-		for _, apply := range []func(string, map[string]any) bool{r.applyAuthPayloadContract, applyApplicationPayloadContract, applyPolicyPayloadContract, applyStoragePayloadContract, applyTaskPayloadContract, applyProtectionPlanPayloadContract, applyRestorePointPayloadContract, applyRegistrationPayloadContract, applyTokenPayloadContract, applyClusterPayloadContract, applyUserPayloadContract, applyAuditPayloadContract, applySupportPayloadContract, applyDiagnosticPayloadContract, applyEmailPayloadContract, applyPlatformPayloadContract, applyMigrationPayloadContract, applyMetadataPayloadContract} {
+		for _, apply := range []func(string, map[string]any) bool{r.applyAuthPayloadContract, applyApplicationPayloadContract, applyPolicyPayloadContract, applyStoragePayloadContract, applyTaskPayloadContract, applyProtectionPlanPayloadContract, applyRestorePointPayloadContract, applyRegistrationPayloadContract, applyTokenPayloadContract, applyClusterPayloadContract, applyUserPayloadContract, applyOperationsPayloadContract, applyAuditPayloadContract, applySupportPayloadContract, applyDiagnosticPayloadContract, applyEmailPayloadContract, applyPlatformPayloadContract, applyMigrationPayloadContract, applyMetadataPayloadContract} {
 			if apply(route.Pattern, operation) {
 				break
 			}

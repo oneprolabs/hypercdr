@@ -35,8 +35,8 @@ func (s *Service) subscriptionChangePortal(w http.ResponseWriter, r *http.Reques
 		problem(w, 400, "invalid_action", "Select node adjustment or downgrade.")
 		return
 	}
-	if action == "cancel" && usage.WorkerNodes > 5 {
-		problem(w, 409, "free_capacity_exceeded", "Free supports at most 5 worker nodes. Reduce usage before downgrading.")
+	if action == "cancel" && usage.WorkerNodes > store.FreeWorkerNodeLimit {
+		problem(w, 409, "free_capacity_exceeded", fmt.Sprintf("Free supports at most %d worker nodes. Reduce usage before downgrading.", store.FreeWorkerNodeLimit))
 		return
 	}
 	if action == "quantity" && (quantity < 1 || quantity == current.Plan.MaxClusters || quantity < usage.WorkerNodes || quantity > 1000000) {

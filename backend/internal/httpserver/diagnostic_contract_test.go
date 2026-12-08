@@ -108,11 +108,15 @@ func TestDiagnosticContractsActualTenantIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	user, err := repo.CreateUser(admin.TenantID, "diagnostic-operator@example.com", "test-password")
+	user, err := repo.CreateUser(admin.TenantID, "diagnostic-admin@example.com", "test-password")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := repo.SetUserPassword(user.ID, "test-password", false); err != nil {
+		t.Fatal(err)
+	}
+	// Tenant isolation remains mandatory for an ordinary organization admin.
+	if _, _, err := repo.UpdateUser(store.UserUpdateInput{ID: user.ID, TenantID: user.TenantID, Email: user.Email, Role: "admin", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	session, err := repo.CreatePlatformSession(user.ID, time.Hour)
@@ -124,7 +128,7 @@ func TestDiagnosticContractsActualTenantIsolation(t *testing.T) {
 		method, path, body string
 		status             int
 	}{
-		{"GET", "/api/v1/diagnostic-logs?tenantId=" + foreignTenant.ID + "&source=cluster", "", 200},
+		{"GET", "/api/v1/diagnostic-logs?tenantId=" + foreignTenant.ID + "&source=cluster", "", 403},
 		{"GET", "/api/v1/diagnostic-log-sources", "", 200},
 		{"GET", "/api/v1/diagnostic-logs/export?source=cluster", "", 200},
 		{"GET", "/api/v1/diagnostic-logs?clusterId=" + foreignCluster.ID, "", 403},

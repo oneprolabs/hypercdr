@@ -269,13 +269,23 @@ func (s *PostgresStore) ListAuditLogs(limit, offset int) ([]AuditLog, error) {
 
 // Tenant filtering must precede pagination, including for system administrators.
 func (s *PostgresStore) ListTenantAuditLogs(tenantID string, limit, offset int) ([]AuditLog, error) {
+	return s.ListTenantAuditLogsByActions(tenantID, nil, limit, offset)
+}
+
+// A nil action list is unrestricted; an empty list grants no visibility.
+// Both tenant and action filters must precede pagination.
+func (s *PostgresStore) ListTenantAuditLogsByActions(tenantID string, actions []string, limit, offset int) ([]AuditLog, error) {
+	return s.QueryAuditLogs(AuditLogFilter{TenantID: tenantID, Actions: actions, Limit: limit, Offset: offset})
+}
+func (s *PostgresStore) QueryAuditLogs(filter AuditLogFilter) ([]AuditLog, error) {
+	tenantID, actions, limit, offset := filter.TenantID, filter.Actions, filter.Limit, filter.Offset
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := s.db.Query(`select a.id,a.tenant_id,coalesce(a.actor_id::text,''),coalesce(u.email,u.username,''),a.action,a.resource_type,coalesce(a.resource_id::text,''),a.payload,a.created_at from audit_logs a left join users u on u.id=a.actor_id where a.actor_id is not null and a.action not in ('Create Cluster Registration Token','Start Cluster Registration') and ($3 = '' or a.tenant_id::text = $3) order by a.created_at desc,a.id desc limit $1 offset $2`, limit, offset, tenantID)
+	rows, err := s.db.Query(`select a.id,a.tenant_id,coalesce(a.actor_id::text,''),coalesce(u.email,u.username,''),a.action,a.resource_type,coalesce(a.resource_id::text,''),a.payload,a.created_at from audit_logs a left join users u on u.id=a.actor_id where a.actor_id is not null and a.action not in ('Create Cluster Registration Token','Start Cluster Registration') and ($3 = '' or a.tenant_id::text = $3) and ($4::jsonb = 'null'::jsonb or a.action in (select jsonb_array_elements_text(case when $4::jsonb = 'null'::jsonb then '[]'::jsonb else $4::jsonb end))) and ($5='' or lower(a.action || ' ' || coalesce(a.payload->>'resourceName','') || ' ' || coalesce(u.email,u.username,'') || ' ' || coalesce(a.resource_id::text,'')) like '%' || lower($5) || '%') and ($6='' or coalesce(a.payload->>'result','Success')=$6) and ($7='' or a.action=$7) and ($8::timestamptz is null or a.created_at >= $8) and ($9::timestamptz is null or a.created_at <= $9) order by a.created_at desc,a.id desc limit $1 offset $2`, limit, offset, tenantID, mustJSON(actions), filter.Query, filter.Result, filter.Action, optionalAuditTime(filter.From), optionalAuditTime(filter.To))
 	if err != nil {
 		return nil, err
 	}
@@ -1841,6 +1851,8 @@ func (s *PostgresStore) ListDiagnosticLogs(filter DiagnosticLogFilter) ([]Diagno
 			return nil, err
 		}
 		_ = json.Unmarshal(raw, &item.Details)
+		item.Details = redactDiagnosticDetails(item.Details)
+		item.Message = redactDiagnosticText(item.Message)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -2032,4 +2044,11 @@ func (s *PostgresStore) GetApplication(id string) (Application, bool, error) {
 	}
 	_ = json.Unmarshal(tagsRaw, &app.Tags)
 	return app, true, nil
+}
+
+func optionalAuditTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
 }

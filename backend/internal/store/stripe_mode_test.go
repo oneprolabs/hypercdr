@@ -25,7 +25,7 @@ func TestStripeModeSwitchIsolatesEntitlementsAndHistory(t *testing.T) {
 		t.Fatalf("sandbox subscription leaked: %+v %v", current, err)
 	}
 	usage, err := ReadTenantLicenseUsage(ctx, repo.db, snapshot.TenantID)
-	if err != nil || usage.Plan != "free" || usage.MaxWorkerNodes != 5 {
+	if err != nil || usage.Plan != "free" || usage.MaxWorkerNodes != 2 {
 		t.Fatalf("sandbox entitlement leaked: %+v %v", usage, err)
 	}
 	if _, err := ApplyTenantSubscription(ctx, repo.db, snapshot); !errors.Is(err, ErrStripeModeMismatch) {

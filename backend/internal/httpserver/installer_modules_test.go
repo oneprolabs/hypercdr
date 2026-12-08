@@ -162,6 +162,7 @@ func TestCCEInstallerReusesNativeInstallationHooks(t *testing.T) {
 source installers/native-kubernetes.sh
 source installers/huaweicloud-cce.sh
 log_warn() { echo "$*" >&2; }
+log_info() { echo "$*" >&2; }
 curl() { echo 'unexpected certificate download' >&2; exit 90; }
 kubectl() { echo 'unexpected extra preflight resource' >&2; exit 91; }
 for provider in native_kubernetes huaweicloud_cce; do
@@ -178,7 +179,7 @@ done
 	if err != nil {
 		t.Fatalf("CCE installation hooks differ from Native: %v: %s", err, output)
 	}
-	if !strings.Contains(string(output), "skips platform certificate verification") {
+	if !strings.Contains(string(output), "Platform TLS certificate verification is skipped by the default installation policy") {
 		t.Fatal("CCE compatibility TLS policy is not disclosed")
 	}
 	module, err := installerModuleFS.ReadFile("installers/huaweicloud-cce.sh")

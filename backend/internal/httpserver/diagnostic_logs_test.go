@@ -29,16 +29,16 @@ func TestClusterLogSearchCapsUnavailableHistory(t *testing.T) {
 }
 
 func TestDiagnosticLogFilterForcesTenantScope(t *testing.T) {
-	r := &Router{store: newTestStore(t)}
-	req := httptest.NewRequest("GET", "/api/v1/diagnostic-logs?tenantId=another-tenant&scope=system", nil)
+	r := &Router{}
 	user := store.User{ID: "user-a", TenantID: "tenant-a", Role: "admin"}
-	req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, user))
-	filter, err := r.diagnosticLogFilter(req)
-	if err != nil {
-		t.Fatal(err)
+	req := tenantRequest(httptest.NewRequest("GET", "/api/v1/diagnostic-logs?tenantId=another-tenant&scope=system", nil), user)
+	if _, err := r.diagnosticLogFilter(req); err == nil {
+		t.Fatal("forged tenant or system scope accepted")
 	}
-	if filter.TenantID != "tenant-a" || filter.Scope != "tenant" {
-		t.Fatalf("tenant scope was not enforced: %#v", filter)
+	req = tenantRequest(httptest.NewRequest("GET", "/api/v1/diagnostic-logs", nil), user)
+	filter, err := r.diagnosticLogFilter(req)
+	if err != nil || filter.Source != "cluster" || filter.TenantID != user.TenantID {
+		t.Fatalf("tenant default not forced: %#v %v", filter, err)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestAccessLogKeepsFailureReason(t *testing.T) {
 func TestSystemAdminDiagnosticsDefaultToOwnOrganization(t *testing.T) {
 	r := &Router{store: newTestStore(t)}
 	req := httptest.NewRequest("GET", "/api/v1/diagnostic-logs", nil)
-	user := store.User{ID: "admin", TenantID: store.DefaultTenantID, SystemAdmin: true}
+	user := testAdmin(t, r.store.(*store.PostgresStore))
 	req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, user))
 	filter, err := r.diagnosticLogFilter(req)
 	if err != nil {
@@ -80,7 +80,7 @@ func TestSystemAdminDiagnosticsDefaultToOwnOrganization(t *testing.T) {
 func TestClusterSourceRejectsSystemScope(t *testing.T) {
 	r := &Router{store: newTestStore(t)}
 	req := httptest.NewRequest("GET", "/api/v1/diagnostic-logs?source=cluster&scope=system", nil)
-	user := store.User{ID: "admin", TenantID: store.DefaultTenantID, SystemAdmin: true}
+	user := testAdmin(t, r.store.(*store.PostgresStore))
 	req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, user))
 	if _, err := r.diagnosticLogFilter(req); err == nil {
 		t.Fatal("cluster source accepted system scope")

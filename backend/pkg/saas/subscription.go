@@ -16,6 +16,9 @@ import (
 )
 
 func (s *Service) subscription(w http.ResponseWriter, r *http.Request, principal platform.Principal) {
+	if !admin(w, principal) {
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		internal(w)
@@ -135,6 +138,9 @@ func (s *Service) subscriptionCheckout(w http.ResponseWriter, r *http.Request, p
 }
 
 func (s *Service) subscriptionQuote(w http.ResponseWriter, r *http.Request, principal platform.Principal) {
+	if !admin(w, principal) {
+		return
+	}
 	var input struct {
 		PlanID   string `json:"planId"`
 		Quantity int    `json:"quantity"`

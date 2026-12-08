@@ -92,6 +92,12 @@ func hasBusinessPermission(user store.User, permission string) bool {
 }
 
 func (r *Router) authorizeBusinessRequest(w http.ResponseWriter, req *http.Request, user store.User) bool {
+	// Raw diagnostic access is an administrative boundary in every edition,
+	// including for custom roles with diagnostics.manage. Task events are separate.
+	if (strings.HasPrefix(req.URL.Path, "/api/v1/diagnostic-") || strings.HasPrefix(req.URL.Path, "/api/v1/support-bundles") || (strings.HasPrefix(req.URL.Path, "/api/v1/clusters/") && strings.Contains(req.URL.Path, "/logs/"))) && !canReadAdministrativeLogs(user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "administrator_required", "message": "Diagnostic logs require an administrator role."})
+		return false
+	}
 	if r.productInfo.Edition != "community" || user.SystemAdmin || user.Role == "admin" {
 		return true
 	}

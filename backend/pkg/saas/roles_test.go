@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,58 @@ func TestCustomRoleMemberAssignmentAndInvitation(t *testing.T) {
 	var assignedRoleID string
 	if err := service.db.QueryRow(`select custom_role_id from users where email='custom-invite@example.test'`).Scan(&assignedRoleID); err != nil || assignedRoleID != roleID {
 		t.Fatalf("invitation role lost: %s %v", assignedRoleID, err)
+	}
+}
+
+func TestRolesExposeEffectiveBusinessGrantsAndCurrentDescriptions(t *testing.T) {
+	service, mail := newTestService(t)
+	owner := signup(t, service, mail, "effective-role@example.test", "Effective roles")
+	draft := map[string]any{"name": "Legacy diagnostics", "permissions": []string{"resources.view", "diagnostics.manage"}}
+	created := call(t, service, "POST", "/api/v1/saas/roles", draft, principal(owner))
+	if created.Code != 201 {
+		t.Fatalf("legacy submit failed: %d %s", created.Code, created.Body.String())
+	}
+	var role struct{ ID string }
+	if err := json.Unmarshal(created.Body.Bytes(), &role); err != nil {
+		t.Fatal(err)
+	}
+	// Existing persisted rows from older releases must also be harmless.
+	if _, err := service.db.Exec(`update organization_roles set permissions='["resources.view","diagnostics.manage"]' where id=$1`, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	listed := call(t, service, "GET", "/api/v1/saas/roles", nil, principal(owner))
+	var result struct {
+		Items       []organizationRole
+		Permissions []struct{ Key string }
+	}
+	if err := json.Unmarshal(listed.Body.Bytes(), &result); err != nil || listed.Code != 200 {
+		t.Fatalf("list failed: %s %v", listed.Body.String(), err)
+	}
+	for _, p := range result.Permissions {
+		if p.Key == "diagnostics.manage" {
+			t.Fatal("retired grant offered")
+		}
+	}
+	for _, r := range result.Items {
+		for _, p := range r.Permissions {
+			if p == "diagnostics.manage" {
+				t.Fatal("retired grant presented as effective")
+			}
+		}
+		if r.BuiltIn && (!strings.Contains(r.Description, "subscription") || strings.Contains(r.Description, "license")) {
+			t.Fatalf("outdated role description: %s", r.Description)
+		}
+	}
+	memberID := uuid.NewString()
+	if _, err := service.db.Exec(`insert into users(id,tenant_id,username,password_hash,role,status,custom_role_id) values($1,$2,'legacy-role-member','unused','operator','active',$3)`, memberID, owner.TenantID, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	session, err := service.identity.CreateSession(context.Background(), memberID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, ok, err := service.identity.AuthenticateSession(context.Background(), session.Token)
+	if err != nil || !ok || fmt.Sprint(user.Permissions) != "[resources.view]" {
+		t.Fatalf("session exposed ineffective grant: %v %v", user.Permissions, err)
 	}
 }

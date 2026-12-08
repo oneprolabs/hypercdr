@@ -41,3 +41,19 @@ export function validateFrontendModules(modules: HyperCDRFrontendModule[]): Hype
   }
   return [...modules].sort((left, right) => left.navigation.order - right.navigation.order);
 }
+
+// Persisted navigation can outlive a module or the user's access to it.
+export function resolveAvailableNavigationView(
+  requested: string,
+  availableViews: readonly string[],
+): string {
+  if (availableViews.includes(requested)) return requested;
+  const aliases: Record<string, string> = {
+    tenants: 'extension:platform-organizations',
+    users: 'extension:platform-users',
+    support_bundle: 'logs',
+  };
+  const replacement = aliases[requested];
+  if (replacement && availableViews.includes(replacement)) return replacement;
+  return availableViews[0] || 'dashboard';
+}

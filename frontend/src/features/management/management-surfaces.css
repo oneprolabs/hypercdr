@@ -520,3 +520,16 @@
 #root .premium-app.hbdr-workspace .premium-content.hbdr-management-surface .diagnostic-logs-page .hbdr-dr-search {
   width: min(420px, 100%) !important;
 }
+
+/* Operations filters size to their labels; other menu controls remain unchanged. */
+#root .premium-app.hbdr-workspace .premium-content.hbdr-management-surface :is(.activity-log-page,.diagnostic-logs-page) .hbdr-dr-query-group {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+#root .premium-app.hbdr-workspace .premium-content.hbdr-management-surface :is(.activity-log-page,.diagnostic-logs-page) .hbdr-dr-query-group > select {
+  width: auto !important;
+  min-width: 130px;
+  max-width: min(360px, 100%);
+  flex-shrink: 0;
+}

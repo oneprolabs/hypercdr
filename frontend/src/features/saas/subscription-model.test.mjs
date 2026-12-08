@@ -23,8 +23,8 @@ test('Flex configuration preserves paid capacity and billing cycle but ignores e
   const subscription = { plan: { id: 'flex-annual', maxClusters: 40, interval: 'year' } };
   assert.deepEqual(flexConfigurationDefaults(1, subscription, true), { nodes: 40, interval: 'year' });
   assert.deepEqual(flexConfigurationDefaults(45, subscription, true), { nodes: 45, interval: 'year' });
-  assert.deepEqual(flexConfigurationDefaults(1, subscription, false), { nodes: 6, interval: 'month' });
-  assert.deepEqual(flexConfigurationDefaults(0, null, false), { nodes: 6, interval: 'month' });
+  assert.deepEqual(flexConfigurationDefaults(1, subscription, false), { nodes: 3, interval: 'month' });
+  assert.deepEqual(flexConfigurationDefaults(0, null, false), { nodes: 3, interval: 'month' });
   assert.deepEqual(flexConfigurationDefaults(2, { plan: { id: 'flex-monthly', maxClusters: 4, interval: 'month' }, pendingQuantity: 3 }, true), { nodes: 4, interval: 'month' });
 });
 

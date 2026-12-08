@@ -46,6 +46,7 @@ func (r *Router) scheduleLogMaintenance(now time.Time) {
 }
 
 func (r *Router) runDiagnosticLogCleanup(now time.Time) {
+	purgeExpiredSupportBundles(now)
 	r.logMaintMu.Lock()
 	lastRun := r.logCleanupAt
 	r.logMaintMu.Unlock()

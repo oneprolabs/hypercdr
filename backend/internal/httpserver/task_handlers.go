@@ -480,6 +480,17 @@ func (r *Router) cleanupRecoveryTask(w http.ResponseWriter, req *http.Request, m
 			return
 		}
 	}
+	if mode == "drill" {
+		missing, err := r.drillCleanupTargetMissing(drill)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "cleanup_target_lookup_failed", "message": "Unable to verify the target cluster; retry after platform connectivity is restored."})
+			return
+		}
+		if missing {
+			r.skippedMissingDrillCleanup(w, drill, targetNamespaces)
+			return
+		}
+	}
 	proofs, ownershipErr := recoveryCleanupOwnership(drill, targetNamespaces, mode)
 	if ownershipErr != nil {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "recovery_ownership_unverified", "message": ownershipErr.Error()})

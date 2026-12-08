@@ -19,7 +19,7 @@ provider_huaweicloud_cce_align_kubectl_version() {
   server_major="${BASH_REMATCH[1]}"; server_minor_number="${BASH_REMATCH[2]}"
   [[ "$server_major" == "1" && "$server_minor_number" -ge 27 && "$server_minor_number" -le 36 ]] || fail "CCE Kubernetes ${server_version} is outside the allowed registration range v1.27-v1.36."
   if [[ "$server_minor_number" == "36" ]]; then
-    log_info "CCE Kubernetes v1.36 registration is enabled for compatibility testing; validate CSI backup and restore before production use."
+    log_info "CCE Kubernetes v1.36 is within the supported registration version range."
   fi
   client_version="$(kubectl version --client -o json 2>/dev/null | grep -o '"gitVersion"[[:space:]]*:[[:space:]]*"v[0-9][^"]*"' | head -n1 | cut -d'"' -f4 || true)"
   if [[ "$client_version" =~ ^v([0-9]+)\.([0-9]+)\. ]]; then
@@ -73,7 +73,7 @@ provider_huaweicloud_cce_verify() {
 }
 
 provider_huaweicloud_cce_prepare_platform_trust() {
-  log_warn "CCE uses the existing Native Kubernetes TLS policy, which skips platform certificate verification. No platform CA download is required."
+  log_info "Platform TLS certificate verification is skipped by the default installation policy. No platform CA download is required."
   provider_native_kubernetes_prepare_platform_trust
 }
 

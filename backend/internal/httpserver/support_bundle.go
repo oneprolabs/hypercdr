@@ -22,6 +22,7 @@ import (
 )
 
 type supportBundleRequest struct {
+	Scope            string `json:"scope,omitempty"`
 	SinceHours       int    `json:"sinceHours"`
 	Description      string `json:"description"`
 	Reproducible     string `json:"reproducible"`
@@ -51,6 +52,25 @@ func (r *Router) createSupportBundle(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "problem_description_required", "message": "Describe the observed problem before generating a support bundle."})
 		return
 	}
+	user, authenticated := requestUser(req)
+	if !authenticated || !canReadAdministrativeLogs(user) {
+		writeJSON(w, 403, map[string]string{"error": "administrator_required"})
+		return
+	}
+	platform := input.Scope == "platform" || (input.Scope == "" && user.SystemAdmin)
+	if input.Scope != "" && input.Scope != "tenant" && input.Scope != "platform" {
+		writeJSON(w, 400, map[string]string{"error": "invalid_bundle_scope"})
+		return
+	}
+	if platform && !user.SystemAdmin {
+		writeJSON(w, 403, map[string]string{"error": "system_administrator_required"})
+		return
+	}
+	scope, scopeErr := r.operationsScope(req, false)
+	if scopeErr != nil {
+		writeJSON(w, 403, map[string]string{"error": "operations_scope_forbidden"})
+		return
+	}
 	root, err := os.MkdirTemp("", "hcdr-support-bundle-")
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "bundle_create_failed"})
@@ -66,7 +86,12 @@ func (r *Router) createSupportBundle(w http.ResponseWriter, req *http.Request) {
 	}
 	manifest := map[string]any{"generatedAt": generatedAt.Format(time.RFC3339), "timeZone": location.String(), "sinceHours": input.SinceHours, "redaction": "credentials, tokens, kubeconfig and Secret data are excluded"}
 	_ = writeBundleJSON(root, "manifest.json", manifest)
-	r.collectSupportBundle(root, input.SinceHours)
+	if platform {
+		r.collectSupportBundle(root, input.SinceHours)
+	} else if err := r.collectTenantSupportBundle(root, input.SinceHours, scope.TenantID); err != nil {
+		writeJSON(w, 503, map[string]string{"error": "tenant_bundle_collection_failed"})
+		return
+	}
 	_ = writeBundleJSON(root, "incident/description.json", map[string]any{"description": redactSensitive(input.Description), "reproducible": redactSensitive(input.Reproducible), "screenshot": "included only when explicitly uploaded"})
 	if strings.HasPrefix(input.ScreenshotBase64, "data:image/") && len(input.ScreenshotBase64) < 14*1024*1024 {
 		if comma := strings.IndexByte(input.ScreenshotBase64, ','); comma > 0 {
@@ -93,7 +118,25 @@ func (r *Router) createSupportBundle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	stat, _ := os.Stat(path)
-	writeJSON(w, http.StatusCreated, supportBundleResponse{Name: name, DownloadURL: "/api/v1/support-bundles/" + name + "/download", Size: stat.Size(), GeneratedAt: generatedAt, TimeZone: location.String()})
+	response := supportBundleResponse{Name: name, DownloadURL: "/api/v1/support-bundles/" + name + "/download", Size: stat.Size(), GeneratedAt: generatedAt, TimeZone: location.String()}
+	kind := "tenant"
+	if platform {
+		kind = "platform"
+	}
+	metadata := bundleMetadata{supportBundleResponse: response, TenantID: scope.TenantID, Scope: kind, ExpiresAt: generatedAt.Add(7 * 24 * time.Hour)}
+	raw, _ := json.Marshal(metadata)
+	if err := os.WriteFile(path+".json", raw, 0600); err != nil {
+		_ = os.Remove(path)
+		writeJSON(w, 500, map[string]string{"error": "bundle_metadata_failed"})
+		return
+	}
+	if err := r.bundleAudit(req, "Generate Support Bundle", name); err != nil {
+		_ = os.Remove(path)
+		_ = os.Remove(path + ".json")
+		writeJSON(w, 503, map[string]string{"error": "bundle_audit_failed"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func supportBundleDir() string {
@@ -294,6 +337,9 @@ func runRedactedCommandWithKubeconfig(kubeconfig string, args ...string) string 
 	return text
 }
 func redactSensitive(s string) string {
+	s = regexp.MustCompile(`(?i)("[^"\n]*(?:password|passwd|token|secret|access[_-]?key|credential|authorization|kubeconfig)[^"\n]*"\s*:\s*)"(?:\\.|[^"\\])*"`).ReplaceAllString(s, `${1}"[REDACTED]"`)
+	s = regexp.MustCompile(`(?i)Bearer\s+[a-z0-9._~+/-]+=*`).ReplaceAllString(s, "Bearer [REDACTED]")
+	s = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`).ReplaceAllString(s, "[REDACTED PRIVATE KEY]")
 	lines := strings.Split(s, "\n")
 	keyRE := regexp.MustCompile(`(?i)(password|passwd|token|secret(key)?|access[_-]?key|kubeconfig|authorization)\s*[:=]\s*[^\s,;]+`)
 	for i, l := range lines {
@@ -356,6 +402,14 @@ func (r *Router) downloadSupportBundle(w http.ResponseWriter, req *http.Request)
 		http.NotFound(w, req)
 		return
 	}
+	if !r.authorizeBundle(req, name) {
+		http.NotFound(w, req)
+		return
+	}
+	if err := r.bundleAudit(req, "Download Support Bundle", name); err != nil {
+		writeJSON(w, 503, map[string]string{"error": "bundle_audit_failed"})
+		return
+	}
 	p := filepath.Join(supportBundleDir(), name)
 	if _, e := os.Stat(p); e != nil {
 		http.NotFound(w, req)
@@ -372,9 +426,18 @@ func (r *Router) deleteSupportBundle(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
+	if !r.authorizeBundle(req, name) {
+		http.NotFound(w, req)
+		return
+	}
+	if err := r.bundleAudit(req, "Delete Support Bundle", name); err != nil {
+		writeJSON(w, 503, map[string]string{"error": "bundle_audit_failed"})
+		return
+	}
 	if err := os.Remove(filepath.Join(supportBundleDir(), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "bundle_delete_failed"})
 		return
 	}
+	_ = os.Remove(filepath.Join(supportBundleDir(), name+".json"))
 	w.WriteHeader(http.StatusNoContent)
 }

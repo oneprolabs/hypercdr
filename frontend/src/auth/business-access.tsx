@@ -7,7 +7,7 @@ const BusinessAccessContext = createContext<User | undefined>(undefined);
 export function userHasBusinessPermission(user: User | null | undefined, permission: string): boolean {
   if (!user) return false;
   if (user.systemAdmin || user.role === 'admin') return true;
-  if (user.role !== 'operator') return false;
+  if (user.role !== 'operator' || permission === 'diagnostics.manage') return false;
   if (!user.roleId || user.roleId === 'operator') return true;
   return user.permissions?.includes(permission) === true;
 }

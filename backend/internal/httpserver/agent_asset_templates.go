@@ -575,7 +575,7 @@ select_agent_storage_class() {
     return 0
   fi
 
-  log_warn "No default StorageClass was found."
+  log_info "No default StorageClass was found; select one for the HyperCDR Agent state volume."
   if [[ "$INTERACTIVE" != "true" ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
     log_error "A StorageClass must be selected in this non-interactive environment."
     log_error "Available StorageClasses: ${storage_class_names[*]}"
@@ -1078,7 +1078,7 @@ YAML
     case "$waiting" in
       ErrImagePull|ImagePullBackOff)
         if [[ "$pull_retry_logged" != "true" ]]; then
-          log_warn "Image pull was interrupted (${waiting}); Kubernetes will retry until the 90s preflight deadline."
+          log_info "Image pull is being retried (${waiting}); waiting until the 90s preflight deadline."
           pull_retry_logged="true"
         fi
         ;;
@@ -1216,7 +1216,7 @@ PREFLIGHT_NAMESPACE="${NAMESPACE}-preflight-$(date +%s)-${RANDOM}"
 kubectl create namespace "$PREFLIGHT_NAMESPACE" --dry-run=client -o yaml | kubectl_apply_retry
 # OpenShift may admit the namespace before its service-account controller has
 # created the default account. Ensure it exists before creating the probe Pod.
-kubectl -n "$PREFLIGHT_NAMESPACE" create serviceaccount default --dry-run=client -o yaml | kubectl_apply_retry
+kubectl -n "$PREFLIGHT_NAMESPACE" create serviceaccount default --dry-run=client -o yaml | kubectl_retry apply --server-side --field-manager=hypercdr-preflight -f -
 provider_prepare_preflight
 if [[ -n "$REGISTRY_SERVER" || -n "$REGISTRY_USERNAME" || -n "$REGISTRY_PASSWORD" ]]; then
   if [[ -z "$REGISTRY_SERVER" || -z "$REGISTRY_USERNAME" || -z "$REGISTRY_PASSWORD" ]]; then

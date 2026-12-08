@@ -15,6 +15,16 @@ import (
 func (r *Router) diagnosticLogFilter(req *http.Request) (store.DiagnosticLogFilter, error) {
 	q := req.URL.Query()
 	user, ok := requestUser(req)
+	if !ok || !canReadAdministrativeLogs(user) {
+		return store.DiagnosticLogFilter{}, errors.New("administrator permission is required")
+	}
+	if !user.SystemAdmin && (q.Get("source") == "platform" || q.Get("scope") == "system") {
+		return store.DiagnosticLogFilter{}, errors.New("platform logs require a system administrator")
+	}
+	scope, scopeErr := r.operationsScope(req, true)
+	if scopeErr != nil {
+		return store.DiagnosticLogFilter{}, scopeErr
+	}
 	filter := store.DiagnosticLogFilter{TenantID: q.Get("tenantId"), Scope: q.Get("scope"), Source: q.Get("source"), Level: q.Get("level"), Component: q.Get("component"), ClusterID: q.Get("clusterId"), TaskID: q.Get("taskId"), Query: strings.TrimSpace(q.Get("q"))}
 	if filter.Source != "" && filter.Source != "platform" && filter.Source != "cluster" {
 		return filter, errors.New("invalid diagnostic log source")
@@ -36,12 +46,18 @@ func (r *Router) diagnosticLogFilter(req *http.Request) (store.DiagnosticLogFilt
 	if value := q.Get("to"); value != "" {
 		filter.To, _ = time.Parse(time.RFC3339, value)
 	}
-	if ok && (!user.SystemAdmin || filter.Source != "platform" || filter.Scope != "system" || filter.ClusterID != "") {
-		filter.TenantID = user.TenantID
-		filter.Scope = "tenant"
+	if !user.SystemAdmin {
+		filter.Source = "cluster"
 	}
-	if filter.Scope == "system" && (!ok || !user.SystemAdmin) {
-		return filter, errors.New("system administrator permission is required")
+	if scope.System {
+		filter.TenantID = ""
+		filter.Scope = "system"
+		if filter.Source != "platform" {
+			return filter, errors.New("system scope is only available for platform logs")
+		}
+	} else {
+		filter.TenantID = scope.TenantID
+		filter.Scope = "tenant"
 	}
 	if filter.ClusterID != "" {
 		clusters, err := r.store.ListClusters()
@@ -50,7 +66,7 @@ func (r *Router) diagnosticLogFilter(req *http.Request) (store.DiagnosticLogFilt
 		}
 		found := false
 		for _, cluster := range clusters {
-			if cluster.ID == filter.ClusterID && (cluster.TenantID == user.TenantID) && (filter.TenantID == "" || cluster.TenantID == filter.TenantID) {
+			if cluster.ID == filter.ClusterID && (filter.TenantID != "" && cluster.TenantID == filter.TenantID) {
 				found = true
 				break
 			}
@@ -58,6 +74,9 @@ func (r *Router) diagnosticLogFilter(req *http.Request) (store.DiagnosticLogFilt
 		if !found {
 			return filter, errors.New("cluster not found")
 		}
+	}
+	if err := r.recordOperationsAccess(req, scope, "Read Diagnostic Logs"); err != nil {
+		return filter, err
 	}
 	return filter, nil
 }
@@ -73,6 +92,9 @@ func (r *Router) listDiagnosticLogs(w http.ResponseWriter, req *http.Request) {
 		r.logger.Error("list diagnostic logs failed", "error", err)
 		writeJSON(w, 500, map[string]any{"error": "list_diagnostic_logs_failed"})
 		return
+	}
+	for i := range items {
+		items[i].Message = redactSensitive(items[i].Message)
 	}
 	writeJSON(w, 200, diagnosticListResponse{Items: nonNilSlice(items), Limit: filter.Limit, Offset: filter.Offset})
 }
@@ -105,7 +127,7 @@ func (r *Router) exportDiagnosticLogs(w http.ResponseWriter, req *http.Request) 
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	fmt.Fprintf(w, "# HyperCDR Diagnostic Log Export\n# Source: %s\n# Time zone: %s\n# Exported at: %s\n# Records: %d\n\n", valueOrDefault(filter.Source, "all"), location.String(), time.Now().In(location).Format(time.RFC3339), len(items))
 	for _, item := range items {
-		fmt.Fprintf(w, "%s [%s] [%s] %s\n", item.EventAt.In(location).Format("2006-01-02 15:04:05.000 MST"), strings.ToUpper(item.Level), item.Component, item.Message)
+		fmt.Fprintf(w, "%s [%s] [%s] %s\n", item.EventAt.In(location).Format("2006-01-02 15:04:05.000 MST"), strings.ToUpper(item.Level), item.Component, redactSensitive(item.Message))
 		fields := []string{"scope=" + item.Scope}
 		for _, field := range []struct{ key, value string }{
 			{"tenant_id", item.TenantID}, {"cluster_id", item.ClusterID}, {"operation", item.Operation},
@@ -142,6 +164,15 @@ func (r *Router) diagnosticLogSources(w http.ResponseWriter, req *http.Request) 
 		writeJSON(w, 401, map[string]any{"error": "authentication_required"})
 		return
 	}
+	if !canReadAdministrativeLogs(user) {
+		writeJSON(w, 403, map[string]string{"error": "administrator_required"})
+		return
+	}
+	scope, err := r.operationsScope(req, false)
+	if err != nil {
+		writeJSON(w, 403, map[string]string{"error": "operations_scope_forbidden"})
+		return
+	}
 	clusters, err := r.store.ListClusters()
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": "list_log_sources_failed"})
@@ -149,7 +180,7 @@ func (r *Router) diagnosticLogSources(w http.ResponseWriter, req *http.Request) 
 	}
 	items := []diagnosticSource{}
 	for _, cluster := range clusters {
-		if cluster.TenantID == user.TenantID {
+		if cluster.TenantID == scope.TenantID {
 			items = append(items, diagnosticSource{ID: cluster.ID, TenantID: cluster.TenantID, Name: cluster.Name, ConnectionStatus: cluster.ConnectionStatus})
 		}
 	}
@@ -157,6 +188,9 @@ func (r *Router) diagnosticLogSources(w http.ResponseWriter, req *http.Request) 
 }
 
 func (r *Router) collectClusterLogs(w http.ResponseWriter, req *http.Request) {
+	if !r.authorizeOperationsCluster(w, req) {
+		return
+	}
 	clusterID := req.PathValue("id")
 	var body clusterLogCollectRequest
 	if err := decodeJSON(req, &body); err != nil {

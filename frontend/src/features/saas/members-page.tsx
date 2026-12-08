@@ -94,14 +94,14 @@ export function MembersPage({ currentUser, toast, organization }: FrontendModule
   }
 
   const memberColumns: HyperTableColumn<Member>[] = [
-    { id: 'member', header: 'Member', size: 210, cell: ({ row }) => row.original.displayName || row.original.username },
+    { id: 'member', header: 'Member', size: 210, cell: ({ row }) => <span className="hc-member-name"><span>{row.original.displayName || row.original.username}</span>{row.original.id === currentUser.id && <span className="hc-member-self">You</span>}</span> },
     { id: 'account', header: 'Login account', size: 240, cell: ({ row }) => <span className="whitespace-nowrap" title={row.original.username}>{row.original.username}</span> },
     { id: 'email', header: 'Bound email', size: 240, cell: ({ row }) => <span className="whitespace-nowrap" title={row.original.email}>{row.original.email || <span className="ee-bound-email-unbound">Not bound</span>}</span> },
     { id: 'role', header: 'Role', size: 180, cell: ({ row }) => row.original.systemAdmin ? 'Platform administrator' : <span title={roleName(row.original)}>{roleName(row.original)}</span> },
     { id: 'status', header: 'Status', size: 100, cell: ({ row }) => row.original.status === 'active' ? 'Active' : 'Disabled' },
     ...(canEdit ? [{ id: 'actions', header: 'Actions', size: 168, cell: ({ row }: { row: { original: Member } }) => {
       const member = row.original;
-      if (member.id === currentUser.id) return <span className="ee-invite-description">Your account</span>;
+      if (member.id === currentUser.id) return <span className="ee-invite-description" title="You cannot modify or delete your own account from member management." aria-label="You cannot modify or delete your own account from member management." tabIndex={0}>—</span>;
       if (member.systemAdmin) return <span className="ee-invite-description">Protected account</span>;
       return <div className="hc-directory-row-actions"><button className="hbdr-dr-action-secondary" disabled={loading || busy || roles.length === 0} onClick={() => { setEditing(member); setRole(member.roleId || member.role); setStatus(member.status); setFormError(''); setShow(true); }}><Edit2 size={14} />Edit</button><button className="hbdr-dr-action-secondary" disabled={busy} title="Delete account" aria-label={`Delete account ${member.username}`} onClick={() => { setFormError(''); setRemoving(member); }}><Trash2 size={14} /></button></div>;
     } }] : []),

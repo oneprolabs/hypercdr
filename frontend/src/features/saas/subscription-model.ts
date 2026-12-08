@@ -31,7 +31,7 @@ export type SubscriptionSnapshot = {
 
 export function flexConfigurationDefaults(workerNodes: number, subscription: SubscriptionSnapshot | null, commercial: boolean): { nodes: number; interval: 'month' | 'year' } {
   const current = commercial && subscription?.plan.id.startsWith('flex-') ? subscription : null;
-  return { nodes: current ? Math.max(1, workerNodes, current.plan.maxClusters) : Math.max(6, workerNodes), interval: current?.plan.interval ?? 'month' };
+  return { nodes: current ? Math.max(1, workerNodes, current.plan.maxClusters) : Math.max(3, workerNodes), interval: current?.plan.interval ?? 'month' };
 }
 
 export function flexAdjustmentAction(subscription: SubscriptionSnapshot | null, quantity: number): 'cancel_reduction' | 'quantity' | 'unchanged' {

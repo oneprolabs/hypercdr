@@ -42,16 +42,22 @@ func TestSubscriptionAPIWithoutPaymentProvider(t *testing.T) {
 	plan := billing.Plan{ID: "business", Name: "Business", MaxClusters: 5, AmountMinor: 1200, Currency: "usd", Interval: "month"}
 	service.cfg.SubscriptionPlans = []billing.Plan{plan}
 	path := "/api/v1/saas/subscription"
-	for _, actor := range []platform.Principal{admin, member} {
+	for _, actor := range []platform.Principal{admin} {
 		response := call(t, service, "GET", path, nil, actor)
 		var result struct {
 			Usage     store.TenantLicenseUsage
 			Payment   struct{ Configured bool }
 			CanManage bool
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &result); response.Code != 200 || err != nil || result.Usage.Plan != "free" || result.Usage.MaxClusters != 1 || result.Payment.Configured || result.CanManage != (actor.Role == "admin") {
+		if err := json.Unmarshal(response.Body.Bytes(), &result); response.Code != 200 || err != nil || result.Usage.Plan != "free" || result.Usage.MaxClusters != 1 || result.Usage.MaxWorkerNodes != 2 || result.Payment.Configured || result.CanManage != (actor.Role == "admin") {
 			t.Fatalf("overview: %d %s %v", response.Code, response.Body.String(), err)
 		}
+	}
+	if response := call(t, service, "GET", path, nil, member); response.Code != 403 {
+		t.Fatalf("operator subscription overview: %d", response.Code)
+	}
+	if response := call(t, service, "POST", path+"/quote", map[string]any{"planId": "business", "quantity": 3}, member); response.Code != 403 {
+		t.Fatalf("operator subscription quote: %d", response.Code)
 	}
 	for _, action := range []string{"checkout", "portal"} {
 		if response := call(t, service, "POST", path+"/"+action, map[string]any{"planId": "business", "maxClusters": 1000, "tenantId": other.TenantID}, member); response.Code != 403 {

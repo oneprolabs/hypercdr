@@ -5,14 +5,18 @@ import "strings"
 func (r *Router) routes() {
 	r.mountPlatformRoutes()
 	r.mountAuthRoutes()
+	r.handleRoute("GET /api/v1/operations/health", r.operationsHealth)
+	r.handleRoute("GET /api/v1/operations/tenants", r.operationsTenants)
 	if r.productInfo.Edition == "community" {
 		r.handleRoute("GET /api/v1/audit-logs", r.listAuditLogs)
+		r.handleRoute("GET /api/v1/audit-logs/export", r.exportAuditLogs)
 	}
 	if r.productInfo.Edition == "community" {
 		r.handleRoute("GET /api/v1/diagnostic-logs", r.listDiagnosticLogs)
 		r.handleRoute("GET /api/v1/diagnostic-logs/export", r.exportDiagnosticLogs)
 		r.handleRoute("GET /api/v1/diagnostic-log-sources", r.diagnosticLogSources)
 		r.handleRoute("POST /api/v1/support-bundles", r.createSupportBundle)
+		r.handleRoute("GET /api/v1/support-bundles", r.listSupportBundles)
 		r.handleRoute("GET /api/v1/support-bundles/{name}/download", r.downloadSupportBundle)
 		r.handleRoute("DELETE /api/v1/support-bundles/{name}", r.deleteSupportBundle)
 	}

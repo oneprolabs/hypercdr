@@ -25,3 +25,11 @@ test('status transport errors are not operation failures or retryable submission
   assert.equal(operationOutcome('abort', { submitting: true }).label, 'Submitting');
   assert.equal(operationSummary('cleanup', { first: { operationTask: { status: 'succeeded' } }, second: { operationTask: { status: 'running' } }, third: { failed: true } }), '1 completed · 1 in progress · 1 failed');
 });
+
+test('missing target cleanup completes with a warning instead of spinning or claiming deletion', () => {
+  const outcome = operationOutcome('cleanup', { failed: false, operationTask: { status: 'succeeded', errorCode: 'CLEANUP_TARGET_CLUSTER_MISSING', errorMessage: 'Original cluster is missing; resource deletion skipped.' } });
+  assert.equal(outcome.label, 'Completed with warning');
+  assert.equal(outcome.tone, 'warning');
+  assert.equal(outcome.terminal, true);
+  assert.equal(outcome.retryable, false);
+});

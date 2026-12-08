@@ -1,3 +1,4 @@
+import { resolveAvailableNavigationView } from './app/extensions';
 import { HyperCDRMark } from './components/hypercdr-mark';
 import { clearBillingReturn } from './features/saas/billing-return';
 import { BusinessAccessProvider, userHasBusinessPermission } from './auth/business-access';
@@ -25,7 +26,6 @@ import ListToolbarControls from './components/list-toolbar-controls';
 import { ReleaseNotesModal } from './components/release-notes-modal';
 import { validateAuthChallenge } from './auth/challenge';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowDown,
@@ -39,7 +39,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Clock,
   Cloud,
   Database,
@@ -48,7 +47,6 @@ import {
   Eye,
   EyeOff,
   FileCode,
-  FileArchive,
   FileCog,
   Filter,
   Gauge,
@@ -77,7 +75,7 @@ import {
   Star,
   Sun,
   Moon,
-  Terminal,
+  FileSearch,
   Tags,
   Trash2,
   User,
@@ -163,7 +161,6 @@ const LazyCommunityUserManagementPage = lazyWithUpgradeRecovery(() => import('./
 const LazyOperationsCenterPage = lazyWithUpgradeRecovery(() => import('./features/operations/operations-center-page'));
 const LazyActivityLogPage = lazyWithUpgradeRecovery(() => import('./features/operations/activity-log-page'));
 const LazyDiagnosticLogsPage = lazyWithUpgradeRecovery(() => import('./features/operations/diagnostic-logs-page'));
-const LazySupportBundlePage = lazyWithUpgradeRecovery(() => import('./features/operations/support-bundle-page'));
 const LazyProfilePage = lazyWithUpgradeRecovery(() => import('./features/profile/profile-page'));
 const LazyTagManagementPage = lazyWithUpgradeRecovery(() => import('./features/tags/tag-management-page'));
 const LazyPolicyPage = lazyWithUpgradeRecovery(() => import('./features/policies/policy-page'));
@@ -180,7 +177,7 @@ const pageModules: Record<string, { preload: () => Promise<unknown> }> = {
   dashboard: LazyOverviewPage, operations: LazyOperationsCenterPage,
   storage: LazyStoragePage, policies: LazyPolicyPage,
   restore_points: LazyRestorePointPage, dr_tasks: LazyBackupRecoveryTaskPage,
-  logs: LazyDiagnosticLogsPage, support_bundle: LazySupportBundlePage,
+  logs: LazyDiagnosticLogsPage, support_bundle: LazyDiagnosticLogsPage,
   tags: LazyTagManagementPage, email_settings: LazyEmailSettingsPage,
   upgrades: LazyUpgradeManagementPage, profile: LazyProfilePage, failback: FailbackPage,
 };
@@ -297,8 +294,8 @@ const locales: Record<LocaleCode, {
       storage: ['Storage', 'Maintain shared restore-point repositories across clusters'],
       policies: ['Policies', 'Maintain application protection plans and recovery targets'],
       restore_points: ['Restore Points', 'View, drill, and take over restore points'],
-      operations: ['Operations Center', 'Monitor platform health, active DR operations, and current issues'],
-      activity: ['Activity Log', 'Review administrator actions and their results'],
+      operations: ['System Health', 'Current availability and issues that need attention'],
+      activity: ['Activity Log', 'Review authorized operations and their results'],
       logs: ['Diagnostic Logs', 'Search platform and managed-cluster diagnostic logs'],
       support_bundle: ['Support Bundle', 'Collect a comprehensive offline troubleshooting package'],
       tags: ['Tag Management', 'Create and maintain reusable application tags'],
@@ -795,6 +792,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
   }, [authSession?.session.token]);
   const [productInfo, setProductInfo] = useState<ApiProductInfo | null>(null);
   const [productCapabilities, setProductCapabilities] = useState<Record<string, { enabled?: boolean }>>({});
+  const canReadDiagnostics = authSession?.user.systemAdmin === true || authSession?.user.role === 'admin';
   const canViewResources = hasEnterpriseAuditModule || userHasBusinessPermission(authSession?.user, 'resources.view');
   const clusterRegistrationAllowed = (!hasEnterpriseAuditModule || productInfo?.license?.status === 'active') && (hasEnterpriseAuditModule || userHasBusinessPermission(authSession?.user, 'cluster.register'));
   const [passwordChangeCompleted, setPasswordChangeCompleted] = useState(false);
@@ -1569,11 +1567,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       return {
         title: 'Operations',
         items: [
-          ...(!hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled ? [{ label: 'Activity Log', desc: 'Review administrator actions and results', view: 'activity' as View, icon: ClipboardList }] : []),
+          { label: 'System Health', desc: 'Current availability and issues that need attention', view: 'operations' as View, icon: Gauge },
+          ...(!hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled ? [{ label: 'Activity Log', desc: 'Review authorized operations and results', view: 'activity' as View, icon: History }] : []),
           ...visibleExtensionModules.filter(module => module.navigation.group === 'operations').map(module => ({ label: module.navigation.label, desc: module.navigation.description, view: module.view as View, icon: module.navigation.icon })),
-          { label: 'Operations Center', desc: 'Platform health, active operations, and current issues', view: 'operations' as View, icon: Activity },
-          { label: 'Diagnostic Logs', desc: 'Search platform and managed-cluster logs', view: 'logs' as View, icon: Terminal },
-          ...(authSession?.user.systemAdmin ? [{ label: 'Support Bundle', desc: 'Collect a comprehensive troubleshooting package', view: 'support_bundle' as View, icon: FileArchive }] : []),
+          ...(canReadDiagnostics ? [{ label: 'Diagnostic Logs', desc: 'Search platform and managed-cluster logs', view: 'logs' as View, icon: FileSearch }] : []),
         ],
       };
     }
@@ -1591,9 +1588,19 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
             ...(authSession?.user.systemAdmin ? [{ label: 'Platform Version', desc: 'View the installed platform version and available updates', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
           ],
     };
-  }, [activeModule, authSession?.user.systemAdmin, hasEnterpriseAuditModule, productCapabilities.advancedAudit?.enabled, productCapabilities.advancedIdentity?.enabled, visibleExtensionModules, view, modules]);
+  }, [activeModule, authSession?.user.systemAdmin, canReadDiagnostics, hasEnterpriseAuditModule, productCapabilities.advancedAudit?.enabled, productCapabilities.advancedIdentity?.enabled, visibleExtensionModules, view, modules]);
+
+  useEffect(() => {
+    if (!authSession || !secondaryNav || (activeModule !== 'settings' && activeModule !== 'ops')) return;
+    const nextView = resolveAvailableNavigationView(view, secondaryNav.items.map(item => item.view)) as View;
+    if (nextView === view) return;
+    writeStoredView(nextView);
+    window.history.replaceState({ ...window.history.state, view: nextView }, '', window.location.href);
+    setView(nextView);
+  }, [authSession, activeModule, secondaryNav, view]);
 
   const openView = (nextView: View, options: { preserveSelectedCluster?: boolean; diagnosticTaskId?: string } = {}) => {
+    if (nextView === 'logs' && !canReadDiagnostics) return;
     if (nextView !== 'extension:license') clearBillingReturn(window.history, window.location.href);
     setClusterPickerOpen(false);
     setTaskOperationFocus([]);
@@ -2196,10 +2203,11 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 initialStorageRepos={liveApiStorageRepos}
               /></React.Suspense>
             ))}
-            {view === 'operations' && <React.Suspense fallback={<PageLoadFallback />}><LazyOperationsCenterPage toast={setToast} openLogs={(taskId) => openView('logs', { diagnosticTaskId: taskId })} openClusters={() => openView('clusters')} /></React.Suspense>}
-            {view === 'activity' && !hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled && <React.Suspense fallback={<PageLoadFallback />}><LazyActivityLogPage /></React.Suspense>}
-            {view === 'logs' && authSession && <React.Suspense fallback={<PageLoadFallback />}><LazyDiagnosticLogsPage currentUser={authSession.user} toast={setToast} advancedTenancy={productCapabilities.advancedTenancy?.enabled === true} initialTaskId={diagnosticTaskId} /></React.Suspense>}
-            {view === 'support_bundle' && authSession?.user.systemAdmin && <React.Suspense fallback={<PageLoadFallback />}><LazySupportBundlePage key={`${authSession.user.tenantId}:${authSession.user.id}`} owner={`${authSession.user.tenantId}:${authSession.user.id}`} toast={setToast} /></React.Suspense>}
+            {view === 'operations' && authSession && <React.Suspense fallback={<PageLoadFallback />}><LazyOperationsCenterPage key={`${authSession.user.id}:${authSession.user.tenantId}`} currentUser={authSession.user} openTasks={() => openView('dr_tasks')} openResource={(type,id,clusterId) => {if(type==='task'){const cluster=clusters.find(c=>c.id===clusterId);if(cluster)setSelectedCluster(cluster);openView('dr_tasks',{preserveSelectedCluster:true});setTaskOperationFocus([id]);}else openView(type==='storage'?'storage':'clusters');}} /></React.Suspense>}
+            {view === 'activity' && !hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled && <React.Suspense fallback={<PageLoadFallback />}><LazyActivityLogPage key={`${authSession?.user.id}:${authSession?.user.tenantId}`} currentUser={authSession!.user} onOpenTask={id=>{void apiGet<{clusterId:string}>(`/api/v1/tasks/${id}`).then(task=>{const cluster=clusters.find(c=>c.id===task.clusterId);if(cluster)setSelectedCluster(cluster);openView('dr_tasks',{preserveSelectedCluster:true});setTaskOperationFocus([id]);}).catch(()=>setToast('The associated task is no longer available.'));}} /></React.Suspense>}
+            {(view === 'logs'||view==='support_bundle') && !canReadDiagnostics && <div className="ee-settings-panel" role="status"><h3>Administrator access required</h3><p>Diagnostic logs are available to administrators. Task errors remain available in task details.</p></div>}
+            {(view === 'logs'||view==='support_bundle') && canReadDiagnostics && authSession && <React.Suspense fallback={<PageLoadFallback />}><LazyDiagnosticLogsPage key={`${authSession.user.id}:${authSession.user.tenantId}`} initialTool={view==='support_bundle'?'bundles':'logs'} currentUser={authSession.user} toast={setToast} advancedTenancy={productCapabilities.advancedTenancy?.enabled === true} initialTaskId={diagnosticTaskId} /></React.Suspense>}
+
             {view === 'tags' && (onboarding !== 'ready' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyTagManagementPage tags={tags} setTags={setTags} clusters={clusters} setClusters={setClusters} toast={setToast} /></React.Suspense>)}
             {view === 'email_settings' && authSession?.user.systemAdmin && <React.Suspense fallback={<PageLoadFallback />}><LazyEmailSettingsPage currentUser={authSession.user} toast={setToast} /></React.Suspense>}
             {view === 'upgrades' && authSession?.user.systemAdmin && <React.Suspense fallback={<PageLoadFallback />}><LazyUpgradeManagementPage isAdmin={authSession.user.systemAdmin} toast={setToast} refreshPlatformData={() => refreshPlatformData()} /></React.Suspense>}

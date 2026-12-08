@@ -37,8 +37,8 @@ func (s *Service) roles(w http.ResponseWriter, r *http.Request, p platform.Princ
 		return
 	}
 	items := []organizationRole{
-		{ID: "admin", Name: "Administrator", Description: "All organization business and administration permissions. Platform administration is separate.", BuiltIn: true, Permissions: accesscontrol.All()},
-		{ID: "operator", Name: "Operator", Description: "All business permissions. No member, role, organization or license management.", BuiltIn: true, Permissions: accesscontrol.All()},
+		{ID: "admin", Name: "Administrator", Description: "Manage business operations, organization settings, members, roles, subscriptions and diagnostics within the organization. Platform-wide administration requires a separate system administrator privilege.", BuiltIn: true, Permissions: accesscontrol.All()},
+		{ID: "operator", Name: "Operator", Description: "Perform business operations within the organization, including deletion and termination; view task details, business activity, organization information and members. Cannot edit organization settings or members, access role management or subscriptions, or access raw diagnostic logs or support bundles.", BuiltIn: true, Permissions: accesscontrol.All()},
 	}
 	for index := range items {
 		if err := s.db.QueryRowContext(r.Context(), `select (select count(*) from users where tenant_id=$1 and role=$2 and custom_role_id is null),(select count(*) from saas_onboarding_tokens where tenant_id=$1 and kind='invitation' and role_id=$2 and custom_role_id is null and consumed_at is null and expires_at>now())`, p.TenantID, items[index].ID).Scan(&items[index].MemberCount, &items[index].PendingCount); err != nil {
@@ -59,6 +59,7 @@ func (s *Service) roles(w http.ResponseWriter, r *http.Request, p platform.Princ
 			internal(w)
 			return
 		}
+		role.Permissions = accesscontrol.Effective(role.Permissions)
 		items = append(items, role)
 	}
 	if rows.Err() != nil {
@@ -103,9 +104,7 @@ func (s *Service) mutateRole(w http.ResponseWriter, r *http.Request, p platform.
 			problem(w, 409, "role_name_reserved", "This name is reserved for a built-in role.")
 			return
 		}
-		if in.Permissions == nil {
-			in.Permissions = []string{}
-		}
+		in.Permissions = accesscontrol.Effective(in.Permissions)
 	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {

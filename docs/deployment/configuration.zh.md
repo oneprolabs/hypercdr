@@ -46,7 +46,7 @@ Google 登录校验签名、issuer、audience、有效期、已验证邮箱、st
 
 ## Stripe 支付配置
 
-Flex 付费用户可在订阅页增加节点数，由 Stripe 展示并确认本期补差价；修改原订阅，保留平台变更历史和 Stripe 账单。只有核验付款成功后才增加容量，付款失败时保留原已付费容量。本阶段保持原付款周期，不提供减少节点数或切换付款周期。当前使用不超过 5 个节点时，可申请到期降级 Free；已付费周期内权益不变。「Manage billing」用于账单、支付方式和取消续订。
+Flex 付费用户可在订阅页增加节点数，由 Stripe 展示并确认本期补差价；修改原订阅，保留平台变更历史和 Stripe 账单。只有核验付款成功后才增加容量，付款失败时保留原已付费容量。本阶段保持原付款周期，不提供减少节点数或切换付款周期。当前使用不超过 2 个节点时，可申请到期降级 Free；已付费周期内权益不变。「Manage billing」用于账单、支付方式和取消续订。
 
 可选沙箱集成验证：`HCDR_STRIPE_SANDBOX_TEST_CONFIG=/private/path/stripe.env bash scripts/test-backend.sh ./pkg/saas -run TestSubscriptionChangeStripeSandbox -count=1`。只允许测试密钥，使用隔离测试数据库、临时沙箱客户和订阅，结束后清除临时客户和订阅，不修改已安装平台的组织权益。
 

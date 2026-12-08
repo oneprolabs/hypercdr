@@ -1,11 +1,10 @@
-# Organization roles and cluster licensing
+# Organization roles, subscriptions and legacy licensing
 
 ## Authorization
 
 Community members have one role. Administrator and Operator are immutable,
 shared built-in definitions. Operator has every business permission, including
-destructive business operations, but no organization, member, role or license
-management permissions. Platform administration remains separate.
+destructive business operations, and authorized task details/business activity, with read-only access to organization information and members. Operator cannot edit organization information or members, access role management or subscriptions. Raw diagnostic logs and support bundles require an administrator. Tenant administrators manage their organization and subscription; platform administration remains separate.
 
 Administrators create organization-local business roles. Role names are
 case-insensitively unique within their organization. Custom roles cannot grant
@@ -28,13 +27,21 @@ The authoritative business catalog is `backend/pkg/accesscontrol/permissions.go`
 | `storage.manage` | Manage object storage repositories |
 | `policy.manage` | Manage protection policies |
 | `task.abort` | Force abort, also requiring the task's business permission |
-| `diagnostics.manage` | Collect cluster diagnostics |
+
 
 Removing a protection plan also requires `backup.delete`. Unregistering with
 explicit backup deletion requires both unregister and backup deletion permission.
 Retry, cancellation and cleanup permissions derive from the persisted task, not
 a caller-supplied task type. Installation token consumption checks the creator's
 current membership and registration permission.
+
+## Current subscription and diagnostics boundary
+
+The current console uses Subscription & billing. Subscription pages, subscription queries, pricing quotes and billing management are available only to organization administrators or system administrators. Operators cannot access subscriptions. Business permissions never grant organization, member, role, subscription or platform administration.
+
+`diagnostics.manage` is retired from the assignable business catalog because raw diagnostics require an administrator identity. Older stored grants do not authorize access and are omitted from role/session responses. Older client submissions containing that key are accepted for compatibility, but the key is discarded on save. Existing stored rows are not migrated or deleted. Operators retain authorized task errors/events through `resources.view`. The role page describes diagnostic and administrative access separately from selectable business grants.
+
+The active subscription model grants Free two worker nodes, unlimited SaaS cluster registrations and the existing 30-day over-quota grace period. Paid capacity and legacy offline-license verification are unchanged. See [subscription pricing](../design/subscription-pricing.md). The sections below document the retained legacy cluster-license flow, not an extra current console menu.
 
 ## Entitlement
 

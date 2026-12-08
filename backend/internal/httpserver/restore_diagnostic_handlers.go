@@ -330,6 +330,9 @@ func (r *Router) recordClusterLogCoverage(clusterID, component string, requested
 }
 
 func (r *Router) searchClusterLogs(w http.ResponseWriter, req *http.Request) {
+	if !r.authorizeOperationsCluster(w, req) {
+		return
+	}
 	clusterID := req.PathValue("id")
 	var body clusterLogSearchRequest
 	if decodeJSON(req, &body) != nil || !map[string]bool{"comm-agent": true, "velero": true, "node-agent": true}[body.Component] {

@@ -142,6 +142,17 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 					LastCollectedAt: inventory.Payload.CollectedAt,
 				})
 			}
+			// Summary reports contain the complete node list even when Full is
+			// false (periodic collection). Normalize both legacy and current scope.
+			// Capability-only reports must retain their summary.
+			if inventory.Payload.Scope == "" || inventory.Payload.Scope == "summary" {
+				inventory.Payload.Cluster.NodeCount = 0
+				for _, node := range inventory.Payload.Nodes {
+					if protocol.IsWorkerNodeRole(node.Role) {
+						inventory.Payload.Cluster.NodeCount++
+					}
+				}
+			}
 			updated, ok, err := r.store.ApplyInventory(store.InventoryInput{
 				ClusterID:            clusterID,
 				KubeVersion:          inventory.Payload.Cluster.KubeVersion,
@@ -173,10 +184,10 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 				r.logger.Warn("inventory for unknown cluster", "cluster_id", clusterID)
 				return
 			}
-			if r.editionMetering != nil && inventory.Payload.Full && inventory.Payload.Scope == "" {
+			if r.editionMetering != nil && (inventory.Payload.Scope == "" || inventory.Payload.Scope == "summary") {
 				nodes := make([]EditionMeteredNode, 0, len(inventory.Payload.Nodes))
 				for _, node := range inventory.Payload.Nodes {
-					billable := !(node.Role == "control-plane" && node.Unschedulable)
+					billable := protocol.IsWorkerNodeRole(node.Role)
 					nodes = append(nodes, EditionMeteredNode{Name: node.Name, Billable: billable})
 				}
 				if meterErr := r.editionMetering(r.backgroundContext(), EditionMeteringEvent{Operation: "cluster.inventory", TenantID: updated.TenantID, ClusterID: updated.ID, Nodes: nodes}); meterErr != nil {

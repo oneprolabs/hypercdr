@@ -103,7 +103,7 @@ does not create new paid access. Existing unexpired confirmed access is retained
 until a subsequent successful reconciliation or its previously stored expiry.
 
 Scheduled cancellation preserves confirmed paid access until expiry. Expiry
-returns to Free (five worker nodes), retaining existing recovery points. After
+returns to Free (two worker nodes), retaining existing recovery points. After
 the 30-day over-quota grace period new Sync, Drill and real recovery are restricted.
 For an active subscription, a positive `cancel_at` equal to its item period end
 also represents period-end cancellation, even when `cancel_at_period_end` is

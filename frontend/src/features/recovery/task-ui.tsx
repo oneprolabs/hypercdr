@@ -1,3 +1,4 @@
+import { taskStartupPresentation } from './submission-feedback';
 import React from 'react';
 import { TakeoverLifecyclePanel } from './takeover-lifecycle-panel';
 import { takeoverPresentation } from './takeover-lifecycle-model';
@@ -857,6 +858,8 @@ export function taskStatusDisplay(task: ApiTask, events: ApiTaskEvent[]): TaskSt
 	}
 	const takeover = takeoverPresentation(task);
 	if (takeover && !isActiveTaskStatus(task.status)) return { stage: takeover.label, detail: takeover.detail, dataTransfer: false };
+	const startup = taskStartupPresentation(task, events);
+	if (startup) return startup;
 	if (task.type === 'backup' && task.status === 'queued' && !(Date.parse(task.dispatchedAt || '') > 0) && !(Date.parse(task.startedAt || '') > 0)) {
 		return { stage: 'Queued', detail: 'Waiting for cluster capacity, configuration, or agent availability.', dataTransfer: false };
 	}
@@ -1307,12 +1310,12 @@ export function drStatusForPlan(status: string | undefined): { label: string; to
       return { label: 'Ready', tone: 'warn', title: 'Source backup schedule is active. Target cluster storage needs attention; restore, drill, and takeover may be unavailable until BSL is reconfigured.' };
 	case 'configuring':
     case 'activating_storage':
-      return { label: 'Configuring...', tone: 'progress', title: 'DR configuration is being applied. Storage and schedule setup continue automatically.' };
+      return { label: 'Applying configuration', tone: 'progress', title: 'DR configuration is being applied. Storage and schedule setup continue automatically.' };
 	case 'configuration_failed':
     case 'storage_failed':
 	  return { label: 'Configuration failed', tone: 'warn', title: 'DR configuration failed while preparing storage. Open error details to review the cause and retry.' };
     case 'activating_schedule':
-      return { label: 'Configuring...', tone: 'progress', title: 'DR configuration is being applied. Storage is ready and schedule setup is continuing automatically.' };
+      return { label: 'Applying configuration', tone: 'progress', title: 'DR configuration is being applied. Storage is ready and schedule setup is continuing automatically.' };
     case 'schedule_failed':
 	  return { label: 'Configuration failed', tone: 'warn', title: 'DR configuration failed while preparing the schedule. Open error details to review the cause and retry.' };
 	case 'cleaning':
@@ -1323,11 +1326,11 @@ export function drStatusForPlan(status: string | undefined): { label: string; to
     case 'disabled':
       return { label: 'Disabled', tone: 'muted', title: 'Protection plan is disabled' };
     case 'pending_activation':
-      return { label: 'Configuring...', tone: 'progress', title: 'DR configuration has been saved and is being applied.' };
+      return { label: 'Applying configuration', tone: 'progress', title: 'DR configuration has been saved and is being applied.' };
     case '':
       return { label: 'Not configured', tone: 'muted', title: 'No DR configuration is available.' };
     default:
-      return { label: 'Configuring...', tone: 'progress', title: status ? `DR configuration is being applied (${status}).` : 'DR configuration is being applied.' };
+      return { label: 'Applying configuration', tone: 'progress', title: status ? `DR configuration is being applied (${status}).` : 'DR configuration is being applied.' };
   }
 }
 

@@ -48,7 +48,7 @@ func TestSupportBundleRequiresSystemAdministrator(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+session.Token)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
-			if w.Code != 403 {
+			if (role == "operator" && w.Code != 403) || (role == "admin" && item.method == "POST" && w.Code != 400) || (role == "admin" && item.method != "POST" && w.Code != 404) {
 				t.Fatalf("%s %s: %d %s", role, item.method, w.Code, w.Body.String())
 			}
 		}
@@ -103,7 +103,7 @@ func TestSupportContractsMountedAndWireResponses(t *testing.T) {
 			t.Fatal("placeholder remains")
 		}
 	}
-	if count != 3 {
+	if count != 4 {
 		t.Fatalf("coverage %d", count)
 	}
 	// Decoder rejection is tested without collecting any host or cluster data.

@@ -24,6 +24,7 @@ func (s *PostgresStore) populateUserAccess(user *User) error {
 		if err := json.Unmarshal(raw, &user.Permissions); err != nil {
 			return err
 		}
+		user.Permissions = accesscontrol.Effective(user.Permissions)
 	}
 	return nil
 }
