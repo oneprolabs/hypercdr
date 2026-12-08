@@ -186,8 +186,8 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
             </div>
             <code data-install-command>{{ copy.openSource.install.command }}</code>
           </div>
-          <p class="install-guidance">{{ copy.openSource.install.guidance }}</p>
         </div>
+        <p class="install-guidance">{{ copy.openSource.install.guidance }}</p>
       </section>
 
       <!-- 联系我们 -->
