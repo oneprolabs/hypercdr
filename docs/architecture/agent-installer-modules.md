@@ -1,19 +1,30 @@
 # Agent installer module architecture
 
-HyperCDR exposes one user-facing `/install.sh` command. The control plane
-assembles that response in memory from independently maintained installer
-modules, so modularity does not add downloads or network round trips.
+HyperCDR exposes one user-facing `/install.sh` download. On the first successful
+download after an API process starts, it assembles the independently maintained
+installer modules and active component versions into a static runtime file.
+Subsequent downloads serve that same file; request Host, TLS and forwarded headers
+never change its contents. Concurrent downloads share the same generation lock.
+A failed generation returns HTTP 503 and may be retried; it never publishes a
+partial file. The process removes its temporary artifact during graceful shutdown.
 
-For Native Kubernetes, CCE and OpenShift, the default Agent WebSocket endpoint
-uses the installer download request's host and port (forwarded host/protocol
-when behind a reverse proxy). HTTPS becomes WSS, HTTP becomes WS, and the path
-is `/ws/agent`. Installer defaults ignore configured Agent private, public and
-primary endpoint variables; generated commands do not inject these variables.
-Reverse proxies must preserve the external host and protocol and support
-WebSocket upgrades on `/ws/agent`. The optional `--platform-ip` replaces the
-host with an IPv4 address while retaining the download entry's port and protocol.
-Legacy `--endpoint`, `--endpoint-private` and `--endpoint-public` arguments are
-rejected as unknown parameters. Existing installed Agents are not changed.
+For Native Kubernetes, CCE and OpenShift, all embedded platform URLs use the
+configured external platform address: platform public endpoint settings first,
+then `HCDR_PUBLIC_BASE_URL`, then `HCDR_BASE_URL`. Missing or invalid configuration
+returns a clear error rather than guessing from proxy headers. For example,
+`https://192.168.9.159:12443` embeds
+`wss://192.168.9.159:12443/ws/agent`, including the custom port. HTTPS becomes WSS,
+HTTP becomes WS. Token validation, certificates, uninstaller and CRDs use the same
+base address. Agent private/public/primary endpoint environment variables do not
+override this address. Restart the API after changing the external address or
+active component versions to regenerate the artifact. Existing installed Agents
+are not changed.
+
+The optional `--platform-ip` replaces only the IP while retaining the configured
+port and protocol. Legacy `--endpoint`, `--endpoint-private` and
+`--endpoint-public` arguments remain rejected. A download via another alias still
+uses the configured external platform address. Nginx needs no Host preservation
+change for installer defaults; WebSocket upgrade forwarding is still required.
 
 ## Incomplete-installation retry
 
@@ -45,10 +56,6 @@ The normal fresh installation then recreates the namespace and components.
 Application namespaces, shared Velero CRDs, StorageClasses, storage drivers,
 external backups and OADP resources outside the dedicated namespace are retained.
 Failure handling retains target resources for diagnosis and a confirmed retry.
-
-The production edge proxy preserves the external Host including its port using
-`$http_host`, so downloading via an IP and custom HTTPS port produces the same
-WebSocket authority. Domain access with the default HTTPS port remains unchanged.
 
 ## Dependency direction
 

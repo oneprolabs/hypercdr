@@ -28,22 +28,12 @@ func (r *Router) publicBaseURL(req *http.Request) string {
 	return strings.TrimRight(proto+"://"+host, "/")
 }
 
-func (r *Router) installerAgentWSEndpoint(req *http.Request) string {
-	host := req.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = req.Host
+// installerWSEndpoint accepts only a validated deployment address, never a request.
+func installerWSEndpoint(base string) string {
+	if strings.HasPrefix(base, "https://") {
+		return "wss://" + strings.TrimPrefix(base, "https://") + "/ws/agent"
 	}
-	proto := req.Header.Get("X-Forwarded-Proto")
-	if proto == "" {
-		proto = "http"
-		if req.TLS != nil {
-			proto = "https"
-		}
-	}
-	if proto == "https" {
-		return "wss://" + host + "/ws/agent"
-	}
-	return "ws://" + host + "/ws/agent"
+	return "ws://" + strings.TrimPrefix(base, "http://") + "/ws/agent"
 }
 
 func (r *Router) agentWSEndpoint(req *http.Request) string {

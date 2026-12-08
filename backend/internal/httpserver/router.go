@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,8 @@ import (
 )
 
 type Router struct {
+	installerFileMu        sync.Mutex
+	installerFile          string
 	cacheSettingsMu        sync.Mutex
 	workerContext          context.Context
 	stopWorkers            context.CancelFunc
@@ -555,6 +558,11 @@ type managedRouter struct {
 }
 
 func (h *managedRouter) Close(ctx context.Context) error {
+	h.router.installerFileMu.Lock()
+	if h.router.installerFile != "" {
+		_ = os.Remove(h.router.installerFile)
+	}
+	h.router.installerFileMu.Unlock()
 	h.router.workerMu.Lock()
 	h.router.workersClosing = true
 	h.router.stopWorkers()

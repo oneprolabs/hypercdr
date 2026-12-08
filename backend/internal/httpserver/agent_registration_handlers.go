@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,29 +129,28 @@ func (r *Router) prepareNodeScript(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write([]byte(script))
 }
 
-func (r *Router) installScript(w http.ResponseWriter, req *http.Request) {
-	agentTarget, agentErr := r.componentTarget(req.Context(), "comm-agent")
-	oadpAgentTarget, oadpAgentErr := r.componentTarget(req.Context(), "oadp-comm-agent")
-	oadpCatalogTarget, oadpCatalogErr := r.componentTarget(req.Context(), "oadp-catalog")
+func (r *Router) renderInstallScript(ctx context.Context, base string) (string, error) {
+	agentTarget, agentErr := r.componentTarget(ctx, "comm-agent")
+	oadpAgentTarget, oadpAgentErr := r.componentTarget(ctx, "oadp-comm-agent")
+	oadpCatalogTarget, oadpCatalogErr := r.componentTarget(ctx, "oadp-catalog")
 	oadpRuntimeNames := []string{"oadp-bundle", "oadp-operator", "oadp-velero", "oadp-openshift-plugin", "oadp-aws-plugin", "oadp-restore-helper"}
 	oadpRuntimeImages := make([]string, 0, len(oadpRuntimeNames))
 	var oadpRuntimeErr error
 	for _, name := range oadpRuntimeNames {
-		target, err := r.componentTarget(req.Context(), name)
+		target, err := r.componentTarget(ctx, name)
 		if err != nil || strings.TrimSpace(target.Image) == "" {
 			oadpRuntimeErr = fmt.Errorf("%s target unavailable: %w", name, err)
 			break
 		}
 		oadpRuntimeImages = append(oadpRuntimeImages, immutableImageReference(target.Image, target.ImageDigest))
 	}
-	veleroTarget, veleroErr := r.componentTarget(req.Context(), "velero")
-	awsTarget, awsErr := r.componentTarget(req.Context(), "velero-plugin-for-aws")
-	azureTarget, azureErr := r.componentTarget(req.Context(), "velero-plugin-for-microsoft-azure")
-	gcpTarget, gcpErr := r.componentTarget(req.Context(), "velero-plugin-for-gcp")
+	veleroTarget, veleroErr := r.componentTarget(ctx, "velero")
+	awsTarget, awsErr := r.componentTarget(ctx, "velero-plugin-for-aws")
+	azureTarget, azureErr := r.componentTarget(ctx, "velero-plugin-for-microsoft-azure")
+	gcpTarget, gcpErr := r.componentTarget(ctx, "velero-plugin-for-gcp")
 	if agentErr != nil || veleroErr != nil || awsErr != nil || azureErr != nil || gcpErr != nil {
 		r.logger.Error("failed to resolve active release manifest for install script", "agent_error", agentErr, "velero_error", veleroErr, "aws_plugin_error", awsErr, "azure_plugin_error", azureErr, "gcp_plugin_error", gcpErr)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "component_target_unavailable", "message": "Active cluster component versions are not available."})
-		return
+		return "", fmt.Errorf("active cluster component versions are not available")
 	}
 	if oadpAgentErr != nil || strings.TrimSpace(oadpAgentTarget.Image) == "" {
 		// Backward-compatible fallback for an active release created before the
@@ -168,8 +168,7 @@ func (r *Router) installScript(w http.ResponseWriter, req *http.Request) {
 	modules, moduleErr := assembledInstallerModules()
 	if moduleErr != nil {
 		r.logger.Error("failed to assemble installer provider modules", "error", moduleErr)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "installer_modules_unavailable"})
-		return
+		return "", moduleErr
 	}
 	script := strings.ReplaceAll(installScriptTemplate, "{{AGENT_IMAGE}}", agentTarget.Image)
 	script = strings.ReplaceAll(script, "{{OADP_AGENT_IMAGE}}", immutableImageReference(oadpAgentTarget.Image, oadpAgentTarget.ImageDigest))
@@ -177,12 +176,12 @@ func (r *Router) installScript(w http.ResponseWriter, req *http.Request) {
 	script = strings.ReplaceAll(script, "{{OADP_RUNTIME_IMAGES}}", strings.Join(oadpRuntimeImages, " "))
 	script = strings.ReplaceAll(script, "{{INSTALLER_PROVIDER_MODULES}}", modules)
 	script = strings.ReplaceAll(script, "{{AGENT_NAMESPACE}}", r.cfg.AgentNamespace)
-	script = strings.ReplaceAll(script, "{{AGENT_WS_ENDPOINT}}", r.installerAgentWSEndpoint(req))
-	script = strings.ReplaceAll(script, "{{TOKEN_VALIDATE_URL}}", r.publicBaseURL(req)+"/api/v1/agent-tokens/validate")
-	script = strings.ReplaceAll(script, "{{AGENT_UNINSTALL_URL}}", r.publicBaseURL(req)+"/uninstall-agent.sh")
-	script = strings.ReplaceAll(script, "{{VELERO_CRDS_URL}}", r.publicBaseURL(req)+veleroCRDsPath)
-	script = strings.ReplaceAll(script, "{{REGISTRY_CA_URL}}", r.publicBaseURL(req)+"/assets/registry/ca.crt")
-	script = strings.ReplaceAll(script, "{{PLATFORM_CA_URL}}", r.publicBaseURL(req)+"/assets/platform/ca.crt")
+	script = strings.ReplaceAll(script, "{{AGENT_WS_ENDPOINT}}", installerWSEndpoint(base))
+	script = strings.ReplaceAll(script, "{{TOKEN_VALIDATE_URL}}", base+"/api/v1/agent-tokens/validate")
+	script = strings.ReplaceAll(script, "{{AGENT_UNINSTALL_URL}}", base+"/uninstall-agent.sh")
+	script = strings.ReplaceAll(script, "{{VELERO_CRDS_URL}}", base+veleroCRDsPath)
+	script = strings.ReplaceAll(script, "{{REGISTRY_CA_URL}}", base+"/assets/registry/ca.crt")
+	script = strings.ReplaceAll(script, "{{PLATFORM_CA_URL}}", base+"/assets/platform/ca.crt")
 	veleroInstallImage := veleroTarget.Image
 	if validImageDigest(veleroTarget.ImageDigest) {
 		veleroInstallImage = strings.SplitN(veleroInstallImage, "@", 2)[0] + "@" + veleroTarget.ImageDigest
@@ -191,9 +190,7 @@ func (r *Router) installScript(w http.ResponseWriter, req *http.Request) {
 	script = strings.ReplaceAll(script, "{{VELERO_AWS_PLUGIN_IMAGE}}", awsTarget.Image)
 	script = strings.ReplaceAll(script, "{{VELERO_AZURE_PLUGIN_IMAGE}}", azureTarget.Image)
 	script = strings.ReplaceAll(script, "{{VELERO_GCP_PLUGIN_IMAGE}}", gcpTarget.Image)
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(script))
+	return script, nil
 }
 
 func (r *Router) veleroCRDs(w http.ResponseWriter, req *http.Request) {

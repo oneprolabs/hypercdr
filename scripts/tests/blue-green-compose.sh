@@ -58,9 +58,6 @@ grep -Fq 'proxy_pass http://$hypercdr_api_active' "${ROOT_DIR}/docker/nginx/edge
 grep -Fq 'proxy_pass http://$hypercdr_frontend_active' "${ROOT_DIR}/docker/nginx/edge.conf"
 grep -Fq 'listen 443 ssl default_server;' "${ROOT_DIR}/docker/nginx/edge.conf"
 grep -Fq 'ssl_certificate /etc/hypercdr/tls/tls.crt;' "${ROOT_DIR}/docker/nginx/edge.conf"
-# Preserve the external authority (including custom HTTPS ports) for installers.
-grep -Fq 'proxy_set_header Host $http_host;' "${ROOT_DIR}/docker/nginx/edge.conf"
-! grep -Fq 'proxy_set_header Host $host;' "${ROOT_DIR}/docker/nginx/edge.conf"
 jq -e '.services["hypercdr-platform-api-blue"].networks | has("hypercdr-egress")' "${RUNTIME_DIR}/compose.json" >/dev/null
 jq -e '.services["hypercdr-platform-api-green"].networks | has("hypercdr-egress")' "${RUNTIME_DIR}/compose.json" >/dev/null
 jq -e '(.services["hypercdr-platform-frontend-blue"].networks | has("hypercdr-egress")) | not' "${RUNTIME_DIR}/compose.json" >/dev/null

@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
@@ -20,16 +19,17 @@ func TestInstallerEndpointDefaults(t *testing.T) {
 		{"domain", "https://app.hypercdr.com/install.sh", "", "", "wss://app.hypercdr.com/ws/agent"},
 		{"ip", "https://192.168.8.149:12443/install.sh", "", "", "wss://192.168.8.149:12443/ws/agent"},
 		{"http", "http://platform:18080/install.sh", "", "", "ws://platform:18080/ws/agent"},
-		{"proxy", "http://api:18080/install.sh", "app.hypercdr.com", "https", "wss://app.hypercdr.com/ws/agent"},
-		{"proxy-ip", "http://api:18080/install.sh", "192.168.8.149:12443", "https", "wss://192.168.8.149:12443/ws/agent"},
+		{"proxy", "http://api:18080/install.sh", "app.hypercdr.com", "https", "ws://api:18080/ws/agent"},
+		{"proxy-ip", "http://api:18080/install.sh", "192.168.8.149:12443", "https", "ws://api:18080/ws/agent"},
 		{"ipv6", "https://[2001:db8::1]:12443/install.sh", "", "", "wss://[2001:db8::1]:12443/ws/agent"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			router := &Router{cfg: config.Config{PublicBaseURL: "https://old-platform:9443", AgentPrivateWSEndpoint: "wss://private/ws/agent", AgentWSEndpoint: "wss://configured/ws/agent", AgentPublicWSEndpoint: "wss://public/ws/agent"}}
-			req := httptest.NewRequest("GET", test.address, nil)
-			req.Header.Set("X-Forwarded-Host", test.forwardedHost)
-			req.Header.Set("X-Forwarded-Proto", test.forwardedProto)
-			if got := router.installerAgentWSEndpoint(req); got != test.want {
+			router := &Router{cfg: config.Config{PublicBaseURL: strings.TrimSuffix(test.address, "/install.sh"), AgentPrivateWSEndpoint: "wss://private/ws/agent", AgentWSEndpoint: "wss://configured/ws/agent", AgentPublicWSEndpoint: "wss://public/ws/agent"}}
+			base, err := router.installerBaseURL()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := installerWSEndpoint(base); got != test.want {
 				t.Fatalf("endpoint = %q, want %q", got, test.want)
 			}
 		})

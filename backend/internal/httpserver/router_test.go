@@ -912,6 +912,7 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		VeleroAzurePlugin:      "registry.local:5000/hypercdr/velero-plugin-for-microsoft-azure:v1.13.0",
 		VeleroGCPPlugin:        "registry.local:5000/hypercdr/velero-plugin-for-gcp:v1.13.0",
 		AgentPrivateWSEndpoint: "wss://10.0.0.10:12443/ws/agent",
+		PublicBaseURL:          "https://configured.example:12443",
 	}, logger, repo))
 	defer server.Close()
 
@@ -925,8 +926,8 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := body.String()
-	if !strings.Contains(text, `ENDPOINT="ws://`+strings.TrimPrefix(server.URL, "http://")+`/ws/agent"`) || !strings.Contains(text, `INSTALL_REGISTRY_CA="false"`) {
-		t.Fatal("installer must use the download address and skip registry CA installation by default")
+	if !strings.Contains(text, `ENDPOINT="wss://configured.example:12443/ws/agent"`) || !strings.Contains(text, `INSTALL_REGISTRY_CA="false"`) {
+		t.Fatal("installer must use the configured address and skip registry CA installation by default")
 	}
 	if !strings.Contains(text, `VELERO_IMAGE="registry.local:5000/hypercdr/velero:v1.17.2@sha256:`+strings.Repeat("a", 64)+`"`) {
 		t.Fatal("installer must pin the published Velero digest while preserving the capability tag")
