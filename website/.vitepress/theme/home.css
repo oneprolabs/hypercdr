@@ -537,9 +537,9 @@ html:has(.hcdr-home) {
   white-space:pre-wrap;
   color:#334155
 }
-.install-card .install-guidance {
-  margin:0;
-  padding:0 22px 20px;
+.install-panel { min-width:0; }
+.install-panel .install-guidance {
+  margin:12px 0 0;
   color:var(--muted);
   font-size:12px;
   line-height:1.7;
