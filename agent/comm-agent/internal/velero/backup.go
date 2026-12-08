@@ -27,21 +27,22 @@ type ManifestMetadata struct {
 // intentionally close to upstream so future fields can be added without
 // protocol changes on the platform side.
 type BackupManifestSpec struct {
-	Metadata                         *BackupTemplateMetadata `json:"metadata,omitempty"`
-	IncludedNamespaces               []string                `json:"includedNamespaces"`
-	IncludedResources                []string                `json:"includedResources,omitempty"`
-	ExcludedNamespaces               []string                `json:"excludedNamespaces,omitempty"`
-	ExcludedResources                []string                `json:"excludedResources,omitempty"`
-	IncludedClusterScopedResources   []string                `json:"includedClusterScopedResources,omitempty"`
-	IncludedNamespaceScopedResources []string                `json:"includedNamespaceScopedResources,omitempty"`
-	ExcludedClusterScopedResources   []string                `json:"excludedClusterScopedResources,omitempty"`
-	ExcludedNamespaceScopedResources []string                `json:"excludedNamespaceScopedResources,omitempty"`
-	LabelSelector                    *protocol.LabelSelector `json:"labelSelector,omitempty"`
-	StorageLocation                  string                  `json:"storageLocation,omitempty"`
-	IncludeClusterResources          *bool                   `json:"includeClusterResources,omitempty"`
-	SnapshotVolumes                  *bool                   `json:"snapshotVolumes,omitempty"`
-	DefaultVolumesToFsBackup         *bool                   `json:"defaultVolumesToFsBackup,omitempty"`
-	SnapshotMoveData                 *bool                   `json:"snapshotMoveData,omitempty"`
+	ResourcePolicy                   *ResourcePolicyReference `json:"resourcePolicy,omitempty"`
+	Metadata                         *BackupTemplateMetadata  `json:"metadata,omitempty"`
+	IncludedNamespaces               []string                 `json:"includedNamespaces"`
+	IncludedResources                []string                 `json:"includedResources,omitempty"`
+	ExcludedNamespaces               []string                 `json:"excludedNamespaces,omitempty"`
+	ExcludedResources                []string                 `json:"excludedResources,omitempty"`
+	IncludedClusterScopedResources   []string                 `json:"includedClusterScopedResources,omitempty"`
+	IncludedNamespaceScopedResources []string                 `json:"includedNamespaceScopedResources,omitempty"`
+	ExcludedClusterScopedResources   []string                 `json:"excludedClusterScopedResources,omitempty"`
+	ExcludedNamespaceScopedResources []string                 `json:"excludedNamespaceScopedResources,omitempty"`
+	LabelSelector                    *protocol.LabelSelector  `json:"labelSelector,omitempty"`
+	StorageLocation                  string                   `json:"storageLocation,omitempty"`
+	IncludeClusterResources          *bool                    `json:"includeClusterResources,omitempty"`
+	SnapshotVolumes                  *bool                    `json:"snapshotVolumes,omitempty"`
+	DefaultVolumesToFsBackup         *bool                    `json:"defaultVolumesToFsBackup,omitempty"`
+	SnapshotMoveData                 *bool                    `json:"snapshotMoveData,omitempty"`
 }
 
 type BackupTemplateMetadata struct {
@@ -253,4 +254,10 @@ func sanitizeName(value string) string {
 		return "backup"
 	}
 	return value
+}
+
+// ResourcePolicyReference selects a native Velero volume policy ConfigMap.
+type ResourcePolicyReference struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }

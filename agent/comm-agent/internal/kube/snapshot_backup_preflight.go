@@ -23,15 +23,6 @@ func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, name
 			return nil, fmt.Errorf("invalid or duplicate snapshot namespace")
 		}
 		seen[namespace] = true
-		pods, err := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(namespace).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("read snapshot Pod annotations: %w", err)
-		}
-		for _, pod := range pods.Items {
-			if pod.GetAnnotations()["backup.velero.io/backup-volumes"] != "" {
-				return nil, fmt.Errorf("Pod %s/%s explicitly requests file-level backup; refusing mixed snapshot/file capture", namespace, pod.GetName())
-			}
-		}
 		claims, err := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}).Namespace(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("read snapshot PVC inventory: %w", err)

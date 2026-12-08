@@ -44,7 +44,7 @@ func TestOrdinarySnapshotBackupPreflightFailsClosed(t *testing.T) {
 				namespaces = []string{"*"}
 			}
 			annotations, err := NewDynamicManifestApplierWithClient(client).PrepareSnapshotBackup(context.Background(), namespaces)
-			if (err == nil) != (scenario == "valid" || scenario == "empty") {
+			if (err == nil) != (scenario == "valid" || scenario == "empty" || scenario == "mixed-fsb") {
 				t.Fatalf("unexpected preflight result: %v, %v", annotations, err)
 			}
 			if scenario == "valid" && annotations["velero.io/csi-volumesnapshot-class_test.csi"] != "snapshot-class" {

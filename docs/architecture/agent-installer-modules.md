@@ -17,27 +17,38 @@ rejected as unknown parameters. Existing installed Agents are not changed.
 
 ## Incomplete-installation retry
 
-The installer records `installing` in its owned `hypercdr-install-state`
-ConfigMap and changes it to `registered` after registration is confirmed.
-Retry cleanup is offered only when that state and resource ownership are
-verified, no registration credential exists, the communication Agent is not
-ready, and its state PVC is absent or unbound. Older installations without
-verifiable state, ready Agents, registered installations, API inspection errors,
-and bound or uncertain PVCs are refused without cleanup.
+Registration credentials are checked first, including in other namespaces.
+If `hypercdr-agent-credential` exists, registration exits without changing any
+resources and directs the user to unregister on the existing control platform.
+Pod readiness is not registration success. The installer still records
+`installing` and changes the state to `registered` after successful registration.
 
-The interactive prompt lists the exact existing resources and defaults to No.
-Declining or running without an interactive terminal stops installation without
-deleting anything. After consent, ownership and state are rechecked. Only the
-owned communication Deployment, bootstrap Secret and unbound state PVC are
-removed, with UID/resource-version deletion preconditions. A changed resource
-or deletion timeout stops cleanup; finalizers are never forced away.
+Without credentials, recognizable HyperCDR remnants trigger a default-No
+interactive cleanup prompt. A fresh installation needs no additional prompt.
+Ready Agent Pods and a bound Agent state PVC do not prevent retry cleanup.
+Declining, EOF or a missing interactive terminal exits without deletion.
 
-The target namespace is reused, never deleted by retry cleanup or failure
-handling. Velero/OADP, cluster-scoped permissions, shared CRDs, StorageClasses,
-bound volumes and unrelated resources are retained. A confirmed retry reuses
-the existing backup backend in that same installer-owned namespace. Registration
-failure retains resources and credentials for diagnosis instead of deleting the
-namespace or an already-created registration credential.
+Before confirmation and again afterwards, cleanup verifies ownership and lists
+all stored namespaced resource types. Unrelated objects, existing backup records,
+unavailable APIs or foreign/shared cluster RBAC stop cleanup. The Agent state PV
+must match its claim and have a `Delete` reclaim policy; `Retain` volumes require
+manual review. The prompt explicitly includes deletion of the Agent state volume.
+
+After consent, the installer stops the old Agent and checks for credentials
+again to protect a registration that completed during the confirmation window.
+It deletes the verified dedicated namespace, waits for namespace and Agent PV
+deletion, and removes the namespace-specific Agent/Velero cluster RBAC. Deletes
+use UID/resource-version preconditions. No finalizers are forced. A conflict or
+cleanup timeout stops installation rather than starting over partial remnants.
+The normal fresh installation then recreates the namespace and components.
+
+Application namespaces, shared Velero CRDs, StorageClasses, storage drivers,
+external backups and OADP resources outside the dedicated namespace are retained.
+Failure handling retains target resources for diagnosis and a confirmed retry.
+
+The production edge proxy preserves the external Host including its port using
+`$http_host`, so downloading via an IP and custom HTTPS port produces the same
+WebSocket authority. Domain access with the default HTTPS port remains unchanged.
 
 ## Dependency direction
 

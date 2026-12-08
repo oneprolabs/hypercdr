@@ -61,7 +61,7 @@ func TestSnapshotSubmissionRequiresSuccessfulPreflight(t *testing.T) {
 		t.Fatal("optional optimization did not run")
 	}
 	manifest.Metadata.Annotations = map[string]string{"velero.io/csi-volumesnapshot-class_test.csi": "unverified"}
-	if err := (KubernetesBackupExecutor{applier: checked}).SubmitBackup(context.Background(), manifest); err == nil || len(checked.manifests) != 1 {
+	if err := (KubernetesBackupExecutor{applier: checked}).SubmitBackup(context.Background(), manifest); err == nil || len(checked.manifests) != 2 {
 		t.Fatal("conflicting class selection was submitted")
 	}
 }

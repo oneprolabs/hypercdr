@@ -134,6 +134,26 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 		}
 		manifest.Metadata.Annotations = merged
 	}
+	// Native Velero policies take precedence over Pod opt-in/opt-out annotations
+	// in both the server and CSI plugin. Keep one stable policy per mode: no
+	// per-task resources or source workload mutations are needed.
+	action := "fs-backup"
+	if manifest.Spec.SnapshotMoveData != nil && *manifest.Spec.SnapshotMoveData {
+		action = "snapshot"
+	}
+	policyName := "hypercdr-volume-policy-v1-" + action
+	policy := kube.Manifest{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{
+			"name": policyName, "namespace": manifest.Metadata.Namespace,
+			"labels": map[string]any{"hypercdr.io/managed-by": "hypercdr"},
+		},
+		"data": map[string]any{"policy.yaml": "version: v1\nvolumePolicies:\n- conditions: {}\n  action:\n    type: " + action + "\n"},
+	}
+	if _, err := e.applier.ApplyManifest(ctx, policy); err != nil {
+		return fmt.Errorf("configure %s volume policy: %w", action, err)
+	}
+	manifest.Spec.ResourcePolicy = &velero.ResourcePolicyReference{Kind: "configmap", Name: policyName}
 	unstructured, err := kube.ManifestFromStruct(manifest)
 	if err != nil {
 		return err

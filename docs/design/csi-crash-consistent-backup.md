@@ -37,6 +37,36 @@ Velero owns the resource lifecycle; task success alone is not evidence that a
 storage driver's asynchronous deletion has finished. Failure-path cleanup and
 orphan handling require runtime verification before being claimed complete.
 
+## Task mode takes precedence over Pod backup hints
+
+The Agent attaches a native Velero `spec.resourcePolicy` to each ordinary
+backup. The policy has an unconditional volume action: `snapshot` for
+`snapshot-crash-consistent`, or `fs-backup` for `live-filesystem` (including
+legacy commands with no explicit mode). Native volume eligibility and resource
+selection filters still apply; this does not add support for hostPath or other
+unsupported volume types.
+
+Pod `backup.velero.io/backup-volumes` and
+`backup.velero.io/backup-volumes-excludes` annotations do not override that task
+choice. Source Pods and workload templates are never patched. Snapshot preflight
+continues to validate PVC/PV identity, CSI backing, snapshot classes and runtime
+readiness, but no longer rejects a Pod solely for its file-backup annotation.
+There is no automatic change of mode when prerequisites or execution fail.
+
+Two stable, versioned policy ConfigMaps are maintained in the Agent namespace:
+`hypercdr-volume-policy-v1-snapshot` and
+`hypercdr-volume-policy-v1-fs-backup`. They are shared by tasks of the same mode
+and are not deleted when one task completes; removing the Agent namespace
+removes them. Policy creation/update must succeed before the Backup is submitted.
+The implementation uses the existing Velero resource-policy API, without a
+custom Velero binary change.
+
+Regression coverage exercises conflicting opt-in/opt-out annotations, two Pods
+sharing a PVC, the server helper and independently loaded CSI plugin policy,
+source annotation preservation, and submission failure when policy creation is
+denied. These automated tests do not constitute a new live storage-driver
+backup/restore acceptance run.
+
 ## Verified isolated acceptance
 
 On 2026-11-25, after removing the coordination executor and independent recovery

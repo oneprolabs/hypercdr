@@ -12,10 +12,11 @@ import (
 const installationResidueHarness = `set -euo pipefail
 source installers/installation-residue.sh
 NAMESPACE=hypercdr-agent
+AGENT_RBAC_NAME=hypercdr-agent
+VELERO_RBAC_NAME=hypercdr-velero
 INTERACTIVE=true
 SCENARIO="$1"
 LOG="$2"
-DELETED=false
 fail() { echo "ERROR: $*"; exit 1; }
 log_warn() { echo "$*"; }
 log_ok() { echo "$*"; }
@@ -25,68 +26,78 @@ confirm_installation_residue_cleanup() {
   if [[ "$SCENARIO" == credential-race ]]; then touch "$LOG.credential"; fi
 }
 kubectl() {
+  if [[ "$*" == 'get secrets -A '* ]]; then
+    [[ "$SCENARIO" != registered-other ]] || echo other-agent
+    return 0
+  fi
   if [[ "$*" == 'get deployments -A '* ]]; then
     if [[ "$SCENARIO" == list-error ]]; then return 1; fi
-    if [[ "$SCENARIO" == other-namespace ]]; then echo other-agent
-    elif [[ "$SCENARIO" != fresh && "$SCENARIO" != orphan-secret ]]; then echo hypercdr-agent; fi
+    [[ "$SCENARIO" != other-namespace ]] || echo other-agent
+    return 0
+  fi
+  if [[ "$1" == api-resources ]]; then
+    printf '%s\n' deployments.apps persistentvolumeclaims configmaps
     return
   fi
-  if [[ "$1" == delete ]]; then
-    local body
-    body="$(cat)"
-    [[ "$*" == *--raw* && "$body" == *'"uid":"uid-'* && "$body" == *'"resourceVersion":"12"'* ]] || exit 91
-    echo "$* $body" >> "$LOG"
-    if [[ "$SCENARIO" == delete-conflict ]]; then return 1; fi
-    if [[ "$*" == *deployments/hypercdr-comm-agent* ]]; then touch "$LOG.deployment-deleted"; fi
+  if [[ "$1" == delete || "$*" == '-n hypercdr-agent delete '* ]]; then
+    if [[ "$*" == *--raw* ]]; then
+      local body; body="$(cat)"
+      [[ "$body" == *'"uid":"uid-'* && "$body" == *'"resourceVersion":"12"'* ]] || exit 91
+      if [[ "$SCENARIO" == delete-conflict ]]; then return 1; fi
+      echo "$* $body" >> "$LOG"
+    else
+      echo "$*" >> "$LOG"
+      if [[ "$SCENARIO" == credential-on-stop ]]; then touch "$LOG.credential"; fi
+    fi
     return
   fi
-  if [[ "$*" == *' wait '* ]]; then return; fi
-  if [[ "$*" == *'get deployment/velero '* || "$*" == *'get daemonset/node-agent '* ]]; then
-    if [[ "$SCENARIO" == unowned-backend ]]; then echo '|backend-uid'
-    elif [[ "$SCENARIO" == backend-error ]]; then return 1
-    else echo 'hypercdr|backend-uid'; fi
+  if [[ "$1" == wait ]]; then
+    echo "$*" >> "$LOG"
+    if [[ "$SCENARIO" == pv-timeout && "$*" == *pv/* ]]; then return 1; fi
+    return 0
+  fi
+  if [[ "$*" == 'get pv '* ]]; then
+    if [[ "$SCENARIO" == retained-pv ]]; then echo 'hypercdr-agent|hypercdr-agent-state|Retain'
+    else echo 'hypercdr-agent|hypercdr-agent-state|Delete'; fi
     return
   fi
-  if [[ "$*" == *'get secret/hypercdr-agent-bootstrap secret/hypercdr-agent-credential pvc/hypercdr-agent-state'* ]]; then
-    if [[ "$SCENARIO" == orphan-secret ]]; then echo secret/hypercdr-agent-bootstrap; fi
+  if [[ "$*" == 'get namespace '* || "$*" == 'get clusterrole '* ]]; then echo 'uid-resource|12'; return; fi
+  if [[ "$*" == 'get clusterrolebinding '* ]]; then
+    if [[ "$*" == *resourceVersion* ]]; then echo 'uid-binding|12'
+    elif [[ "$SCENARIO" == foreign-rbac ]]; then echo 'hypercdr-agent|ServiceAccount:foreign:other,'
+    else echo "$3|ServiceAccount:hypercdr-agent:hypercdr-agent,"; fi
     return
   fi
-  if [[ "$*" == *'-o name'* ]]; then echo "$4"; return; fi
-  local kind="$4" name="$5" format="$8"
-  case "$kind/$name" in
-    secret/hypercdr-agent-credential)
-      if [[ "$SCENARIO" == registered || -f "$LOG.credential" ]]; then echo credential-uid; fi ;;
-    configmap/hypercdr-install-state)
-      if [[ "$SCENARIO" == fresh || "$SCENARIO" == orphan-secret ]]; then return
-      elif [[ "$format" == *'.metadata.uid}'* ]]; then echo state-uid
-      elif [[ "$SCENARIO" == old-install ]]; then :
-      elif [[ "$SCENARIO" == completed-marker ]]; then echo 'hypercdr|registered'
-      elif [[ "$SCENARIO" == marker-error ]]; then return 1
-      else echo 'hypercdr|installing'; fi ;;
-    deployment/hypercdr-comm-agent)
-      if [[ -f "$LOG.deployment-deleted" || "$SCENARIO" == missing-deployment ]]; then return; fi
-      if [[ "$format" == *'.metadata.resourceVersion}'* ]]; then echo 'uid-deployment|12|hypercdr||'
-      elif [[ "$SCENARIO" == ready ]]; then echo 'hypercdr|1|hypercdr-agent'
-      elif [[ "$SCENARIO" == unowned-deployment ]]; then echo '|0|foreign'
-      else echo 'hypercdr|0|hypercdr-agent'; fi ;;
-    secret/hypercdr-agent-bootstrap)
-      if [[ "$format" == *'.metadata.resourceVersion}'* ]]; then echo 'uid-bootstrap|12|hypercdr||'
-      elif [[ "$SCENARIO" == unowned-bootstrap ]]; then echo '|bootstrap-uid'
-      else echo 'hypercdr|bootstrap-uid'; fi ;;
-    pvc/hypercdr-agent-state)
-      if [[ "$SCENARIO" == missing-pvc ]]; then return; fi
-      if [[ "$format" == *'.metadata.resourceVersion}'* ]]; then
-        if [[ "$SCENARIO" == pvc-race ]]; then echo 'uid-pvc|12|hypercdr|Bound|business-pv'
-        else echo 'uid-pvc|12|hypercdr|Pending|'; fi
-      elif [[ "$SCENARIO" == bound-pvc ]]; then echo 'hypercdr|Bound|existing-pv'
-      elif [[ "$SCENARIO" == unowned-pvc ]]; then echo '|Pending|'
-      else echo 'hypercdr|Pending|'; fi ;;
-    *) echo "unexpected kubectl: $*" >&2; exit 92 ;;
-  esac
+  if [[ "$*" == 'get clusterrolebindings '* ]]; then
+    [[ "$SCENARIO" != shared-role ]] || echo 'foreign-binding|hypercdr-agent'
+    return 0
+  fi
+  if [[ "$*" == *'get deployment/hypercdr-comm-agent '* ]]; then
+    [[ "$SCENARIO" == fresh || "$SCENARIO" == registered || "$SCENARIO" == registered-other ]] || echo deployment/hypercdr-comm-agent
+    return 0
+  fi
+  if [[ "$*" == *'get secret hypercdr-agent-credential '* ]]; then
+    if [[ "$SCENARIO" == registered || -f "$LOG.credential" ]]; then echo credential-uid; fi
+    return
+  fi
+  if [[ "$*" == *'get configmap hypercdr-install-state '* || "$*" == *'get deployment hypercdr-comm-agent '* || "$*" == *'get secret hypercdr-agent-bootstrap '* ]]; then
+    if [[ "$SCENARIO" == unowned ]]; then echo foreign; else echo hypercdr; fi
+    return
+  fi
+  if [[ "$*" == *'get pvc hypercdr-agent-state '* ]]; then
+    if [[ "$SCENARIO" == bound-pvc || "$SCENARIO" == retained-pv || "$SCENARIO" == pv-timeout ]]; then echo existing-pv; fi
+    return
+  fi
+  if [[ "$*" == *'get deployments.apps '* ]]; then
+    if [[ "$SCENARIO" == inventory-error ]]; then return 1; fi
+    echo 'hypercdr-comm-agent|hypercdr|'
+    if [[ "$SCENARIO" == foreign-resource ]]; then echo 'business-app||'; fi
+    return
+  fi
+  if [[ "$*" == *'get persistentvolumeclaims '* || "$*" == *'get configmaps '* ]]; then return; fi
+  echo "unexpected kubectl: $*" >&2; exit 92
 }
 check_existing_agent_installation
-if [[ "$SCENARIO" == fresh ]]; then [[ "$RESIDUAL_INSTALLATION_CLEANED" == false ]]
-else [[ "$RESIDUAL_INSTALLATION_CLEANED" == true ]]; fi
 `
 
 func TestInstallationResidueSafety(t *testing.T) {
@@ -95,45 +106,61 @@ func TestInstallationResidueSafety(t *testing.T) {
 		success bool
 		deletes int
 	}{
-		{"accepted", true, 3},
-		{"fresh", true, 0},
-		{"orphan-secret", false, 0},
-		{"missing-deployment", true, 2},
-		{"missing-pvc", true, 2},
-		{"registered", false, 0},
-		{"ready", false, 0},
-		{"completed-marker", false, 0},
-		{"old-install", false, 0},
-		{"marker-error", false, 0},
-		{"list-error", false, 0},
-		{"other-namespace", false, 0},
-		{"unowned-deployment", false, 0},
-		{"unowned-bootstrap", false, 0},
-		{"unowned-pvc", false, 0},
-		{"unowned-backend", false, 0},
-		{"backend-error", false, 0},
-		{"bound-pvc", false, 0},
-		{"declined", false, 0},
-		{"credential-race", false, 0},
-		{"delete-conflict", false, 1},
-		{"pvc-race", false, 2},
+		{"accepted", true, 5}, {"ready", true, 5}, {"bound-pvc", true, 5},
+		{"fresh", true, 0}, {"registered", false, 0}, {"registered-other", false, 0},
+		{"other-namespace", false, 0}, {"list-error", false, 0}, {"unowned", false, 0},
+		{"inventory-error", false, 0}, {"foreign-resource", false, 0}, {"foreign-rbac", false, 0}, {"shared-role", false, 0},
+		{"retained-pv", false, 0}, {"declined", false, 0}, {"credential-race", false, 0},
+		{"credential-on-stop", false, 0}, {"delete-conflict", false, 0}, {"pv-timeout", false, 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			logPath := filepath.Join(t.TempDir(), "operations")
-			output, err := exec.Command("bash", "-c", installationResidueHarness, "test", scenario.name, logPath).CombinedOutput()
+			path := filepath.Join(t.TempDir(), "operations")
+			output, err := exec.Command("bash", "-c", installationResidueHarness, "test", scenario.name, path).CombinedOutput()
 			if (err == nil) != scenario.success {
-				t.Fatalf("success=%v, error=%v: %s", scenario.success, err, output)
+				t.Fatalf("success=%v error=%v: %s", scenario.success, err, output)
 			}
-			operations, _ := os.ReadFile(logPath)
+			operations, _ := os.ReadFile(path)
 			if got := strings.Count(string(operations), "delete --raw"); got != scenario.deletes {
-				t.Fatalf("deletes=%d, want %d: %s\n%s", got, scenario.deletes, operations, output)
+				t.Fatalf("deletes=%d want %d: %s\n%s", got, scenario.deletes, operations, output)
 			}
-			for _, forbidden := range []string{"delete namespace", "storageclasses", "customresourcedefinitions", "clusterroles", "business-pv", "existing-pv", "secrets/hypercdr-agent-credential"} {
+			for _, forbidden := range []string{"storageclasses", "customresourcedefinitions", "secrets/hypercdr-agent-credential", "/persistentvolumes/"} {
 				if strings.Contains(string(operations), forbidden) {
 					t.Fatalf("unsafe cleanup: %s", operations)
 				}
 			}
+			if (scenario.name == "fresh" || strings.HasPrefix(scenario.name, "registered")) && strings.Contains(string(operations), "prompt") {
+				t.Fatalf("unexpected cleanup prompt: %s", operations)
+			}
+			if scenario.name == "bound-pvc" && !strings.Contains(string(operations), "pv/existing-pv") {
+				t.Fatal("did not confirm PV deletion")
+			}
+			if scenario.name == "declined" && strings.Contains(string(operations), "delete") {
+				t.Fatal("declining cleanup changed resources")
+			}
+			if strings.HasPrefix(scenario.name, "registered") && !strings.Contains(string(output), "already registered") {
+				t.Fatalf("unclear registered message: %s", output)
+			}
 		})
+	}
+}
+
+func TestInstallationResiduePreservesUnrelatedObjects(t *testing.T) {
+	for _, entry := range []struct {
+		resource, name, owner, parent string
+		allowed                       bool
+	}{
+		{"deployments.apps", "hypercdr-comm-agent", "hypercdr", "", true},
+		{"deployments.apps", "velero", "foreign", "", false},
+		{"pods", "velero-123-abc", "", "ReplicaSet:velero-123:uid", true},
+		{"pods", "velero-123-abc", "", "", false},
+		{"persistentvolumeclaims", "business-data", "hypercdr", "", false},
+		{"secrets", "hypercdr-agent-credential", "", "", false},
+		{"backups.velero.io", "business-backup", "", "", false},
+	} {
+		cmd := exec.Command("bash", "-c", `source installers/installation-residue.sh; installation_residue_object_allowed "$1" "$2" "$3" "$4"`, "test", entry.resource, entry.name, entry.owner, entry.parent)
+		if err := cmd.Run(); (err == nil) != entry.allowed {
+			t.Fatalf("%+v: %v", entry, err)
+		}
 	}
 }
 
