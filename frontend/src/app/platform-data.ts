@@ -1,3 +1,4 @@
+import { clusterNodeCounts } from '../features/clusters/cluster-view';
 import type { AppItem, Cluster, ClusterStatus } from '../features/clusters/types';
 import type { ApiApplication, ApiPolicy, ApiProtectionPlan, ApiRestorePointView, ApiTask, StorageRepo } from '../features/recovery/types';
 import type { ApiCluster, ApiStorageRepo } from '../features/recovery/platform-types';
@@ -178,7 +179,7 @@ export function mapCluster(cluster: ApiCluster, apps: AppItem[] = []): Cluster {
     status: mapClusterStatus(cluster.status, cluster.connectionStatus),
     connectionStatus: cluster.connectionStatus || 'unknown',
     compliance: cluster.complianceScore ?? 0,
-    nodes: cluster.nodeCount,
+    ...clusterNodeCounts(cluster.nodes),
     nodeDetails: cluster.nodes || [],
     storageClasses: cluster.storageClasses || [],
     apiResources: cluster.apiResources || [],

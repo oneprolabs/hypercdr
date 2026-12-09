@@ -580,7 +580,7 @@ type Cluster struct {
 	VeleroUpgradeStatus            string                `json:"veleroUpgradeStatus,omitempty"`
 	VeleroUpgradeProgress          int                   `json:"veleroUpgradeProgress,omitempty"`
 	InventoryHash                  string                `json:"inventoryHash,omitempty"`
-	Nodes                          []ClusterNode         `json:"nodes,omitempty"`
+	Nodes                          []ClusterNode         `json:"nodes"`
 	StorageClasses                 []ClusterStorageClass `json:"storageClasses,omitempty"`
 	RestoreCachePolicy             RestoreCachePolicy    `json:"restoreCachePolicy"`
 	APIResources                   []ClusterAPIResource  `json:"apiResources,omitempty"`

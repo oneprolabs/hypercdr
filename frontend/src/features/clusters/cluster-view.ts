@@ -15,3 +15,13 @@ export function filterClusters<ClusterRow extends { name: string; id: string; co
   return clusters.filter(cluster => (!search || cluster.name.toLowerCase().includes(search) || cluster.id.toLowerCase().includes(search))
     && (connection === 'all' || (cluster.connectionStatus === 'online' ? 'online' : 'offline') === connection));
 }
+
+// Inventory contains all nodes; nodeCount is reserved for subscription usage.
+export function clusterNodeCounts(nodes?: Array<{ roles?: string }> | null): { nodes: number | null; workerNodes: number | null } {
+  if (!Array.isArray(nodes)) return { nodes: null, workerNodes: null };
+  const workerNodes = nodes.filter(node => {
+    const roles = (node.roles || '').split(',').map(role => role.trim());
+    return roles.includes('worker') || !roles.some(role => role === 'control-plane' || role === 'master');
+  }).length;
+  return { nodes: nodes.length, workerNodes };
+}

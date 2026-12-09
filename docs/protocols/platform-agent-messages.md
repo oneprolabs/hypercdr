@@ -142,9 +142,17 @@ Sent after registration and whenever inventory changes.
 Payload contains:
 
 - `cluster` summary.
-- `nodes`.
+- `nodes`: complete node inventory, including dedicated control-plane nodes.
 - namespace-level `applications`.
 - Velero inventory: `BackupStorageLocation`, `VolumeSnapshotLocation`, recent backups, recent restores.
+
+The cluster API keeps `nodeCount` as the existing subscription Worker count:
+dedicated `control-plane`/`master` nodes are excluded, but an explicit `worker`
+role takes precedence for dual-role nodes. Cluster inventory UI totals use the
+complete `nodes` array length instead. The API returns `nodes: null` when no
+inventory was collected and `nodes: []` for a collected empty list; clients must
+not substitute subscription usage for a missing total. Existing agents require
+no protocol change.
 
 ### Task Lifecycle Messages
 

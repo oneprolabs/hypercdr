@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterViewKey, readClusterView, saveClusterView, filterClusters } from './cluster-view.ts';
+import { clusterViewKey, readClusterView, saveClusterView, filterClusters, clusterNodeCounts } from './cluster-view.ts';
 
 test('view preference defaults safely and persists list and cards', () => {
   const values = new Map();
@@ -24,4 +24,13 @@ test('both views share name/id search and connection filters without mutation', 
   assert.deepEqual(filterClusters(rows, 'source', 'online'), [rows[0]]);
   assert.deepEqual(filterClusters(rows, 'missing', 'all'), []);
   assert.equal(rows.length, 3);
+});
+
+test('node counts separate complete inventory from subscription Worker usage', () => {
+  assert.deepEqual(clusterNodeCounts([{ roles: 'control-plane' }, { roles: 'worker' }]), { nodes: 2, workerNodes: 1 });
+  assert.deepEqual(clusterNodeCounts([{ roles: 'master' }]), { nodes: 1, workerNodes: 0 });
+  assert.deepEqual(clusterNodeCounts([{ roles: 'control-plane, worker' }, { roles: 'master,worker' }, { roles: '' }, {}]), { nodes: 4, workerNodes: 4 });
+  assert.deepEqual(clusterNodeCounts([]), { nodes: 0, workerNodes: 0 });
+  assert.deepEqual(clusterNodeCounts(undefined), { nodes: null, workerNodes: null });
+  assert.deepEqual(clusterNodeCounts(null), { nodes: null, workerNodes: null });
 });

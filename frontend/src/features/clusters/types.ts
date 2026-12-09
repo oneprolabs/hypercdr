@@ -131,7 +131,8 @@ export interface Cluster {
   status: ClusterStatus;
   connectionStatus?: string;
   compliance: number;
-  nodes: number;
+  nodes: number | null;
+  workerNodes?: number | null;
   nodeDetails?: ClusterNode[];
   storageClasses?: ClusterStorageClass[];
   restoreCachePolicy?: {

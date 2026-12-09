@@ -15,7 +15,7 @@ export type ApiCluster = {
   status: string;
   connectionStatus: string;
   nodeCount: number;
-  nodes?: ClusterNode[];
+  nodes?: ClusterNode[] | null;
   storageClasses?: ClusterStorageClass[];
   apiResources?: Array<{
     group?: string;

@@ -1,5 +1,5 @@
 import ClusterRegistrationDrawer from './cluster-registration-drawer';
-import { readClusterView, saveClusterView, type ClusterView } from './cluster-view';
+import { clusterNodeCounts, readClusterView, saveClusterView, type ClusterView } from './cluster-view';
 import './cluster-view.css';
 import ListToolbarControls, { matchesColumnFilterToken } from '../../components/list-toolbar-controls';
 import { ChevronDown, LayoutGrid, List } from 'lucide-react';
@@ -18,7 +18,7 @@ import { ApiRequestError, apiGet, apiDelete, apiPatch, apiPost } from '../../api
 import { SearchBar } from '../../components/search-bar';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
 import ClusterActivityPanel from './cluster-activity-panel';
-import { Metric, getProtectedAppCount, isClusterProtected } from './cluster-presentation';
+import { NodeCounts, Metric, getProtectedAppCount, isClusterProtected } from './cluster-presentation';
 import type { Cluster, ClusterNamespaceRow, ClusterNodeRow, ClusterStorageClassRow } from './types';
 import { ClusterRegistrationEmptyState } from './cluster-registration-empty-state';
 import type { ApiProtectionPlan } from '../recovery/types';
@@ -659,7 +659,7 @@ export default function ClusterPage(props: {
     { id: 'connectionState', header: 'Connection', accessorFn: cluster => cluster.connectionStatus === 'online' ? 'Online' : 'Offline · Reconnecting', size: 155 },
     { id: 'roles', header: 'DR roles', accessorFn: cluster => [topology.summaries[cluster.id]?.outboundRelationships > 0 ? 'Source' : '', topology.summaries[cluster.id]?.inboundRelationships > 0 ? 'Target' : ''].filter(Boolean).join(' / ') || '—', size: 120 },
     { id: 'protected', header: 'Protected', accessorFn: cluster => topology.summaries[cluster.id]?.protectedApps || 0, size: 130, meta: { kind: 'number' } },
-    { id: 'nodes', header: 'Nodes', accessorKey: 'nodes', size: 105, meta: { kind: 'number' }, cell: info => <button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'nodes' })}>{info.row.original.nodes}</button> },
+    { id: 'nodes', header: () => <span className="cluster-nodes-heading">Nodes</span>, accessorKey: 'nodes', size: 175, meta: { kind: 'number' }, cell: info => <button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'nodes' })}><NodeCounts nodes={info.row.original.nodes} workerNodes={info.row.original.workerNodes} /></button> },
     { id: 'namespaces', header: 'Namespaces', accessorKey: 'applications', size: 120, meta: { kind: 'number' }, cell: info => <button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'namespaces' })}>{info.row.original.applications}</button> },
     { id: 'agent', header: 'Comm-agent', accessorKey: 'agentVersion', size: 420, minSize: 320, meta: { kind: 'code' }, cell: info => renderComponentVersion(info.row.original, 'agent') },
     { id: 'velero', header: 'Velero-agent', accessorKey: 'veleroVersion', size: 420, minSize: 320, meta: { kind: 'code' }, cell: info => renderComponentVersion(info.row.original, 'velero') },
@@ -860,7 +860,7 @@ export default function ClusterPage(props: {
                 </div>
               </div>
               <div className="cluster-metrics-grid grid grid-cols-3 gap-2 border-t border-slate-50 pt-2 text-xs">
-                <Metric label="Nodes" value={cluster.nodes} onClick={() => setClusterResourceDetail({ cluster, type: 'nodes' })} />
+                <Metric label="Nodes" value={<NodeCounts nodes={cluster.nodes} workerNodes={cluster.workerNodes} />} onClick={() => setClusterResourceDetail({ cluster, type: 'nodes' })} />
                 <Metric label="Namespaces" value={cluster.applications} onClick={() => setClusterResourceDetail({ cluster, type: 'namespaces' })} />
                 <Metric label="Protected" value={topology.summaries[cluster.id]?.protectedApps || 0} success={(topology.summaries[cluster.id]?.protectedApps || 0) > 0} />
               </div>
@@ -915,7 +915,7 @@ export default function ClusterPage(props: {
           const namespaceRows = loadedNamespaceDetails && !loadedNamespaceDetails.loading && !loadedNamespaceDetails.error ? loadedNamespaceDetails.rows : namespaceRowsForCluster(cluster);
           const nodeRows = nodeRowsForCluster(clusterResourceDetail.cluster);
           const storageClassRows = storageClassRowsForCluster(clusterResourceDetail.cluster);
-          const hasRealNodeDetails = (clusterResourceDetail.cluster.nodeDetails || []).length > 0;
+          const hasNodeInventory = cluster.nodes !== null;
           const protectedCount = getProtectedAppCount(cluster);
           const readiness = agentReadiness(cluster);
           return (
@@ -943,7 +943,7 @@ export default function ClusterPage(props: {
                     <div className="hbdr-cluster-overview-grid">
                       <div><span>Cluster Type</span><strong>{cluster.clusterType === 'huaweicloud-cce' ? 'Huawei Cloud CCE' : cluster.clusterType === 'openshift' ? 'OpenShift' : 'Native Kubernetes'}</strong></div>
                       <div><span>Cloud Region</span><strong>{cluster.cloudRegion || 'N/A'}</strong></div>
-                      <div><span>Nodes</span><strong>{cluster.nodes}</strong></div>
+                      <div><span>Nodes</span><strong>{cluster.nodes ?? '—'}</strong></div>
                       <div><span>Namespaces</span><strong>{cluster.namespaces}</strong></div>
                       <div><span>Storage Classes</span><strong>{(cluster.storageClasses || []).length}</strong></div>
                       <div><span>Namespaces</span><strong>{cluster.applications}</strong></div>
@@ -956,10 +956,10 @@ export default function ClusterPage(props: {
                     <div className="hbdr-cluster-detail-section-head">
                       <div>
                         <h4>Nodes</h4>
-                        <p>{nodeRows.length || cluster.nodes} total</p>
+                        <p>{cluster.nodes ?? '—'} total</p>
                       </div>
                       <div className="hbdr-node-resource-actions">
-                        <NodeResourceRefresh cluster={cluster} onRefresh={nodes => setClusterResourceDetail(current => current?.cluster.id === cluster.id ? { ...current, cluster: { ...current.cluster, nodeDetails: nodes } } : current)} />
+                        <NodeResourceRefresh cluster={cluster} onRefresh={nodes => setClusterResourceDetail(current => current?.cluster.id === cluster.id ? { ...current, cluster: { ...current.cluster, nodeDetails: nodes, ...clusterNodeCounts(nodes) } } : current)} />
                         <NodeCacheRefresh clusterId={cluster.id} onReport={(report, offline) => { setNodeCacheReport(report); setNodeCacheOffline(offline); }} />
                       </div>
                     </div>
@@ -969,9 +969,9 @@ export default function ClusterPage(props: {
                       columns={nodeColumns}
                       data={nodeRows}
                       getRowId={row => row.name}
-                      emptyMessage="Node details are waiting for the next agent inventory report."
+                      emptyMessage={hasNodeInventory ? "No nodes in the latest inventory report." : "Node details are waiting for the next agent inventory report."}
                     />
-                    {!hasRealNodeDetails && (
+                    {!hasNodeInventory && (
                       <p className="hbdr-cluster-resource-note">Node detail rows will show real Kubernetes node names after the next detailed inventory report from the agent.</p>
                     )}
                   </section>
