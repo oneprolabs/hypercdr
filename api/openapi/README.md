@@ -40,3 +40,7 @@ registration until an access policy is explicitly added.
 Release-token eligibility is shared with the authentication middleware and tested
 against every mounted operation. Migration source session routes document
 `Authorization: Migration <sessionToken>` separately from platform Bearer auth.
+
+Cluster inventory distinguishes uncollected `nodes: null` from a collected empty
+`nodes: []`; the schema explicitly permits null for that field. Subscription
+`nodeCount` remains a separate Worker usage count.

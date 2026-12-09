@@ -132,6 +132,9 @@ func wireSchema(t reflect.Type) map[string]any {
 				name = field.Name
 			}
 			properties[name] = wireSchema(field.Type)
+			if field.Tag.Get("nullable") == "true" {
+				properties[name] = map[string]any{"anyOf": []any{properties[name], map[string]any{"type": "null"}}}
+			}
 			if format := field.Tag.Get("format"); format != "" {
 				properties[name].(map[string]any)["format"] = format
 			}

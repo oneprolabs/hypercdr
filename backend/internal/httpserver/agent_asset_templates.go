@@ -1017,7 +1017,7 @@ kubectl_apply_retry() {
   local manifest
   manifest="$(mktemp)"
   cat >"$manifest"
-	if kubectl_retry kubectl apply -f "$manifest"; then
+	if kubectl_retry kubectl apply "$@" -f "$manifest"; then
 		rm -f "$manifest"
 		return 0
 	else
@@ -1216,7 +1216,7 @@ PREFLIGHT_NAMESPACE="${NAMESPACE}-preflight-$(date +%s)-${RANDOM}"
 kubectl create namespace "$PREFLIGHT_NAMESPACE" --dry-run=client -o yaml | kubectl_apply_retry
 # OpenShift may admit the namespace before its service-account controller has
 # created the default account. Ensure it exists before creating the probe Pod.
-kubectl -n "$PREFLIGHT_NAMESPACE" create serviceaccount default --dry-run=client -o yaml | kubectl_retry apply --server-side --field-manager=hypercdr-preflight -f -
+kubectl -n "$PREFLIGHT_NAMESPACE" create serviceaccount default --dry-run=client -o yaml | kubectl_apply_retry --server-side --field-manager=hypercdr-preflight
 provider_prepare_preflight
 if [[ -n "$REGISTRY_SERVER" || -n "$REGISTRY_USERNAME" || -n "$REGISTRY_PASSWORD" ]]; then
   if [[ -z "$REGISTRY_SERVER" || -z "$REGISTRY_USERNAME" || -z "$REGISTRY_PASSWORD" ]]; then
