@@ -267,7 +267,8 @@ func (r *Router) loadUpdateCache(source string, key []byte) {
 }
 
 func (r *Router) fetchStaticUpdate(ctx context.Context, source string, key []byte, previous *verifiedUpdateCache) (*verifiedUpdateCache, error) {
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := newUpdateClient()
+	defer client.CloseIdleConnections()
 	cache := &verifiedUpdateCache{Source: source, LastAttemptAt: time.Now().UTC()}
 	hash := sha256.Sum256(key)
 	cache.KeyHash = hex.EncodeToString(hash[:])
@@ -410,7 +411,7 @@ func (r *Router) listStaticUpdates(w http.ResponseWriter, req *http.Request) {
 
 func (r *Router) performStaticUpdate(source string, key []byte, cache *verifiedUpdateCache, flight chan struct{}) availableReleaseResponse {
 	// The shared check survives an individual browser closing or timing out.
-	ctx, cancel := context.WithTimeout(r.backgroundContext(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.backgroundContext(), 40*time.Second)
 	next, fetchErr := r.fetchStaticUpdate(ctx, source, key, cache)
 	cancel()
 	if fetchErr != nil {

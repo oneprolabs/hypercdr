@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { apiGet, apiPost } from '../../api/client';
 import { compareReleaseVersions } from './release-version';
@@ -58,13 +58,16 @@ export default function UpgradeManagementPage({ isAdmin, toast }: { isAdmin: boo
   const [checkedAt, setCheckedAt] = useState('');
   const [installedRelease, setInstalledRelease] = useState<ApiPlatformRelease | null>(null);
   const [backgroundChecking, setBackgroundChecking] = useState(false);
+  const catalogInFlight = useRef(false);
 
 
-  const loadCatalog = useCallback(async (force = false) => {
-    setLoading(true);
-    setCatalogError('');
+  const loadCatalog = useCallback(async (force = false, silent = false) => {
+    if (catalogInFlight.current) return;
+    catalogInFlight.current = true;
+    if (!silent) setLoading(true);
     try {
-      const response = await apiGet<ApiUpdateCatalog>(`/api/v1/platform/available-releases${force ? '?refresh=true' : ''}`, AbortSignal.timeout(30_000));
+      const response = await apiGet<ApiUpdateCatalog>(`/api/v1/platform/available-releases${force ? '?refresh=true' : ''}`, AbortSignal.timeout(45_000));
+      setCatalogError('');
       setPlatformReleases(listItems(response));
       setManifestErrors(response.manifestErrors || {});
       setCatalogWarning(response.warning || '');
@@ -75,7 +78,8 @@ export default function UpgradeManagementPage({ isAdmin, toast }: { isAdmin: boo
       setBackgroundChecking(false);
       setCatalogError(error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'Update check timed out. Check update source connectivity and retry.');
     } finally {
-      setLoading(false);
+      catalogInFlight.current = false;
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -85,7 +89,7 @@ export default function UpgradeManagementPage({ isAdmin, toast }: { isAdmin: boo
     const timer = window.setInterval(() => {
       if (inFlight || document.hidden) return;
       inFlight = true;
-      void loadCatalog().finally(() => { inFlight = false; });
+      void loadCatalog(false, true).finally(() => { inFlight = false; });
     }, 2000);
     return () => window.clearInterval(timer);
   }, [backgroundChecking, loadCatalog]);
@@ -169,6 +173,7 @@ export default function UpgradeManagementPage({ isAdmin, toast }: { isAdmin: boo
   const manifestError = (latestPlatformRelease ? manifestErrors[latestPlatformRelease.version] : '') || catalogError;
   const upgradeReady = !loading && !catalogError && releaseManifestReady(latestPlatformRelease?.componentManifest) && !manifestErrors[latestPlatformRelease?.version || ''];
   const catalogIssue = catalogError || catalogWarning;
+  const checkingCatalog = loading || backgroundChecking;
   const currentComponents = Object.entries(currentManifest).sort(([a], [b]) => {
     const order = ['platform-api', 'platform-frontend', 'comm-agent', 'cluster-agent', 'velero'];
     return (order.includes(a) ? order.indexOf(a) : 99) - (order.includes(b) ? order.indexOf(b) : 99) || componentDisplayName(a).localeCompare(componentDisplayName(b));
@@ -194,13 +199,13 @@ export default function UpgradeManagementPage({ isAdmin, toast }: { isAdmin: boo
         <div className="hbdr-upgrade-overview-top">
           <div className="hbdr-upgrade-product"><span className="hbdr-upgrade-product-icon"><Server size={21} strokeWidth={1.6} /></span><div><h4>HyperCDR Platform</h4><div className="hbdr-upgrade-installed"><strong>{currentPlatformVersion || 'Loading…'}</strong><span>Current version</span></div></div></div>
           <div className="hbdr-upgrade-version-actions">
-            <span className={`hbdr-upgrade-latest-tag${catalogIssue ? ' is-warning' : ''}`} aria-label="Update status">{catalogIssue ? <AlertTriangle size={13} /> : latestPlatformRelease?.version === currentPlatformVersion ? <CheckCircle2 size={13} /> : <ArrowUpRight size={13} />}{catalogIssue ? 'Check failed' : latestPlatformRelease?.version === currentPlatformVersion ? 'Up to date' : latestPlatformRelease?.version || (loading ? 'Checking…' : 'Unavailable')}</span>
+            <span className={`hbdr-upgrade-latest-tag${catalogIssue ? ' is-warning' : ''}`} aria-label="Update status">{catalogIssue ? <AlertTriangle size={13} /> : latestPlatformRelease?.version === currentPlatformVersion ? <CheckCircle2 size={13} /> : <ArrowUpRight size={13} />}{checkingCatalog ? 'Checking…' : catalogIssue ? 'Check failed' : latestPlatformRelease?.version === currentPlatformVersion ? 'Up to date' : latestPlatformRelease?.version || (loading ? 'Checking…' : 'Unavailable')}</span>
             {catalogIssue && latestPlatformRelease && <span className="hbdr-upgrade-known-version">{latestPlatformRelease.version}</span>}
             {platformUpdateAvailable && isAdmin && !activePlatformUpgrade && <button type="button" className="hbdr-upgrade-link" disabled={!upgradeReady || !!busy} onClick={() => setConfirmUpgrade(true)}>{busy ? 'Starting…' : 'Upgrade'}<ArrowUpRight size={13} /></button>}
-            <button type="button" className="hbdr-upgrade-link" disabled={loading} onClick={() => void loadCatalog(true)}>{loading ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}{loading ? 'Checking…' : 'Check for updates'}</button>
+            <button type="button" className="hbdr-upgrade-link" aria-busy={checkingCatalog} disabled={checkingCatalog} onClick={() => void loadCatalog(true)}>{checkingCatalog ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}{checkingCatalog ? 'Checking…' : 'Check for updates'}</button>
           </div>
         </div>
-        {catalogIssue && <div className="hbdr-upgrade-notice is-warning" role="status"><AlertTriangle size={16} /><div><strong>Could not refresh version information</strong><p>{checkedAt ? 'Showing the last verified release. Your running services are unaffected.' : 'Your running services are unaffected. Try checking again shortly.'}</p><details><summary>Error details</summary><p>{catalogIssue}</p></details></div><button type="button" className="hbdr-upgrade-link" disabled={loading} onClick={() => void loadCatalog(true)}>Retry<RefreshCw size={12} /></button></div>}
+        {catalogIssue && !checkingCatalog && <div className="hbdr-upgrade-notice is-warning" role="status"><AlertTriangle size={16} /><div><strong>Version check unavailable</strong><p>{checkedAt ? 'Showing the last verified release. Please retry shortly; running services are unaffected.' : 'Please retry shortly; running services are unaffected.'}</p><details><summary>Error details</summary><p>{catalogIssue}</p></details></div><button type="button" className="hbdr-upgrade-link" disabled={loading} onClick={() => void loadCatalog(true)}>Retry<RefreshCw size={12} /></button></div>}
         {platformUpdateAvailable && manifestError && !catalogIssue && <div className="hbdr-upgrade-notice is-warning" role="status"><AlertTriangle size={16} /><div><strong>Release details are not ready</strong><p>{manifestError}</p></div><button type="button" className="hbdr-upgrade-link" disabled={loading} onClick={() => void loadCatalog(true)}>Retry<RefreshCw size={12} /></button></div>}
       </section>
 

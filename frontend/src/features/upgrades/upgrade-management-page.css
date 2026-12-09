@@ -113,3 +113,5 @@
   .hbdr-upgrade-page .hbdr-upgrade-overview-top { padding: 14px; }
   .hbdr-upgrade-version-actions { gap: 12px; margin-left: 0; }
 }
+
+#root .premium-app .hbdr-upgrade-version-actions button.hbdr-upgrade-link[aria-busy] { width:132px; min-width:132px; flex:0 0 132px; justify-content:flex-end; }
