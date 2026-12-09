@@ -53,6 +53,7 @@ func (r *Router) runSchedulerTickLocked(now time.Time) {
 	} else if frozen {
 		return
 	}
+	r.reconcileProtectionPlanActivationStates("")
 	r.reconcileProtectionCleanupPlans(now)
 	r.reconcileRestorePointReplacements()
 	if jobs, err := r.store.ListPlatformUpgradeJobs(); err == nil {

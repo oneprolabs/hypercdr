@@ -12,7 +12,6 @@ import (
 
 func (r *Router) listProtectionPlans(w http.ResponseWriter, req *http.Request) {
 	clusterID := req.URL.Query().Get("clusterId")
-	r.reconcileProtectionPlanActivationStates(clusterID)
 	items, err := r.store.ListProtectionPlans(clusterID)
 	if err != nil {
 		r.logger.Error("failed to list protection plans", "error", err)

@@ -274,6 +274,7 @@ func (r *Router) reconcileProtectionPlanStorageActivation(plan store.ProtectionP
 		}
 	}
 	if latestAttempt == "" {
+		r.reconcileSharedProtectionPlanStorage(plan, tasks)
 		return
 	}
 	for _, task := range tasks {
@@ -315,6 +316,19 @@ func (r *Router) reconcileProtectionPlanStorageActivation(plan store.ProtectionP
 			}
 		}
 	}
+	// Target-only tasks must not hide a source binding reused from another plan.
+	hasSourceTask := false
+	for _, task := range tasks {
+		if task.ProtectionPlanID == plan.ID && task.Type == "storage-sync" &&
+			taskPayloadString(task.Payload, "activationAttempt") == latestAttempt &&
+			taskPayloadString(task.Payload, "activationRole") != "target" {
+			hasSourceTask = true
+		}
+	}
+	if !hasSourceTask {
+		r.reconcileSharedProtectionPlanStorage(plan, tasks)
+		return
+	}
 	latestTask := latestStorageTaskForAttempt(tasks, plan.ID, latestAttempt)
 	if latestTask.ID != "" {
 		if taskPayloadBool(latestTask.Payload, "reconfigureStorage") {
@@ -322,6 +336,62 @@ func (r *Router) reconcileProtectionPlanStorageActivation(plan store.ProtectionP
 		} else {
 			r.continueProtectionPlanActivationAfterStorage(latestTask)
 		}
+	}
+}
+
+// A plan reusing a configuring binding has no storage task of its own. Poll the
+// existing binding; do not create another command or depend on another plan.
+func (r *Router) reconcileSharedProtectionPlanStorage(plan store.ProtectionPlan, tasks []store.Task) {
+	ready, warning, err := r.protectionPlanStorageBindingsReady(plan)
+	if err != nil {
+		r.logger.Warn("failed to inspect shared storage activation", "plan_id", plan.ID, "error", err)
+		return
+	}
+	if ready {
+		r.continueProtectionPlanActivationAfterStorage(store.Task{ProtectionPlanID: plan.ID, Status: "succeeded"})
+		return
+	}
+	// Allow the existing storage task's bounded retries to finish first.
+	for _, task := range tasks {
+		if task.Type == "storage-sync" && task.ClusterID == plan.SourceClusterID &&
+			taskPayloadString(task.Payload, "repositoryId") == plan.StorageRepoID &&
+			(taskPayloadString(task.Payload, "sourceClusterId") == "" || taskPayloadString(task.Payload, "sourceClusterId") == plan.SourceClusterID) &&
+			isActiveTaskStatus(task.Status) && task.CreatedAt.Add(protectionPlanActivationTaskTimeout).After(time.Now().UTC()) {
+			return
+		}
+	}
+	binding, _, err := r.store.GetClusterStorageBinding(plan.SourceClusterID, plan.StorageRepoID, plan.SourceClusterID)
+	if err != nil {
+		return
+	}
+	code := "STORAGE_SYNC_FAILED"
+	if !strings.EqualFold(binding.Status, "failed") {
+		if plan.UpdatedAt.Add(protectionPlanActivationTaskTimeout * storageSyncMaxAttempts).After(time.Now().UTC()) {
+			return
+		}
+		code = "STORAGE_SYNC_TIMEOUT"
+		warning = "Timed out waiting for shared storage configuration. " + warning
+	}
+	// Keep the failure in the existing task/error-details flow, without dispatching
+	// a new storage command. Explicit Retry uses the normal activation path.
+	task, err := r.store.CreateTask(store.TaskInput{
+		TenantID: plan.TenantID, ClusterID: plan.SourceClusterID, ProtectionPlanID: plan.ID,
+		Type: "storage-sync", Status: "failed", Payload: map[string]any{
+			"repositoryId": plan.StorageRepoID, "sourceClusterId": plan.SourceClusterID,
+			"activationRole": "source", "activationAttempt": store.NewPublicID(),
+			"sharedStorageWait": true, "maxAttempts": 1,
+		},
+	})
+	if err != nil {
+		r.logger.Warn("failed to record shared storage failure", "plan_id", plan.ID, "error", err)
+		return
+	}
+	if _, _, err = r.store.UpdateTaskStatus(store.TaskStatusInput{TaskID: task.ID, Status: "failed", ErrorCode: code, ErrorMessage: warning, MarkDone: true}); err != nil {
+		return
+	}
+	_ = r.store.AddTaskEvent(store.TaskEventInput{TaskID: task.ID, Level: "error", Reason: "shared_storage_configuration_failed", Message: warning})
+	if _, _, err = r.store.UpdateProtectionPlanStatus(plan.ID, "storage_failed"); err != nil {
+		r.logger.Warn("failed to mark shared storage activation failed", "plan_id", plan.ID, "error", err)
 	}
 }
 
