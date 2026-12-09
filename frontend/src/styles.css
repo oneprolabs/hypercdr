@@ -27761,7 +27761,11 @@ html[data-theme='dark'] #root .tags-page .hbdr-page-hero p { color:var(--hc-text
 .hbdr-protect-wizard-selection-tools button { display:inline-flex; align-items:center; gap:7px; height:42px; padding:0 14px; border:1px solid var(--hc-border-strong); border-radius:5px; background:var(--hc-surface); color:var(--hc-text); font:500 12.5px 'IBM Plex Sans',sans-serif; cursor:pointer; white-space:nowrap; }
 .hbdr-protect-wizard-policy-tools button { min-height:42px; font-weight:500; font-size:12.5px; white-space:nowrap; }
 .hbdr-protect-wizard-selection-tools input::placeholder,.hbdr-protect-wizard-policy-tools input::placeholder { color:var(--hc-text-3); }
-.hbdr-protect-wizard-policy-tools input,.hbdr-protect-wizard-selection-tools input { width:100%; border:0; outline:0; background:transparent; color:var(--hc-text); font:inherit; }
+/* These composite search controls own their border and focus state on the label. */
+#root .premium-app .hbdr-protect-wizard :is(.hbdr-protect-wizard-policy-tools,.hbdr-protect-wizard-selection-tools) > label { min-width:0; box-sizing:border-box; }
+#root .premium-app .hbdr-protect-wizard :is(.hbdr-protect-wizard-policy-tools,.hbdr-protect-wizard-selection-tools) > label > svg { flex:none; }
+#root .premium-app .hbdr-protect-wizard :is(.hbdr-protect-wizard-policy-tools,.hbdr-protect-wizard-selection-tools) > label:focus-within { border-color:var(--hc-accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--hc-accent) 15%,transparent); }
+#root .premium-app .hbdr-protect-wizard :is(.hbdr-protect-wizard-policy-tools,.hbdr-protect-wizard-selection-tools) > label > input { flex:1; min-width:0; width:0; min-height:0; height:100%; margin:0; padding:0; border:0; border-radius:0 !important; outline:0; background:transparent !important; box-shadow:none !important; color:var(--hc-text) !important; font:inherit; }
 .hbdr-protect-wizard-actions { display:flex; justify-content:flex-end; margin-bottom:18px; }
 .hbdr-protect-wizard-actions button,.hbdr-protect-wizard-policy-tools button { display:inline-flex; align-items:center; gap:7px; padding:0 16px; border:1px solid var(--hc-border-strong); border-radius:5px; background:var(--hc-surface); color:var(--hc-text); font:500 12.5px 'IBM Plex Sans',sans-serif; cursor:pointer; }
 .hbdr-protect-wizard-pagination { display:flex; justify-content:space-between; align-items:center; margin-top:auto; padding-top:32px; color:var(--hc-text-3); font-size:13px; }
