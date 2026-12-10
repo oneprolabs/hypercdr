@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backupRestorePointChanges, recoveryDuration, recoveryNamespaces } from './recovery-detail-model.ts';
+import { backupRestorePointChanges, formatTaskCompletionTime, recoveryDuration, recoveryNamespaces } from './recovery-detail-model.ts';
 import { setUserTimeZone } from '../../lib/date-time.ts';
+
+test('task completion display omits active and unset times and uses the selected timezone', t => {
+  t.after(() => setUserTimeZone());
+  setUserTimeZone('Asia/Shanghai');
+  const completedAt = '2026-11-13T01:02:03Z';
+  for (const status of ['queued', 'running', 'finalizing']) {
+    assert.equal(formatTaskCompletionTime({ status, completedAt }), '');
+  }
+  for (const unset of [undefined, '', 'invalid', '0001-01-01T00:00:00Z', ' 0001-01-01T08:05:43+08:05 ']) {
+    assert.equal(formatTaskCompletionTime({ status: 'succeeded', completedAt: unset }), '');
+  }
+  assert.equal(formatTaskCompletionTime({ status: 'succeeded', completedAt }), '2026-11-13 09:02:03');
+  setUserTimeZone('America/New_York');
+  assert.equal(formatTaskCompletionTime({ status: 'failed', completedAt }), '2026-11-12 20:02:03');
+});
 
 test('target namespace summary includes every selected original namespace and only selected mappings', () => {
   const payload = { sourceNamespace: 'mysql', sourceNamespaces: ['mysql', 'nextcloud'], targetNamespace: 'mysql', targetNamespaces: {} };

@@ -2,6 +2,11 @@ import { formatLocalDateTime, parseUTCInstant } from '../../lib/date-time.ts';
 import { isActiveTaskStatus } from './task-status.ts';
 import type { ApiTask } from './types.ts';
 
+export function formatTaskCompletionTime(task: Pick<ApiTask, 'status' | 'completedAt'>): string {
+  if (isActiveTaskStatus(task.status) || task.completedAt?.trim().startsWith('0001-')) return '';
+  return formatLocalDateTime(task.completedAt);
+}
+
 export function backupRestorePointChanges(task: ApiTask): Array<{ label: string; value: string }> {
   if (task.type !== 'backup' || task.status !== 'succeeded') return [];
   const changes = task.payload?.restorePointChanges;

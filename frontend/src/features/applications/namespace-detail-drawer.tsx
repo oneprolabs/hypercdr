@@ -11,6 +11,7 @@ import { motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, ChevronRight, Database, DatabaseBackup, Grid3X3, HardDrive, History, Layers, ListChecks, MoreVertical, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { formatDateTime, formatLocalDateTime } from '../../lib/date-time';
 import { isFailedStatus, isSucceededStatus, taskHasWarning } from '../recovery/task-status';
+import { formatTaskCompletionTime } from '../recovery/recovery-detail-model';
 import { TaskErrorDetailBlock, TaskFinalResult, TaskOriginLabel, TaskProcessTimeline, formatBytes, recordFromUnknown, resourceCategoryIconMap, taskDetailFullLabel, taskDetailLabel, taskFailureDetails, taskFailureSummary } from '../recovery/task-ui';
 import { formatPolicySchedule, normalizeResourceCategories, restorePointDisplayLabel } from './application-support';
 import { mergeNamespaceResourceCategories } from './namespace-resource-summary';
@@ -439,7 +440,7 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
                     <div><span>Status</span><strong>{selectedNamespaceTask.status}</strong></div>
                     <div><span>Created</span><strong>{formatLocalDateTime(selectedNamespaceTask.createdAt) || '-'}</strong></div>
                     <div><span>Started</span><strong>{formatLocalDateTime(selectedNamespaceTask.startedAt) || '-'}</strong></div>
-                    <div><span>Completed</span><strong>{formatLocalDateTime(selectedNamespaceTask.completedAt) || '-'}</strong></div>
+                    <div><span>Completed</span><strong>{formatTaskCompletionTime(selectedNamespaceTask) || '-'}</strong></div>
                     <div><span>Progress</span><strong>{selectedNamespaceTask.progress || 0}%</strong></div>
                   </div>
                   {selectedNamespaceTask.type === 'retention-cleanup' && (
@@ -502,20 +503,21 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
                   </div>
                   {detailTasks.length > 0 ? (
                     <div className="hbdr-namespace-detail-list">
-                      {pagedDetailTasks.map(task => (
-                        <button key={task.id} type="button" className="hbdr-namespace-task-row" onClick={() => setNamespaceDetailTaskId(task.id)}>
+                      {pagedDetailTasks.map(task => {
+                        const completedAt = formatTaskCompletionTime(task);
+                        return <button key={task.id} type="button" className="hbdr-namespace-task-row" onClick={() => setNamespaceDetailTaskId(task.id)}>
                           <span className="hbdr-namespace-task-icon" title="Task execution"><ListChecks size={17} /></span>
                           <span className="min-w-0">
                             <span className="hbdr-namespace-task-title">
                               <strong>{taskDetailLabel(task.type)}</strong>
                               <TaskOriginLabel task={task} />
                             </span>
-                            <small>{formatLocalDateTime(task.createdAt) || '-'}{task.completedAt ? ` · Completed ${formatLocalDateTime(task.completedAt)}` : ''}</small>
+                            <small>{formatLocalDateTime(task.createdAt) || '-'}{completedAt ? ` · Completed ${completedAt}` : ''}</small>
                           </span>
                           <em className={`is-${(task.status || 'unknown').toLowerCase()}`}>{task.status || 'Unknown'}</em>
                           <ChevronRight size={15} />
-                        </button>
-                      ))}
+                        </button>;
+                      })}
                       <div className="hbdr-namespace-detail-pagination">
                         <span>{(activeTaskPage - 1) * namespaceDetailPageSize + 1}-{Math.min(activeTaskPage * namespaceDetailPageSize, detailTasks.length)} of {detailTasks.length}</span>
                         <div>
