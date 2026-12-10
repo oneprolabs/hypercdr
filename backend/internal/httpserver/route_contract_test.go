@@ -168,9 +168,19 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 		if _, ok := responses["default"]; !ok {
 			t.Fatalf("error contract absent: %s", route.Pattern)
 		}
+		if route.Pattern == "POST /api/v1/tasks/{id}/retry-temporary-cleanup" {
+			if route.Scope != "tenant" || route.Resource != "task" {
+				t.Fatalf("cleanup retry must enforce task tenancy: %+v", route)
+			}
+			accepted, ok := responses["202"].(map[string]any)
+			if !ok {
+				t.Fatal("cleanup retry is missing its accepted response")
+			}
+			schema := accepted["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+			validateWireObject(t, map[string]any{"status": "submitted"}, schema)
+		}
 	}
-	// Operations health, scope choices, audit export and bundle history add four routes.
-	if count != 137 {
+	if count != 138 {
 		t.Fatalf("route count changed (%d); review new route payload/security coverage", count)
 	}
 }

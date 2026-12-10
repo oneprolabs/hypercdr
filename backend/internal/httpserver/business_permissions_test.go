@@ -24,6 +24,7 @@ func TestBusinessRoutePermissionMapping(t *testing.T) {
 		{"POST", "/api/v1/protection-plans", "sync.manage"},
 		{"DELETE", "/api/v1/protection-plans/id", "sync.manage"},
 		{"POST", "/api/v1/tasks/backup", "sync.manage"},
+		{"POST", "/api/v1/tasks/id/retry-temporary-cleanup", "sync.manage"},
 		{"POST", "/api/v1/tasks/drill", "drill.execute"},
 		{"POST", "/api/v1/tasks/restore", "recovery.execute"},
 		{"POST", "/api/v1/tasks/takeover", "recovery.execute"},
@@ -46,7 +47,7 @@ func TestBusinessRoutePermissionMapping(t *testing.T) {
 func TestCustomBusinessPermissionsRejectBeforeHandler(t *testing.T) {
 	user := store.User{ID: "member", TenantID: store.DefaultTenantID, Role: "operator", RoleID: "custom-role", Permissions: []string{"resources.view", "drill.execute"}}
 	router := &Router{productInfo: ProductInfo{Edition: "community"}}
-	for _, path := range []string{"/api/v1/agent-tokens", "/api/v1/tasks/backup", "/api/v1/tasks/restore", "/api/v1/protection-plans"} {
+	for _, path := range []string{"/api/v1/agent-tokens", "/api/v1/tasks/backup", "/api/v1/tasks/id/retry-temporary-cleanup", "/api/v1/tasks/restore", "/api/v1/protection-plans"} {
 		response := httptest.NewRecorder()
 		if router.authorizeBusinessRequest(response, httptest.NewRequest("POST", path, nil), user) || response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "organization_permission_required") {
 			t.Fatalf("unauthorized business mutation %s: %d %s", path, response.Code, response.Body.String())
