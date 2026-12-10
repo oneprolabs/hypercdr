@@ -15,6 +15,7 @@ import ClusterRegistrationDrawer from './features/clusters/cluster-registration-
 import { ClusterRegistrationEmptyState } from './features/clusters/cluster-registration-empty-state';
 import { RequiredPasswordChange, PasswordChangeSuccess, PasswordRecoveryPage } from './auth/password-pages';
 import PageTitleBar from './components/page-title-bar';
+import { StorageWorkspace } from './features/storage/storage-workspace';
 import './features/management/management-surfaces.css';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DrConfigurationModal } from './dr-configuration-modal';
@@ -950,6 +951,9 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     setStorage,
     liveStorage,
     setLiveStorage,
+    storageLoading,
+    storageLoadError,
+    refreshStorage,
     policies,
     setPolicies,
     livePolicies,
@@ -1613,7 +1617,9 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       window.history.pushState({ ...window.history.state, view: nextView }, '', window.location.href);
     }
     writeStoredView(nextView);
-    React.startTransition(() => setView(nextView));
+    // Show the storage shell before its page module and repository data settle.
+    if (nextView === 'storage') setView(nextView);
+    else React.startTransition(() => setView(nextView));
     setDiagnosticTaskId(nextView === 'logs' ? options.diagnosticTaskId || '' : '');
     if (nextView === 'applications') {
       setAppStage('select');
@@ -2040,7 +2046,32 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
         <section className={`premium-content flex-1 overflow-y-auto ${activeModule === 'ops' || activeModule === 'settings' || view === 'dr_tasks' ? 'hbdr-management-surface' : ''}`}>
           {registrationRequested && <ClusterRegistrationDrawer clusters={liveClusters ?? clusters} onClose={() => setRegistrationRequested(false)} onRefreshRegistration={refreshPlatformData} setSelectedCluster={setSelectedCluster} getAgentTokenForRegistration={getAgentTokenForRegistration} prefetchAgentToken={prefetchAgentToken} toast={setToast} />}
-          {!canViewResources && activeModule !== 'settings' ? <div className="ee-settings-panel" role="status"><h3>Business access not assigned</h3><p>Your role does not include permission to view organization resources. Contact your organization administrator. Personal settings and license information remain available.</p></div> : <AnimatePresence mode={activeModule === 'settings' ? 'sync' : 'wait'}>
+          {!canViewResources && activeModule !== 'settings' ? <div className="ee-settings-panel" role="status"><h3>Business access not assigned</h3><p>Your role does not include permission to view organization resources. Contact your organization administrator. Personal settings and license information remain available.</p></div> : view === 'storage' ? (
+            <StorageWorkspace key={authSession?.session.token}>
+              {onboarding === 'loading' && resourceLoadError ? (
+                <div className="hbdr-dr-table-card p-4" role="alert">
+                  <p>{resourceLoadError}</p>
+                  <button type="button" className="hbdr-dr-more mt-3" onClick={() => void refreshPlatformData().catch(() => undefined)}>Retry</button>
+                </div>
+              ) : onboarding !== 'ready' && onboarding !== 'register' ? onboardingGate : (
+                <LazyStoragePage
+                  storage={liveStorage}
+                  clusters={liveClusters ?? clusters}
+                  storageLoading={storageLoading}
+                  storageLoadError={storageLoadError}
+                  refreshStorage={refreshStorage}
+                  onStorageCreated={repo => {
+                    setLiveStorage(prev => prev ? [repo, ...prev.filter(item => item.id !== repo.id)] : [repo]);
+                    setStorage(prev => [repo, ...prev.filter(item => item.id !== repo.id)]);
+                  }}
+                  onStorageDeleted={id => {
+                    setLiveStorage(prev => prev?.filter(item => item.id !== id) ?? null);
+                    setStorage(prev => prev.filter(item => item.id !== id));
+                  }}
+                />
+              )}
+            </StorageWorkspace>
+          ) : <AnimatePresence mode={activeModule === 'settings' ? 'sync' : 'wait'}>
             {view === 'dashboard' && (
               <motion.div key="dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                 <React.Suspense fallback={<PageLoadFallback />}><LazyOverviewPage
@@ -2172,10 +2203,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 toast={setToast}
               /></React.Suspense>
             )}
-            {view === 'storage' && (onboarding !== 'ready' && onboarding !== 'register' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyStoragePage storage={liveStorage ?? storage} clusters={liveClusters ?? clusters} onStorageCreated={(repo) => {
-              setLiveStorage(prev => prev ? [repo, ...prev.filter(item => item.id !== repo.id)] : [repo]);
-              setStorage(prev => [repo, ...prev.filter(item => item.id !== repo.id)]);
-            }} /></React.Suspense>)}
             {view === 'policies' && (onboarding !== 'ready' && onboarding !== 'register' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyPolicyPage policies={policies} setPolicies={setPolicies} /></React.Suspense>)}
             {view === 'restore_points' && (onboarding !== 'ready' ? onboardingGate : (
               <React.Suspense fallback={<PageLoadFallback />}><LazyRestorePointPage

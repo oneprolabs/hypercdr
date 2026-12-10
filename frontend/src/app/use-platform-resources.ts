@@ -10,6 +10,7 @@ import type { Cluster } from '../features/clusters/types';
 import { listItems, type ApiApplication, type ApiList, type ApiPolicy, type ApiProtectionPlan, type ApiRestorePoint, type ApiRestorePointView, type ApiTask, type PolicyItem, type StorageRepo, type TagItem } from '../features/recovery/types';
 import type { ApiCluster, ApiStorageRepo } from '../features/recovery/platform-types';
 import { mapRestorePoint, buildAppTaskMap, mergeTaskMapKeepingActive, mapApps, mapCluster, mapStorageRepo } from './platform-data';
+const STORAGE_REQUEST_TIMEOUT_MS = 10_000;
 const SELECTED_CLUSTER_KEY = 'hypercdr.selectedClusterId';
 function selectWorkspaceCluster(previous: Cluster | null, clusters: Cluster[]): Cluster | null {
   const selected = previous && clusters.find(cluster => cluster.id === previous.id);
@@ -43,6 +44,9 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
   const [resourceLoadError, setResourceLoadError] = useState('');
   const [storage, setStorage] = useState<StorageRepo[]>([]);
   const [liveStorage, setLiveStorage] = useState<StorageRepo[] | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageLoadError, setStorageLoadError] = useState(false);
+  const storageRequestRef = useRef<Promise<void> | null>(null);
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
   const [livePolicies, setLivePolicies] = useState<PolicyItem[] | null>(null);
   const [tags, setTags] = useState<TagItem[]>([]);
@@ -77,6 +81,9 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     setResourceLoadError('');
     setStorage([]);
     setLiveStorage(null);
+    setStorageLoading(false);
+    setStorageLoadError(false);
+    storageRequestRef.current = null;
     setPolicies([]);
     setLivePolicies(null);
     setTags([]);
@@ -96,6 +103,30 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     setSelectedCluster(null);
     setDefaultClusterId(null);
   }, []);
+  const refreshStorage = useCallback(() => {
+    const owner = sessionToken;
+    if (!owner || resourceSessionOwnerRef.current !== owner) return Promise.resolve();
+    if (storageRequestRef.current) return storageRequestRef.current;
+    setStorageLoading(true);
+    setStorageLoadError(false);
+    const request = listStorageRepositories(AbortSignal.timeout(STORAGE_REQUEST_TIMEOUT_MS)).then(response => {
+      if (storageRequestRef.current !== request || resourceSessionOwnerRef.current !== owner) return;
+      const apiStorage = listItems(response);
+      const nextStorage = apiStorage.map(mapStorageRepo);
+      setLiveApiStorageRepos(apiStorage);
+      setLiveStorage(nextStorage);
+      setStorage(nextStorage);
+    }).catch(() => {
+      if (storageRequestRef.current === request && resourceSessionOwnerRef.current === owner) setStorageLoadError(true);
+    }).finally(() => {
+      if (storageRequestRef.current !== request) return;
+      storageRequestRef.current = null;
+      if (resourceSessionOwnerRef.current === owner) setStorageLoading(false);
+    });
+    storageRequestRef.current = request;
+    return request;
+  }, [sessionToken, resourceSessionOwnerRef]);
+
   const refreshPlatformData = useCallback((targetView: string = view) => {
     const owner = sessionToken;
     if (!owner || resourceSessionOwnerRef.current !== owner) return Promise.resolve([]);
@@ -132,18 +163,20 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
         return nextClusters;
       }
       if (targetView === 'storage') {
-        const [clusterRes, storageRes] = await Promise.all([
-          listClusters(),
-          listStorageRepositories(),
-        ]);
+        void refreshStorage();
+        const clusterRes = await listClusters(AbortSignal.timeout(STORAGE_REQUEST_TIMEOUT_MS));
         if (resourceSessionOwnerRef.current !== owner) return [];
         const apiClusters = listItems(clusterRes);
-        const nextClusters = apiClusters.map(cluster => mapCluster(cluster, []));
-        const apiStorage = listItems(storageRes);
-        const nextStorage = apiStorage.map(mapStorageRepo);
-        setLiveApiClusters(apiClusters); setLiveClusters(nextClusters); setClusters(nextClusters);
-        setLiveApiStorageRepos(apiStorage); setLiveStorage(nextStorage); setStorage(nextStorage);
-        return nextClusters;
+        setLiveApiClusters(apiClusters);
+        setLiveClusters(previous => apiClusters.map(cluster => mapCluster(
+          cluster,
+          previous?.find(item => item.id === cluster.id)?.apps || [],
+        )));
+        setClusters(previous => apiClusters.map(cluster => mapCluster(
+          cluster,
+          previous.find(item => item.id === cluster.id)?.apps || [],
+        )));
+        return apiClusters.map(cluster => mapCluster(cluster, []));
       }
       if (targetView === 'policies') {
         const policyRes = await listPolicies();
@@ -252,7 +285,7 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     refreshInFlightRef.current = request;
     refreshInFlightViewRef.current = targetView;
     return request;
-  }, [sessionToken, view]);
+  }, [sessionToken, view, refreshStorage]);
 
   const loadClusterTopology = useCallback(async () => {
     const owner = sessionToken;
@@ -390,6 +423,9 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     resourceLoadError,
     storage,
     liveStorage,
+    storageLoading,
+    storageLoadError,
+    refreshStorage,
     policies,
     livePolicies,
     tags,

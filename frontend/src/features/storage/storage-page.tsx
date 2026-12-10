@@ -1,4 +1,3 @@
-import PageTitleBar from '../../components/page-title-bar';
 import { useBusinessPermission } from '../../auth/business-access';
 import { StorageFormFields } from './storage-form-fields';
 import { StorageCreateFields } from './storage-create-fields';
@@ -22,9 +21,19 @@ type ApiTask={id:string;status:string;progress:number};
 const mapStorageRepo=(repo:ApiStorageRepo):StorageRepo=>{const raw=(repo.status||'').toLowerCase();const status:StorageRepo['status']=['connected','ready','active'].includes(raw)?'connected':raw==='warning'?'warning':'unknown';const cfg=(repo.config||{}) as Record<string,unknown>;const lastValidatedAt=repo.lastValidatedAt&&new Date(repo.lastValidatedAt).getUTCFullYear()>1?repo.lastValidatedAt:undefined;return{id:repo.id,name:repo.name,type:repo.type||'S3',endpoint:repo.endpoint||'',bucket:repo.bucket||'',region:repo.region||'',useTls:repo.tlsEnabled,status,updatedAt:repo.updatedAt||repo.createdAt||'',lastValidatedAt,urlStyle:typeof cfg.urlStyle==='string'?cfg.urlStyle:'path'}};
 function Info({label,value}:{label:string;value:string}){return <div className="rounded bg-slate-50 p-3"><p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{label}</p><p className="mt-1 truncate text-xs font-bold text-slate-700">{value}</p></div>}
 
-export default function StoragePage({ storage, clusters, onStorageCreated }: { storage: StorageRepo[]; clusters: Cluster[]; onStorageCreated?: (repo: StorageRepo) => void }) {
+export default function StoragePage({
+  storage, clusters, storageLoading, storageLoadError, refreshStorage, onStorageCreated, onStorageDeleted,
+}: {
+  storage: StorageRepo[] | null;
+  clusters: Cluster[];
+  storageLoading: boolean;
+  storageLoadError: boolean;
+  refreshStorage: () => Promise<void>;
+  onStorageCreated: (repo: StorageRepo) => void;
+  onStorageDeleted: (id: string) => void;
+}) {
   const canManage = useBusinessPermission('storage.manage');
-	const [repos, setRepos] = useState(storage.map(repo => normalizeStorageRepo(repo)));
+	const [repos, setRepos] = useState(() => (storage ?? []).map(normalizeStorageRepo));
   const [query, setQuery] = useState('');
   const [queryField, setQueryField] = useState('name');
   const [activeTags, setActiveTags] = useState<string[]>([]);
@@ -43,7 +52,7 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
 	const [storageTestMessage, setStorageTestMessage] = useState<{ tone: "ok" | "fail"; text: string } | null>(null);
 
 	useEffect(() => {
-		setRepos(storage.map(repo => normalizeStorageRepo(repo)));
+		setRepos((storage ?? []).map(normalizeStorageRepo));
 	}, [storage]);
 
   useEffect(() => {
@@ -296,7 +305,7 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
 			const saved = normalizeStorageRepo(mapStorageRepo(created));
 			const current = await apiGet<ApiList<ApiStorageRepo>>('/api/v1/storage-repositories');
 			setRepos(listItems(current).map(repo => normalizeStorageRepo(mapStorageRepo(repo))));
-			onStorageCreated?.(saved);
+			onStorageCreated(saved);
 			closeStorageWizard();
 		} catch (error) {
 			setStorageError(error instanceof Error ? error.message : 'Failed to save storage repository');
@@ -313,7 +322,7 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
 			const updated = await apiPatch<ApiStorageRepo>(`/api/v1/storage-repositories/${editingRepo.id}`, buildStorageRepositoryInput(editingRepo));
 			const saved = normalizeStorageRepo(mapStorageRepo(updated));
 			setRepos(prev => prev.map(repo => repo.id === saved.id ? saved : repo));
-			onStorageCreated?.(saved);
+			onStorageCreated(saved);
 			setEditingRepo(null);
 		} catch (error) {
 			setStorageError(error instanceof Error ? error.message : 'Failed to update storage repository');
@@ -403,6 +412,7 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
 		try {
 			await apiDelete(`/api/v1/storage-repositories/${deleteRepo.id}`);
 			setRepos(prev => prev.filter(repo => repo.id !== deleteRepo.id));
+			onStorageDeleted(deleteRepo.id);
 			setSelectedRepoIds(prev => prev.filter(id => id !== deleteRepo.id));
 			setDeleteRepo(null);
 		} catch (error) {
@@ -448,20 +458,7 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
   };
 
   return (
-    <motion.div key="storage" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="storage-page space-y-5">
-      <PageTitleBar>
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-blue-600 shadow-sm"><Archive size={18} /></div>
-            <div className="hbdr-storage-page-title">
-              <h3 className="text-xs font-black uppercase tracking-tight text-slate-800">Storage</h3>
-              <p className="mt-0.5 text-[11px] font-medium text-slate-400">Maintain shared restore-point repositories across clusters.</p>
-            </div>
-          </div>
-          <div />
-        </div>
-      </PageTitleBar>
-
+    <>
       <div className="hbdr-dr-table-card hbdr-storage-table-list">
         <div className="hbdr-dr-table-head">
             <div className="hbdr-dr-toolbar">
@@ -506,15 +503,23 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
               visibleColumns={visibleColumns}
               setVisibleColumns={setVisibleColumns}
               onRefresh={() => {
-                const timestamp = new Date().toISOString();
-                setRepos(prev => prev.map(repo => ({ ...repo, updatedAt: timestamp })));
                 setSelectedRepoIds([]);
+                void refreshStorage();
               }}
             />
           </div>
           {storageError && <p className="mt-3 text-xs font-bold text-amber-600">Storage operation warning: {storageError}</p>}
         </div>
-        <HyperTable
+        {storageLoadError && (
+          <div className="flex items-center gap-3 px-4 py-3" role="alert">
+            <p>Storage repositories could not be loaded.</p>
+            <button type="button" className="hbdr-dr-more" onClick={() => void refreshStorage()}>Retry</button>
+          </div>
+        )}
+        {(!storageLoadError && (storage === null || storageLoading)) && (
+          <p className="px-4 py-3" role="status">Loading storage repositories…</p>
+        )}
+        {storage !== null && <HyperTable
           variant="page"
           density="comfortable"
           columns={storageTableColumns}
@@ -523,9 +528,9 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
           onRowClick={row => toggleSelectedRepo(row.id)}
           getRowClassName={row => selectedRepoIds.includes(row.id) ? 'hbdr-dr-row-selected' : ''}
           selectedCount={selectedRepoIds.length}
-          emptyMessage="No matching storage repositories"
+          emptyMessage={repos.length > 0 ? "No matching storage repositories" : "No storage repositories"}
           className="hbdr-storage-hyper-table"
-        />
+        />}
       </div>
 
       <div className="hidden grid-cols-1 gap-4">
@@ -663,6 +668,6 @@ export default function StoragePage({ storage, clusters, onStorageCreated }: { s
           </ModalFrame>
         )}
       </AnimatePresence>
-    </motion.div>
+    </>
   );
 }
