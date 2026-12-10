@@ -181,3 +181,47 @@ func TestPostgresStoreTaskSummaryKeepsListFieldsAndGetTaskKeepsFullPayload(t *te
 		t.Fatalf("detail payload=%v, want full technical details", item.Payload)
 	}
 }
+
+func TestPostgresStoreTaskSummaryPreservesBackupOrigin(t *testing.T) {
+	for _, tt := range []struct {
+		trigger   string
+		scheduled bool
+	}{
+		{trigger: "scheduled", scheduled: true},
+		{trigger: "manual", scheduled: false},
+	} {
+		t.Run(tt.trigger, func(t *testing.T) {
+			repo := newTestStore(t)
+			task, err := repo.CreateTask(TaskInput{
+				TenantID: DefaultTenantID,
+				Type:     "backup",
+				Payload: map[string]any{
+					"trigger":   tt.trigger,
+					"scheduled": tt.scheduled,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			items, err := repo.ListTasksFiltered(TaskFilter{TenantID: DefaultTenantID, Summary: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(items) != 1 || items[0].ID != task.ID {
+				t.Fatalf("summary items=%v, want task %s", items, task.ID)
+			}
+			if payload := items[0].Payload; payload["trigger"] != tt.trigger || payload["scheduled"] != tt.scheduled {
+				t.Fatalf("summary payload=%v, want trigger=%q and scheduled=%t", payload, tt.trigger, tt.scheduled)
+			}
+
+			detail, ok, err := repo.GetTask(task.ID)
+			if err != nil || !ok {
+				t.Fatalf("GetTask: ok=%v err=%v", ok, err)
+			}
+			if payload := detail.Payload; payload["trigger"] != tt.trigger || payload["scheduled"] != tt.scheduled {
+				t.Fatalf("detail payload=%v, want trigger=%q and scheduled=%t", payload, tt.trigger, tt.scheduled)
+			}
+		})
+	}
+}

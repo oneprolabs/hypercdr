@@ -373,6 +373,7 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 			'cleanupMode',payload->'cleanupMode','drillTaskId',payload->'drillTaskId','drillNamespaces',payload->'drillNamespaces',
 			'targetClusterName',payload->'targetClusterName',
 			'applicationName',payload->'applicationName','stage',payload->'stage',
+			'trigger',payload->'trigger','scheduled',payload->'scheduled',
 			'recoveryStages',payload->'recoveryStages',
 			'archivedClusterId',payload->'archivedClusterId','archivedClusterName',payload->'archivedClusterName',
 			'restorePointId',payload->'restorePointId','archivedRestorePointId',payload->'archivedRestorePointId',
