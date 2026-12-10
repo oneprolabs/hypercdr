@@ -200,43 +200,52 @@ func TestInstallationResidueConfirmationDefaultsToNo(t *testing.T) {
 	}
 }
 
-func TestInstallationFailureRetainsTargetNamespaceAndCredentials(t *testing.T) {
-	_, remainder, found := strings.Cut(installScriptTemplate, "rollback_failed_registration() {")
+func TestInstallationExitCleanup(t *testing.T) {
+	_, remainder, found := strings.Cut(installScriptTemplate, "request_namespace_cleanup() {")
 	if !found {
 		t.Fatal("registration failure handler is missing")
 	}
-	body, _, found := strings.Cut(remainder, "\n}\n")
+	body, _, found := strings.Cut(remainder, "\n}\n\ntrap ")
 	if !found {
 		t.Fatal("registration failure handler boundary is missing")
 	}
-	script := `set -euo pipefail
-LOG="$1"
-NAMESPACE=hypercdr-agent
-NAMESPACE_EXISTS=false
-AGENT_DEPLOYMENT_EXISTS=false
-PREFLIGHT_NAMESPACE=hypercdr-preflight-test
-platform_ca_file=''
-provider_rollback_backup_backend() { :; }
-log_warn() { :; }
-log_ok() { :; }
-kubectl() { echo "$*" >> "$LOG"; }
-rollback_failed_registration() {` + body + "\n}\nrollback_failed_registration\n"
-	logPath := filepath.Join(t.TempDir(), "operations")
-	output, err := exec.Command("bash", "-c", script, "test", logPath).CombinedOutput()
-	if err != nil {
-		t.Fatalf("failure handler failed: %v: %s", err, output)
-	}
-	operations, err := os.ReadFile(logPath)
-	if err != nil || strings.TrimSpace(string(operations)) != "delete namespace hypercdr-preflight-test --ignore-not-found --wait=false" {
-		t.Fatalf("failure handler changed target or shared resources: %s, error %v", operations, err)
-	}
-	for _, expected := range []string{
-		"--from-literal=state=installing",
-		`patch configmap hypercdr-install-state --type=merge -p '{"data":{"state":"registered"}}'`,
-		"check_existing_agent_installation",
+	for _, tc := range []struct {
+		name, status, started, rejected, credential string
+		wantDelete                                  bool
+	}{
+		{"ordinary failure", "1", "false", "false", "", true},
+		{"timeout before registration", "124", "false", "false", "", true},
+		{"uncertain registration", "124", "true", "false", "", false},
+		{"expired unused token", "1", "true", "true", "", true},
+		{"existing credential", "1", "true", "true", "credential-uid", false},
+		{"successful install", "0", "true", "false", "credential-uid", false},
 	} {
-		if !strings.Contains(installScriptTemplate, expected) {
-			t.Fatalf("installer state integration missing %q", expected)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			script := `set -euo pipefail
+NAMESPACE=hypercdr-agent
+INSTALL_NAMESPACE_UID=namespace-uid
+REGISTRATION_STARTED="$2"
+REGISTRATION_REJECTED="$3"
+export CREDENTIAL="$4"
+provider_rollback_backup_backend() { :; }
+installation_resource() { printf '%s' "$CREDENTIAL"; }
+log_warn() { echo "$*"; }
+log_ok() { echo "$*"; }
+kubectl() {
+  echo "$*" >&2
+  cat >&2
+}
+request_namespace_cleanup() {` + body + "\n}\nfinish_installation \"$1\"\n"
+			output, err := exec.Command("bash", "-c", script, "test", tc.status, tc.started, tc.rejected, tc.credential).CombinedOutput()
+			if err != nil {
+				t.Fatalf("cleanup failed: %v: %s", err, output)
+			}
+			operation := "delete --raw /api/v1/namespaces/hypercdr-agent"
+			precondition := `"preconditions":{"uid":"namespace-uid"}`
+			if strings.Contains(string(output), operation) != tc.wantDelete ||
+				strings.Contains(string(output), precondition) != tc.wantDelete {
+				t.Fatalf("unexpected cleanup operations: %s", output)
+			}
+		})
 	}
 }

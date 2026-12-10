@@ -1131,7 +1131,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
   const requestAgentToken = useCallback(async (clusterType: 'native-kubernetes' | 'huaweicloud-cce' | 'openshift' = 'native-kubernetes') => apiPost<ApiAgentToken>('/api/v1/agent-tokens', {
     description: 'cluster registration from console',
-    ttlSeconds: 1800,
+    ttlSeconds: 10800,
     clusterType,
   }), []);
 

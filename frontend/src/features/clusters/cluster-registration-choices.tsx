@@ -1,5 +1,7 @@
 import { CheckCircle2, Cloud, Server } from 'lucide-react';
 export type RegistrationType = 'native-kubernetes' | 'huaweicloud-cce' | 'openshift';
+// Keep the direct-install implementation available while the UI uses commands only.
+const showDirectRegistration = false;
 export type RegistrationMode = 'platform-direct' | 'command';
 export function ClusterRegistrationChoices({registrationType,registrationMode,installLoading,onTypeChange,onModeChange,compact=true}:{registrationType:RegistrationType;registrationMode:RegistrationMode;installLoading:boolean;onTypeChange:(type:RegistrationType)=>void;onModeChange:(mode:RegistrationMode)=>void;compact?:boolean}) {
  return <div className={compact ? 'hbdr-cluster-type-panel' : undefined}>
@@ -17,7 +19,7 @@ export function ClusterRegistrationChoices({registrationType,registrationMode,in
                     </button>)}
                     </div>
                   </section>
-                  <section className={compact ? 'hbdr-cluster-method-section' : undefined}>
+                  {showDirectRegistration && <section className={compact ? 'hbdr-cluster-method-section' : undefined}>
                   <div className="mb-2"><strong className="text-xs uppercase tracking-wide text-slate-500">{compact ? 'Install method' : '2. Registration method'}</strong>{!compact && <p className="mt-1 text-[11px] text-slate-500">Choose who will run the Agent installation.</p>}</div>
                   <div className={compact ? 'hbdr-cluster-method-tabs grid grid-cols-2' : 'grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1.5'} role="radiogroup" aria-label="Registration method">
                     {([
@@ -29,6 +31,6 @@ export function ClusterRegistrationChoices({registrationType,registrationMode,in
                     </button>)}
                   </div>
                   {compact && <p className="mt-2 text-[11px] leading-5 text-slate-500"><strong>Run command:</strong> install from your administration host. <strong>Install for me:</strong> upload a kubeconfig and let HyperCDR install.</p>}
-                  </section>
+                  </section>}
  </div>;
 }

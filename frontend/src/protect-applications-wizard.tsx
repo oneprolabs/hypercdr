@@ -98,7 +98,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
     if (!props.open || inlineCreate !== 'target' || registrationMode !== 'command') return;
     let canceled = false;
     setCreationBusy(true); setCreationError(''); setInstallCommand(''); setPrepareNodeCommand(''); setCommandCopied(false); setRegistrationWatchStarted(false);
-    void apiPost<{ installCommand: string; prepareNodeCommand?: string }>('/api/v1/agent-tokens', { description: 'cluster registration from protection wizard', ttlSeconds: 1800, clusterType: registrationType })
+    void apiPost<{ installCommand: string; prepareNodeCommand?: string }>('/api/v1/agent-tokens', { description: 'cluster registration from protection wizard', ttlSeconds: 10800, clusterType: registrationType })
       .then(token => {
         if (canceled) return;
         if (!token.installCommand) throw new Error('Install command generation failed.');
@@ -248,7 +248,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
       if (inlineCreate === 'target') {
         setRegistrationWatchStarted(false); setCommandCopied(false); setInstallCommand('');
         setRegistrationBaseline(props.targetClusterOptions.map(cluster => cluster.id));
-        const token = await apiPost<{ installCommand: string; prepareNodeCommand?: string }>('/api/v1/agent-tokens', { description: 'cluster registration from protection wizard', ttlSeconds: 1800, clusterType: registrationType });
+        const token = await apiPost<{ installCommand: string; prepareNodeCommand?: string }>('/api/v1/agent-tokens', { description: 'cluster registration from protection wizard', ttlSeconds: 10800, clusterType: registrationType });
         if (!token.installCommand) throw new Error('Install command generation failed.');
         setInstallCommand(token.installCommand); setPrepareNodeCommand(token.prepareNodeCommand || '');
       } else if (inlineCreate === 'storage') {

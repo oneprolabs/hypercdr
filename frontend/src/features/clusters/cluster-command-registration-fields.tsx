@@ -20,6 +20,6 @@ export function ClusterCommandRegistrationFields({registrationType,prepareNodeCo
      {customIP && <div className="hbdr-register-platform-ip-field"><label htmlFor={addressId}>Platform IP</label><input id={addressId} type="text" value={platformIP} onChange={event => setPlatformIP(event.target.value)} placeholder="e.g. 192.168.8.149" spellCheck={false} autoComplete="off" aria-invalid={!!formatted.error} aria-describedby={formatted.error ? errorId : undefined} /></div>}
      {formatted.error && <p id={errorId} role="alert">{formatted.error}</p>}
    </div>
-   {installCommand && !installError && <p>Run this command as the Linux user with cluster access. The script checks connectivity and administrator permissions, then asks you to confirm the target cluster before installation. Failed checks stop installation. HyperCDR registers the cluster after the agent connects.</p>}
+   {installCommand && !installError && <p>Run this command as the Linux user with cluster access. The script checks connectivity and administrator permissions, then asks you to confirm the target cluster before installation. Failed checks stop installation. Installation times out after 60 minutes by default. For a slow connection, append <code>--timeout-minutes 120</code> to allow two hours.</p>}
  </div>;
 }

@@ -190,7 +190,7 @@ func (r *Router) renderInstallScript(ctx context.Context, base string) (string, 
 	script = strings.ReplaceAll(script, "{{VELERO_AWS_PLUGIN_IMAGE}}", awsTarget.Image)
 	script = strings.ReplaceAll(script, "{{VELERO_AZURE_PLUGIN_IMAGE}}", azureTarget.Image)
 	script = strings.ReplaceAll(script, "{{VELERO_GCP_PLUGIN_IMAGE}}", gcpTarget.Image)
-	return script, nil
+	return installTimeoutWrapper + script + installTimeoutWrapperEnd, nil
 }
 
 func (r *Router) veleroCRDs(w http.ResponseWriter, req *http.Request) {

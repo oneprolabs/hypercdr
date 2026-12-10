@@ -214,7 +214,7 @@ RESET_AGENT_CREDENTIAL="true"
 SKIP_IMAGE_PREFLIGHT="false"
 IMAGE_PULL_PREFLIGHT="true"
 WAIT_READY="true"
-WAIT_TIMEOUT="300s"
+WAIT_TIMEOUT=""
 INSTALL_REGISTRY_CA="false"
 NODE_SSH_USER=""
 NODE_SSH_KEY=""
@@ -268,13 +268,6 @@ fail() {
   local message="$1"
   local code="${2:-1}"
   log_error "$message"
-  # Explicit exit does not trigger Bash's ERR trap. Once installation has
-  # entered its mutating phase, invoke the same rollback path directly so a
-  # provider or core validation cannot leave a partial namespace behind.
-  if [[ "${ROLLBACK_ACTIVE:-false}" == "true" ]] && declare -F rollback_failed_registration >/dev/null; then
-    ROLLBACK_ACTIVE="false"
-    rollback_failed_registration
-  fi
   exit "$code"
 }
 
@@ -380,6 +373,10 @@ while [[ $# -gt 0 ]]; do
       WAIT_READY="${2:-}"
       shift 2
       ;;
+    --timeout-minutes)
+      [[ "${2:-}" =~ ^[1-9][0-9]{0,8}$ ]] || fail "--timeout-minutes requires a positive integer" 2
+      shift 2
+      ;;
     --wait-timeout)
       WAIT_TIMEOUT="${2:-}"
       shift 2
@@ -464,8 +461,25 @@ fi
 if ! command -v curl >/dev/null 2>&1; then
   fail "curl is required but was not found in PATH"
 fi
+run_before_install_deadline() {
+  if [[ -z "${HCDR_INSTALL_DEADLINE:-}" || "${INSTALL_CLEANING:-false}" == true ]]; then
+    command "$@"
+    # In an EXIT trap, bare return can reuse the pre-trap status.
+    return "$?"
+  fi
+  local remaining=$((HCDR_INSTALL_DEADLINE - $(date +%s)))
+  (( remaining > 0 )) || return 124
+  timeout --foreground --kill-after=2s "${remaining}s" "$@"
+}
+
+curl() { run_before_install_deadline curl "$@"; }
+
 kubectl() {
-  if [[ -n "$KUBECTL_CONTEXT" ]]; then command "$KUBECTL_BIN" --context "$KUBECTL_CONTEXT" "$@"; else command "$KUBECTL_BIN" "$@"; fi
+  if [[ -n "$KUBECTL_CONTEXT" ]]; then
+    run_before_install_deadline "$KUBECTL_BIN" --context "$KUBECTL_CONTEXT" "$@"
+  else
+    run_before_install_deadline "$KUBECTL_BIN" "$@"
+  fi
 }
 
 provider_prepare_dependencies
@@ -520,6 +534,9 @@ provider_verify
 
 log_info "Checking whether this cluster is already managed by HyperCDR"
 check_existing_agent_installation
+existing_namespace="$(kubectl get namespace "$NAMESPACE" --ignore-not-found --request-timeout=15s -o name)" ||
+  fail "Cannot verify that $NAMESPACE is available."
+[[ -z "$existing_namespace" ]] || fail "Namespace $NAMESPACE already exists and could not be confirmed as an installation remnant."
 
 select_agent_storage_class() {
   log_section "Storage preflight"
@@ -862,7 +879,7 @@ wait_timeout_seconds() {
   elif [[ "$WAIT_TIMEOUT" =~ ^([0-9]+)m$ ]]; then
     echo $(( BASH_REMATCH[1] * 60 ))
   else
-    echo 300
+    echo "$HCDR_INSTALL_TIMEOUT_SECONDS"
   fi
 }
 
@@ -872,9 +889,8 @@ print_retry_guidance() {
   log_error "2. Verify the control plane: kubectl get --raw='/readyz?verbose'"
   log_error "3. Verify install resources: kubectl -n ${NAMESPACE} get pods,pvc"
   log_error "4. If this cluster is already Online in HyperCDR, do not register it again."
-  log_error "5. Otherwise rerun this installer with --wait-timeout 600s."
+  log_error "5. If the network is slow, rerun with a larger --timeout-minutes value."
   log_error "6. If the token is expired or already used, generate a new registration command in HyperCDR before retrying."
-  log_error "The installer uses idempotent Kubernetes apply operations, so a partial installation can be retried after the underlying problem is fixed."
 }
 
 diagnose_rollout_failure() {
@@ -911,7 +927,7 @@ diagnose_rollout_failure() {
     log_error "Reason: Kubernetes RBAC denied an operation required by the installer."
     log_error "Check the HyperCDR ServiceAccount, ClusterRole, and ClusterRoleBinding."
   else
-    log_error "Reason: ${workload_kind}/${workload_name} did not become Ready within ${WAIT_TIMEOUT}."
+    log_error "Reason: ${workload_kind}/${workload_name} did not become Ready within the readiness timeout."
     log_error "Review the diagnostics below for scheduling, probe, runtime, or node errors."
   fi
   print_diagnostics
@@ -954,16 +970,14 @@ wait_for_rollout() {
     log_ok "${display_name} is ready"
     return 0
   fi
-  log_error "${display_name} did not become ready within ${WAIT_TIMEOUT}"
+  log_error "${display_name} did not become ready within the readiness timeout"
   diagnose_rollout_failure "$workload_kind" "$workload_name" "$selector"
   return 1
 }
 
 wait_agent_registration() {
-  local timeout_seconds="${WAIT_TIMEOUT%s}"
-  if ! [[ "$timeout_seconds" =~ ^[0-9]+$ ]]; then
-    timeout_seconds=300
-  fi
+  local timeout_seconds
+  timeout_seconds="$(wait_timeout_seconds)"
   local deadline=$((SECONDS + timeout_seconds))
   log_info "Waiting for comm-agent to register with the HyperCDR platform"
   while [[ $SECONDS -lt $deadline ]]; do
@@ -976,6 +990,14 @@ wait_agent_registration() {
     if [[ -n "$pod" ]]; then
       logs="$(kubectl -n "$NAMESPACE" logs "$pod" --tail=40 2>/dev/null || true)"
       if echo "$logs" | grep -Eq 'TOKEN_USED|TOKEN_EXPIRED|TOKEN_INVALID|TOKEN_NOT_FOUND|CREDENTIAL_AUTH_FAILED|CREDENTIAL_INVALID|LICENSE_[A-Z_]+|TENANT_LICENSE_[A-Z_]+'; then
+        # A used token or credential error may follow a successful registration.
+        # The validation endpoint checks token consumption before expiration.
+        local token_validation
+        token_validation="$(curl -k -sS --max-time 5 \
+          -H 'Content-Type: application/json' --data "{\"token\":\"${TOKEN}\"}" "$TOKEN_VALIDATE_URL" || true)"
+        if printf '%s' "$token_validation" | grep -Eq '"error"[[:space:]]*:[[:space:]]*"TOKEN_EXPIRED"'; then
+          REGISTRATION_REJECTED=true
+        fi
         log_error "comm-agent registration was rejected by the platform. See agent logs below."
         echo "$logs" >&2
         return 1
@@ -997,10 +1019,16 @@ wait_agent_registration() {
 kubectl_retry() {
   local attempt=1
   local max_attempts=5
-  local delay=3
+  local delay=3 status
   while true; do
     if "$@"; then
       return 0
+    else
+      status=$?
+    fi
+    # A command killed at the installation deadline must not enter backoff.
+    if [[ "$status" == 124 || "$status" == 137 ]]; then
+      return 124
     fi
     if [[ "$attempt" -ge "$max_attempts" ]]; then
       log_error "kubectl command failed after ${max_attempts} attempts: $*"
@@ -1068,7 +1096,7 @@ ${IMAGE_PULL_SECRETS_BLOCK}
         runAsUser: 1000
 ${command_yaml}
 YAML
-  local deadline=$((SECONDS + 90))
+  local deadline=$((SECONDS + HCDR_INSTALL_TIMEOUT_SECONDS))
   local pull_retry_logged="false"
   while [[ $SECONDS -lt $deadline ]]; do
     local phase waiting terminated
@@ -1078,7 +1106,7 @@ YAML
     case "$waiting" in
       ErrImagePull|ImagePullBackOff)
         if [[ "$pull_retry_logged" != "true" ]]; then
-          log_info "Image pull is being retried (${waiting}); waiting until the 90s preflight deadline."
+          log_info "Image pull is being retried (${waiting}); waiting within the installation time limit."
           pull_retry_logged="true"
         fi
         ;;
@@ -1107,7 +1135,7 @@ YAML
     sleep 3
   done
   log_error "Image pull preflight timed out for ${image}"
-  log_error "The cluster did not start the preflight pod within 90s. Check node scheduling, image pull, and registry connectivity."
+  log_error "The cluster did not start the preflight pod within the installation time limit. Check node scheduling, image pull, and registry connectivity."
   kubectl -n "$target_namespace" describe pod "$name" >&2 || true
   kubectl -n "$target_namespace" get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
   kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -1173,31 +1201,57 @@ if [[ "$SKIP_IMAGE_PREFLIGHT" != "true" ]]; then
   log_ok "Registry host resolution check passed"
 fi
 
-NAMESPACE_EXISTS="false"
-if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-  NAMESPACE_EXISTS="true"
-fi
 AGENT_DEPLOYMENT_EXISTS="false"
-if kubectl -n "$NAMESPACE" get deployment hypercdr-comm-agent >/dev/null 2>&1; then
-  AGENT_DEPLOYMENT_EXISTS="true"
-fi
 check_existing_velero_installation
+for role_name in "$AGENT_RBAC_NAME" "$VELERO_RBAC_NAME"; do
+  existing_rbac="$(kubectl get "clusterrole/$role_name" "clusterrolebinding/$role_name" --ignore-not-found --request-timeout=15s -o name)" ||
+    fail "Cannot verify whether $role_name RBAC already exists."
+  [[ -z "$existing_rbac" ]] || fail "Existing RBAC $role_name must be cleared before a fresh installation."
+done
 
-rollback_failed_registration() {
-	trap - ERR
-  provider_rollback_backup_backend
-  [[ -z "${platform_ca_file:-}" ]] || rm -f "$platform_ca_file"
-  log_warn "Rolling back changes because comm-agent registration did not complete"
-  if [[ -n "${PREFLIGHT_NAMESPACE:-}" ]]; then
-    kubectl delete namespace "$PREFLIGHT_NAMESPACE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  fi
-  log_warn "Installation resources and credentials were retained for safe inspection. The target namespace, bound PVCs, shared CRDs and unrelated resources were not deleted."
-  log_warn "Rerun with a new registration command to inspect verified incomplete-installation remnants and confirm cleanup. Bound PVCs or uncertain installations require the normal uninstall workflow."
+request_namespace_cleanup() {
+  local namespace="$1" uid="$2"
+  printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}' "$uid" |
+    kubectl delete --raw "/api/v1/namespaces/$namespace" -f - --request-timeout=10s >/dev/null
 }
 
-ROLLBACK_ACTIVE="true"
-trap 'status=$?; if [[ "$ROLLBACK_ACTIVE" == "true" ]]; then rollback_failed_registration; fi; exit $status' ERR
-trap 'status=130; if [[ "$ROLLBACK_ACTIVE" == "true" ]]; then rollback_failed_registration; fi; exit $status' TERM INT
+finish_installation() {
+  local status="$1"
+  trap - EXIT
+  trap '' TERM INT
+  [[ "$status" != 0 ]] || return 0
+
+  set +e
+  INSTALL_CLEANING=true
+  if [[ -n "${PREFLIGHT_NAMESPACE_UID:-}" ]]; then
+    request_namespace_cleanup "$PREFLIGHT_NAMESPACE" "$PREFLIGHT_NAMESPACE_UID" ||
+      log_warn "Could not submit cleanup for preflight namespace $PREFLIGHT_NAMESPACE."
+  fi
+  [[ -z "${platform_ca_file:-}" ]] || rm -f "$platform_ca_file"
+  [[ -n "${INSTALL_NAMESPACE_UID:-}" ]] || return 0
+
+  # Once the Agent can contact the platform, transport failure can hide a
+  # successful registration. Only a definitive rejection permits rollback.
+  if [[ "${REGISTRATION_STARTED:-false}" == true && "${REGISTRATION_REJECTED:-false}" != true ]]; then
+    log_warn "Registration status may be uncertain. Leaving $NAMESPACE for inspection."
+    return 0
+  fi
+  local credential
+  if ! credential="$(installation_resource secret hypercdr-agent-credential '{.metadata.uid}')" || [[ -n "$credential" ]]; then
+    log_warn "Cannot rule out a completed registration. Leaving $NAMESPACE for inspection."
+    return 0
+  fi
+  if request_namespace_cleanup "$NAMESPACE" "$INSTALL_NAMESPACE_UID"; then
+    log_ok "Cleanup submitted for $NAMESPACE and its namespaced resources"
+    provider_rollback_backup_backend
+  else
+    log_warn "Could not submit cleanup for $NAMESPACE. Check the namespace and retry installation."
+  fi
+}
+
+trap 'finish_installation "$?"' EXIT
+trap 'exit 124' TERM
+trap 'exit 130' INT
 
 log_section "Registry trust"
 REGISTRY_HOST="$(image_registry_host "$AGENT_IMAGE")"
@@ -1213,7 +1267,8 @@ provider_prepare_platform_trust
 
 log_section "Isolated installation preflight"
 PREFLIGHT_NAMESPACE="${NAMESPACE}-preflight-$(date +%s)-${RANDOM}"
-kubectl create namespace "$PREFLIGHT_NAMESPACE" --dry-run=client -o yaml | kubectl_apply_retry
+PREFLIGHT_NAMESPACE_UID="$(kubectl create namespace "$PREFLIGHT_NAMESPACE" --request-timeout=15s -o jsonpath='{.metadata.uid}')"
+[[ -n "$PREFLIGHT_NAMESPACE_UID" ]] || fail "The preflight namespace UID could not be confirmed."
 # OpenShift may admit the namespace before its service-account controller has
 # created the default account. Ensure it exists before creating the probe Pod.
 kubectl -n "$PREFLIGHT_NAMESPACE" create serviceaccount default --dry-run=client -o yaml | kubectl_apply_retry --server-side --field-manager=hypercdr-preflight
@@ -1230,14 +1285,17 @@ if [[ -n "$REGISTRY_SERVER" || -n "$REGISTRY_USERNAME" || -n "$REGISTRY_PASSWORD
 fi
 run_image_pull_preflights
 provider_run_preflight
-kubectl delete namespace "$PREFLIGHT_NAMESPACE" --ignore-not-found --wait=true --timeout=60s >/dev/null
-PREFLIGHT_NAMESPACE=""
+request_namespace_cleanup "$PREFLIGHT_NAMESPACE" "$PREFLIGHT_NAMESPACE_UID"
+kubectl wait --for=delete "namespace/$PREFLIGHT_NAMESPACE" --timeout=60s >/dev/null
+PREFLIGHT_NAMESPACE_UID=""
 IMAGE_PULL_SECRETS_BLOCK=""
 log_ok "Isolated image and storage preflight completed"
 
 log_section "Namespace and credentials"
-log_info "Creating or updating namespace ${NAMESPACE}"
-kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl_apply_retry
+log_info "Creating dedicated namespace ${NAMESPACE}"
+INSTALL_NAMESPACE_UID="$(kubectl create namespace "$NAMESPACE" --request-timeout=15s -o jsonpath='{.metadata.uid}')" ||
+  fail "Cannot create $NAMESPACE. Remove existing installation remnants or check cluster access."
+[[ -n "$INSTALL_NAMESPACE_UID" ]] || fail "The new namespace UID could not be confirmed."
 log_ok "Namespace ${NAMESPACE} is ready"
 kubectl -n "$NAMESPACE" create configmap hypercdr-install-state --from-literal=state=installing --dry-run=client -o yaml | kubectl_apply_retry
 kubectl -n "$NAMESPACE" label configmap hypercdr-install-state app.kubernetes.io/managed-by=hypercdr --overwrite >/dev/null
@@ -1308,6 +1366,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: ${VELERO_RBAC_NAME}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: ${NAMESPACE}
+      uid: ${INSTALL_NAMESPACE_UID}
 rules:
   - apiGroups: ["*"]
     resources: ["*"]
@@ -1317,6 +1380,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: ${VELERO_RBAC_NAME}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: ${NAMESPACE}
+      uid: ${INSTALL_NAMESPACE_UID}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -1530,7 +1598,7 @@ else
   log_info "Keeping existing comm-agent state PVC and StorageClass"
 fi
 
-log_info "Creating or updating comm-agent RBAC and deployment"
+log_info "Creating comm-agent RBAC"
 cat <<YAML | kubectl_apply_retry
 apiVersion: v1
 kind: ServiceAccount
@@ -1566,6 +1634,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: ${AGENT_RBAC_NAME}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: ${NAMESPACE}
+      uid: ${INSTALL_NAMESPACE_UID}
   annotations:
     hypercdr.io/permission-profile: "managed-cluster-v1"
 rules:
@@ -1656,6 +1729,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: ${AGENT_RBAC_NAME}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: ${NAMESPACE}
+      uid: ${INSTALL_NAMESPACE_UID}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -1664,7 +1742,11 @@ subjects:
   - kind: ServiceAccount
     name: hypercdr-agent
     namespace: ${NAMESPACE}
----
+YAML
+
+log_info "Creating comm-agent deployment"
+REGISTRATION_STARTED=true
+cat <<YAML | kubectl_apply_retry
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -1792,13 +1874,8 @@ if [[ "$WAIT_READY" == "true" ]]; then
     wait_for_rollout daemonset node-agent app.kubernetes.io/name=velero-node-agent "Velero node-agent daemonset" || exit 1
   fi
   wait_for_rollout deployment hypercdr-comm-agent app.kubernetes.io/name=hypercdr-comm-agent "comm-agent deployment" || exit 1
-  if ! wait_agent_registration; then
-    rollback_failed_registration
-    exit 1
-  fi
+  wait_agent_registration || exit 1
   kubectl -n "$NAMESPACE" patch configmap hypercdr-install-state --type=merge -p '{"data":{"state":"registered"}}' >/dev/null
-  ROLLBACK_ACTIVE="false"
-  trap - ERR
   log_section "Completed"
   log_ok "HyperCDR agent installation is ready"
 fi
