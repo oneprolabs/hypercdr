@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"slices"
+	"testing"
+)
 
 func TestTaskSummaryPreservesDrillCleanupIdentity(t *testing.T) {
 	repo := newTestStore(t)
@@ -223,5 +227,28 @@ func TestPostgresStoreTaskSummaryPreservesBackupOrigin(t *testing.T) {
 				t.Fatalf("detail payload=%v, want trigger=%q and scheduled=%t", payload, tt.trigger, tt.scheduled)
 			}
 		})
+	}
+}
+
+func TestListTaskPageBreaksCreatedAtTiesByDescendingID(t *testing.T) {
+	repo := newTestStore(t)
+	var ids []string
+	for range 3 {
+		task, err := repo.CreateTask(TaskInput{TenantID: DefaultTenantID, Type: "backup", Status: "succeeded"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, task.ID)
+	}
+	if _, err := repo.db.Exec(`update tasks set created_at = '2026-01-01T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	for offset, id := range ids {
+		items, total, err := repo.ListTaskPage(context.Background(), TaskFilter{TenantID: DefaultTenantID, Limit: 1}, offset)
+		if err != nil || total != len(ids) || len(items) != 1 || items[0].ID != id {
+			t.Fatalf("offset %d: items=%v total=%d err=%v, want task %s", offset, items, total, err, id)
+		}
 	}
 }

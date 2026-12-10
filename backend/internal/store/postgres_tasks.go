@@ -351,18 +351,36 @@ func (s *PostgresStore) ClaimQueuedTaskByID(taskID string, taskType string, exec
 }
 
 func (s *PostgresStore) ListTasks(clusterID string) ([]Task, error) {
-	return s.listTasks(TaskFilter{ClusterID: clusterID})
+	return s.ListTasksFiltered(TaskFilter{ClusterID: clusterID})
 }
 
 func (s *PostgresStore) ListTasksFiltered(filter TaskFilter) ([]Task, error) {
-	return s.listTasks(filter)
+	items, _, err := s.listTasks(context.Background(), filter, nil, 0)
+	return items, err
 }
 
 func (s *PostgresStore) GetTask(id string) (Task, bool, error) {
 	return s.getTask(id)
 }
 
-func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
+// ListTaskPage reads the count and rows from the same PostgreSQL snapshot.
+func (s *PostgresStore) ListTaskPage(ctx context.Context, filter TaskFilter, offset int) ([]Task, int, error) {
+	if filter.TenantID == "" || filter.Limit < 1 || offset < 0 || filter.LatestPerPlanType {
+		return nil, 0, errors.New("invalid task page filter")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	items, total, err := s.listTasks(ctx, filter, tx, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, tx.Commit()
+}
+
+func (s *PostgresStore) listTasks(ctx context.Context, filter TaskFilter, tx *sql.Tx, offset int) ([]Task, int, error) {
 	payloadExpr := "payload"
 	if filter.Summary {
 		payloadExpr = `jsonb_strip_nulls(jsonb_build_object(
@@ -453,9 +471,11 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 		}
 		conditions = append(conditions, "status in ("+strings.Join(placeholders, ",")+")")
 	}
+	where := ""
 	if len(conditions) > 0 {
-		query += " where " + strings.Join(conditions, " and ")
+		where = " where " + strings.Join(conditions, " and ")
 	}
+	query += where
 	if filter.LatestPerPlanType && len(filter.ProtectionPlanIDs) > 0 {
 		query = `select * from (` + query + `) scoped where id in (
 			select id from (select id, status, row_number() over (partition by protection_plan_id,type order by created_at desc,id desc) as task_rank from tasks where ` + strings.Join(conditions, " and ") + `) ranked
@@ -463,14 +483,28 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 			or exists (select 1 from protection_plans plan where plan.id=scoped.protection_plan_id::uuid and plan.tenant_id=scoped.tenant_id and (plan.latest_sync_task_id=scoped.id or plan.latest_recovery_task_id=scoped.id))`
 	}
 	query += ` order by created_at desc, id desc`
+	var total int
+	queryRows := s.db.QueryContext
+	if tx != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from tasks"+where, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		if offset >= total {
+			return nil, total, nil
+		}
+		queryRows = tx.QueryContext
+	}
 	if filter.Limit > 0 {
 		args = append(args, filter.Limit)
 		query += fmt.Sprintf(" limit $%d", len(args))
 	}
-
-	rows, err := s.db.Query(query, args...)
+	if offset > 0 {
+		args = append(args, offset)
+		query += fmt.Sprintf(" offset $%d", len(args))
+	}
+	rows, err := queryRows(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
@@ -483,7 +517,7 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 			&item.ProtectionPlanID, &item.RestorePointID, &item.Type, &item.Status, &item.Progress,
 			&item.CommandID, &item.ErrorCode, &item.ErrorMessage, &payloadRaw, &item.CreatedAt,
 			&item.DispatchedAt, &item.AcceptedAt, &item.StartedAt, &item.CompletedAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if clusterID.Valid {
 			item.ClusterID = clusterID.String
@@ -491,7 +525,7 @@ func (s *PostgresStore) listTasks(filter TaskFilter) ([]Task, error) {
 		_ = json.Unmarshal(payloadRaw, &item.Payload)
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 
 func (s *PostgresStore) UpdateTaskStatus(input TaskStatusInput) (Task, bool, error) {

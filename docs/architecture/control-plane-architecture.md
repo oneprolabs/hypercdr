@@ -18,7 +18,11 @@ Agents normally initiate outbound WebSocket connections. Platform-direct registr
 
 An application is represented by a namespace. Protection configuration associates source applications, target cluster, object storage and policy; the UI supports the three-stage workflow. Inventory and task results are reported by agents and persisted by the API. Dashboard platform and selected-cluster scopes use resource and task records, rather than sample metrics.
 
-The Namespace detail drawer prefetches restore points and tasks independently when opened. Both queries are scoped to the protection plan; `GET /api/v1/tasks` accepts `protectionPlanId` and applies this filter together with tenant scope before its limit. Switching tabs reuses in-flight or completed results; reopening the drawer refreshes them. Storage uses the already loaded repository catalog.
+The Namespace detail drawer prefetches restore points and the first page of DR Plan tasks independently when opened. Switching tabs reuses the current page or its pending request. Changing the task page cancels the previous request, and reopening the drawer refreshes the first page. The Tasks tab uses ten rows per page and returns to the last available page if the requested page is beyond the end. Storage uses the loaded repository catalog.
+
+`GET /api/v1/tasks?protectionPlanId=<id>&view=summary&types=backup,restore,drill,takeover,retention-cleanup,protection-cleanup&page=1&pageSize=10` returns `{ "items": [...], "total": 123 }`. PostgreSQL applies tenant scope and all requested filters before counting or selecting rows, ordered by `createdAt` descending and then task ID descending. The count and rows come from the same snapshot, so even an empty page reports the full matching total. New tasks may shift row positions between requests.
+
+Pagination requires a positive `pageSize`, capped at 500 rows per page. The one-based `page` defaults to 1. Invalid values or using pagination with `limit` or `latestPerPlanType=true` return HTTP 400. Requests without either pagination parameter keep the original `{ "items": [...] }` response and existing limit behavior.
 
 The versioned GitHub Release manifest supplies component images and versions. Installation activates a local manifest; successful platform blue/green deployment activates the target manifest. Cluster registration and component upgrades use the active component catalog. The host upgrade runner is distinct from cluster-side executors.
 

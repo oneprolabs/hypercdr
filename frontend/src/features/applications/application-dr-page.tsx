@@ -281,7 +281,7 @@ export default function ApplicationDrPage(props: {
   const [forceCleanup, setForceCleanup] = useState(false);
   useEffect(() => { setForceCleanup(false); }, [operationConfirm]);
   const namespaceDetail = useNamespaceDetail(protectionPlans);
-  const { selectedDetailApp, setSelectedDetailApp, namespaceDetailTab, setNamespaceDetailTab, namespaceDetailTaskId, setNamespaceDetailTaskId, namespaceRestorePointPage, setNamespaceRestorePointPage, restorePointMenuId, setRestorePointMenuId, namespaceTaskPage, setNamespaceTaskPage, namespaceDetailRestorePoints, setNamespaceDetailRestorePoints, namespaceDetailTasks, setNamespaceDetailTasks, namespaceDetailLoading, namespaceDetailLoadError, openNamespaceDetail, selectedDetailPlanId } = namespaceDetail;
+  const { selectedDetailApp, setSelectedDetailApp, setNamespaceDetailTab, namespaceDetailTaskId, setNamespaceDetailTaskId, setNamespaceRestorePointPage, setNamespaceTaskPage, openNamespaceDetail } = namespaceDetail;
   const currentClusterIdRef = useRef(currentClusterId);
   useEffect(() => {
     if (currentClusterIdRef.current === currentClusterId) return;
@@ -3293,7 +3293,7 @@ export default function ApplicationDrPage(props: {
       <AnimatePresence>
         {selectedDetailApp && <NamespaceDetailDrawer
           detail={namespaceDetail}
-          catalog={{policies, liveRestorePoints, platformTasks, storage, currentCluster, drTaskEvents}}
+          catalog={{policies, liveRestorePoints, storage, currentCluster, drTaskEvents}}
           presentation={{drSupportMetaForApp, drSupportFailureForApp, drSupportFailureDetailsForApp,
             stageOf, protectionPlanForApp, drStatusMetaForApp, unitNamespaces, resourceSummaryTotal,
             planStorageSizeForApp, nextSyncLabelForApp}}

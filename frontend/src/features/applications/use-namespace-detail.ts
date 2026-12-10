@@ -3,60 +3,75 @@ import { listNamespaceRestorePoints, listNamespaceTasks } from '../../api/namesp
 import type { AppItem } from '../clusters/types';
 import { listItems, type ApiProtectionPlan, type ApiRestorePointView, type ApiTask } from '../recovery/types';
 
-// Prefetch independent tab data once per drawer selection. Tab switches must
-// neither discard in-flight results nor refetch; close/reopen refreshes the data.
+export const namespaceTaskPageSize = 10;
+
+// Prefetch restore points and the first task page independently. Tab switches
+// reuse pending or loaded data, and reopening the drawer refreshes both.
 export function useNamespaceDetail(protectionPlans: ApiProtectionPlan[]) {
   const [selectedDetailApp, setSelectedDetailApp] = useState<AppItem | null>(null);
   const [namespaceDetailTab, setNamespaceDetailTab] = useState<'overview' | 'restorePoints' | 'tasks' | 'storage'>('overview');
   const [namespaceDetailTaskId, setNamespaceDetailTaskId] = useState('');
   const [namespaceRestorePointPage, setNamespaceRestorePointPage] = useState(1);
   const [restorePointMenuId, setRestorePointMenuId] = useState('');
-  const [namespaceTaskPage, setNamespaceTaskPage] = useState(1);
+  const [taskPage, setTaskPage] = useState({ planId: '', number: 1 });
   const [namespaceDetailRestorePoints, setNamespaceDetailRestorePoints] = useState<ApiRestorePointView[] | null>(null);
-  const [namespaceDetailTasks, setNamespaceDetailTasks] = useState<ApiTask[] | null>(null);
-  const [tabErrors, setTabErrors] = useState({ restorePoints: '', tasks: '' });
+  const [taskResult, setTaskResult] = useState<{
+    planId: string;
+    page: number;
+    items: ApiTask[];
+    total: number;
+  } | null>(null);
+  const [taskError, setTaskError] = useState<{ planId: string; page: number; message: string } | null>(null);
+  const [restorePointError, setRestorePointError] = useState('');
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [taskRefreshVersion, setTaskRefreshVersion] = useState(0);
   const refreshNamespaceRestorePoints = () => {
     setRestorePointMenuId('');
     setNamespaceDetailRestorePoints(null);
-    setTabErrors(previous => ({ ...previous, restorePoints: '' }));
+    setRestorePointError('');
     setRefreshVersion(version => version + 1);
   };
-  const namespaceDetailLoadError = namespaceDetailTab === 'restorePoints' ? tabErrors.restorePoints
-    : namespaceDetailTab === 'tasks' ? tabErrors.tasks : '';
   const openNamespaceDetail = (app: AppItem, tab: 'overview' | 'restorePoints' | 'tasks' | 'storage' = 'overview') => {
     setSelectedDetailApp(app);
+    setTaskRefreshVersion(version => version + 1);
     setRefreshVersion(version => version + 1);
     setRestorePointMenuId('');
     setNamespaceDetailTab(tab);
     setNamespaceDetailTaskId('');
     setNamespaceRestorePointPage(1);
-    setNamespaceTaskPage(1);
+    setTaskPage({ planId: '', number: 1 });
     setNamespaceDetailRestorePoints(null);
-    setNamespaceDetailTasks(null);
-    setTabErrors({ restorePoints: '', tasks: '' });
+    setTaskResult(null);
+    setTaskError(null);
+    setRestorePointError('');
   };
   const selectedDetailPlanId = selectedDetailApp?.protectionPlanId
     || protectionPlans.find(plan => plan.appId === selectedDetailApp?.apiId || plan.appIds?.includes(selectedDetailApp?.apiId || ''))?.id
     || '';
-  const namespaceDetailLoading = Boolean(selectedDetailApp && (selectedDetailPlanId || selectedDetailApp.apiId) && !namespaceDetailLoadError && (
-    (namespaceDetailTab === 'restorePoints' && namespaceDetailRestorePoints === null)
-    || (namespaceDetailTab === 'tasks' && namespaceDetailTasks === null)));
+  const detailIsRunning = (selectedDetailApp?.stage || (selectedDetailApp?.isProtected ? 'run' : 'select')) === 'run';
+  const taskPlanId = detailIsRunning ? selectedDetailPlanId : '';
+  const namespaceTaskPage = taskPage.planId === taskPlanId ? taskPage.number : 1;
+  const namespaceTaskTotal = taskPlanId && taskResult?.planId === taskPlanId ? taskResult.total : undefined;
+  const namespaceDetailTasks = taskPlanId && taskResult?.planId === taskPlanId && taskResult.page === namespaceTaskPage
+    ? taskResult.items : [];
+  const setNamespaceTaskPage = (page: number) => {
+    setTaskError(null);
+    setNamespaceDetailTaskId('');
+    setTaskPage({ planId: taskPlanId, number: page });
+  };
+  const namespaceDetailLoadError = namespaceDetailTab === 'restorePoints' ? restorePointError
+    : namespaceDetailTab === 'tasks' && taskError?.planId === taskPlanId && taskError.page === namespaceTaskPage ? taskError.message : '';
+  const namespaceDetailLoading = !namespaceDetailLoadError && (
+    (namespaceDetailTab === 'restorePoints' && Boolean(selectedDetailApp && (selectedDetailPlanId || selectedDetailApp.apiId)) && namespaceDetailRestorePoints === null)
+    || (namespaceDetailTab === 'tasks' && Boolean(taskPlanId) && (taskResult?.planId !== taskPlanId || taskResult.page !== namespaceTaskPage)));
   useEffect(() => {
     if (!selectedDetailApp || (!selectedDetailPlanId && !selectedDetailApp.apiId)) return;
-    if ((selectedDetailApp.stage || (selectedDetailApp.isProtected ? 'run' : 'select')) !== 'run') {
+    if (!detailIsRunning) {
       setNamespaceDetailRestorePoints([]);
-      setNamespaceDetailTasks([]);
       return;
     }
     let cancelled = false;
-    setTabErrors({ restorePoints: '', tasks: '' });
-    const fail = (tab: 'restorePoints' | 'tasks', error: unknown) => {
-      if (!cancelled) setTabErrors(previous => ({ ...previous,
-        [tab]: error instanceof Error ? error.message : 'Unable to load this detail section.',
-      }));
-    };
-    // Start both requests immediately; a slow or failed section cannot block another.
+    setRestorePointError('');
     void listNamespaceRestorePoints(selectedDetailPlanId, selectedDetailApp.apiId, selectedDetailApp.clusterId).then(response => {
       if (!cancelled) setNamespaceDetailRestorePoints(listItems(response).map(point => ({
             id: point.id,
@@ -81,14 +96,36 @@ export function useNamespaceDetail(protectionPlans: ApiProtectionPlan[]) {
             metadata: point.metadata || {},
             sizeMetricsV2: point.sizeMetricsV2 || point.metadata?.sizeMetricsV2,
           })));
-    }).catch(error => fail('restorePoints', error));
-    if (selectedDetailPlanId) void listNamespaceTasks(selectedDetailPlanId).then(response => {
-      if (!cancelled) setNamespaceDetailTasks(listItems(response));
-    }).catch(error => fail('tasks', error));
-    else setNamespaceDetailTasks([]);
+    }).catch(error => {
+      if (!cancelled) setRestorePointError(error instanceof Error ? error.message : 'Unable to load restore points.');
+    });
     return () => { cancelled = true; };
-  }, [selectedDetailApp, selectedDetailPlanId, refreshVersion]);
+  }, [selectedDetailApp, selectedDetailPlanId, detailIsRunning, refreshVersion]);
 
+  useEffect(() => {
+    if (!taskPlanId) return;
+    setTaskPage(previous => previous.planId === taskPlanId ? previous : { planId: taskPlanId, number: 1 });
+    const controller = new AbortController();
+    setTaskError(null);
+    void listNamespaceTasks(taskPlanId, namespaceTaskPage, namespaceTaskPageSize, controller.signal).then(response => {
+      if (controller.signal.aborted) return;
+      const lastPage = Math.max(1, Math.ceil(response.total / namespaceTaskPageSize));
+      setTaskResult({ planId: taskPlanId, page: namespaceTaskPage, items: response.items, total: response.total });
+      if (namespaceTaskPage > lastPage) setNamespaceTaskPage(lastPage);
+    }).catch(error => {
+      if (!controller.signal.aborted) setTaskError({
+        planId: taskPlanId,
+        page: namespaceTaskPage,
+        message: error instanceof Error ? error.message : 'Unable to load tasks.',
+      });
+    });
+    return () => controller.abort();
+  }, [taskRefreshVersion, taskPlanId, namespaceTaskPage]);
 
- return { selectedDetailApp, setSelectedDetailApp, namespaceDetailTab, setNamespaceDetailTab, namespaceDetailTaskId, setNamespaceDetailTaskId, namespaceRestorePointPage, setNamespaceRestorePointPage, restorePointMenuId, setRestorePointMenuId, namespaceTaskPage, setNamespaceTaskPage, namespaceDetailRestorePoints, setNamespaceDetailRestorePoints, namespaceDetailTasks, setNamespaceDetailTasks, namespaceDetailLoading, namespaceDetailLoadError, openNamespaceDetail, refreshNamespaceRestorePoints, selectedDetailPlanId };
+  return { selectedDetailApp, setSelectedDetailApp, namespaceDetailTab, setNamespaceDetailTab,
+    namespaceDetailTaskId, setNamespaceDetailTaskId, namespaceRestorePointPage, setNamespaceRestorePointPage,
+    restorePointMenuId, setRestorePointMenuId, namespaceTaskPage, setNamespaceTaskPage, namespaceTaskTotal,
+    namespaceDetailRestorePoints, namespaceDetailTasks, namespaceDetailLoading, namespaceDetailLoadError,
+    openNamespaceDetail, refreshNamespaceRestorePoints,
+    retryNamespaceTasks: () => setTaskRefreshVersion(version => version + 1) };
 }

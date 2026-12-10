@@ -1,11 +1,11 @@
-import type { useNamespaceDetail } from './use-namespace-detail';
+import { namespaceTaskPageSize, type useNamespaceDetail } from './use-namespace-detail';
 import { PlanCapacityControl } from './plan-capacity-control';
 import { useEffect, useState } from 'react';
 import { apiPatch, apiPost } from '../../api/client';
 import { ModalFrame } from '../../components/modal-frame';
 import { restorePointMutationLocked, restorePointRetentionLabels } from '../recovery/restore-point-retention';
 import type { AppItem, Cluster, ResourceCategoryKey } from '../clusters/types';
-import type { ApiProtectionPlan, ApiRestorePointView, ApiTask, ApiTaskEvent, PolicyItem, StorageRepo } from '../recovery/types';
+import type { ApiProtectionPlan, ApiRestorePointView, ApiTaskEvent, PolicyItem, StorageRepo } from '../recovery/types';
 import type { ApplicationStage } from '../recovery/task-ui';
 import { motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, ChevronRight, Database, DatabaseBackup, Grid3X3, HardDrive, History, Layers, ListChecks, MoreVertical, RefreshCw, ShieldCheck, X } from 'lucide-react';
@@ -21,7 +21,6 @@ interface NamespaceDetailDrawerProps {
   catalog: {
     policies: PolicyItem[];
     liveRestorePoints: ApiRestorePointView[];
-    platformTasks: ApiTask[];
     storage: StorageRepo[];
     currentCluster: Cluster | null;
     drTaskEvents: Record<string, ApiTaskEvent[]>;
@@ -51,10 +50,10 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
   const [pointDetails, setPointDetails] = useState<ApiRestorePointView | null>(null);
   const {selectedDetailApp, setSelectedDetailApp, namespaceDetailTab, setNamespaceDetailTab,
     namespaceDetailTaskId, setNamespaceDetailTaskId, namespaceRestorePointPage, setNamespaceRestorePointPage,
-    restorePointMenuId, setRestorePointMenuId, namespaceTaskPage, setNamespaceTaskPage,
+    restorePointMenuId, setRestorePointMenuId, namespaceTaskPage, setNamespaceTaskPage, namespaceTaskTotal,
     namespaceDetailRestorePoints, namespaceDetailTasks, namespaceDetailLoading, namespaceDetailLoadError,
-    openNamespaceDetail, refreshNamespaceRestorePoints} = detail;
-  const {policies, liveRestorePoints, platformTasks, storage, currentCluster, drTaskEvents} = catalog;
+    openNamespaceDetail, refreshNamespaceRestorePoints, retryNamespaceTasks} = detail;
+  const {policies, liveRestorePoints, storage, currentCluster, drTaskEvents} = catalog;
   const {drSupportMetaForApp, drSupportFailureForApp, drSupportFailureDetailsForApp, stageOf,
     protectionPlanForApp, drStatusMetaForApp, unitNamespaces, resourceSummaryTotal,
     planStorageSizeForApp, nextSyncLabelForApp} = presentation;
@@ -133,14 +132,10 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
   const detailRestorePoints = (namespaceDetailRestorePoints || [])
     .filter(point => point.status !== 'deleted' && Boolean(detailPlanId ? point.protectionPlanId === detailPlanId : selectedDetailApp.apiId && point.appId === selectedDetailApp.apiId && point.sourceClusterId === selectedDetailApp.clusterId))
     .sort((a, b) => (b.taskCreatedAt || b.createdAt || b.time || '').localeCompare(a.taskCreatedAt || a.createdAt || a.time || ''));
-  const detailTasks = (namespaceDetailTasks || [])
-    .filter(task => Boolean(detailPlanId && task.protectionPlanId === detailPlanId))
-    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   const restorePointSummaryCount = liveRestorePoints.filter(point => Boolean(detailPlanId && point.protectionPlanId === detailPlanId)).length;
-  const taskSummaryCount = platformTasks.filter(task => Boolean(detailPlanId && task.protectionPlanId === detailPlanId)).length;
   const detailRepository = storage.find(repo => repo.id === detailPlan?.storageRepoId)
     || storage.find(repo => repo.name === selectedDetailApp.storage);
-  const selectedNamespaceTask = detailTasks.find(task => task.id === namespaceDetailTaskId) || null;
+  const selectedNamespaceTask = namespaceDetailTasks.find(task => task.id === namespaceDetailTaskId) || null;
   const generatedRestorePoints = selectedNamespaceTask && (selectedNamespaceTask.type === 'backup' || selectedNamespaceTask.type.includes('sync'))
     ? liveRestorePoints.filter(point => point.backupTaskId === selectedNamespaceTask.id || point.id === selectedNamespaceTask.restorePointId)
     : [];
@@ -157,16 +152,14 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
     : [];
   const namespaceDetailPageSize = 10;
   const restorePointPageCount = Math.max(1, Math.ceil(detailRestorePoints.length / namespaceDetailPageSize));
-  const taskPageCount = Math.max(1, Math.ceil(detailTasks.length / namespaceDetailPageSize));
+  const taskPageCount = Math.max(1, Math.ceil((namespaceTaskTotal ?? 0) / namespaceTaskPageSize));
   const activeRestorePointPage = Math.min(namespaceRestorePointPage, restorePointPageCount);
-  const activeTaskPage = Math.min(namespaceTaskPage, taskPageCount);
   const pagedDetailRestorePoints = detailRestorePoints.slice((activeRestorePointPage - 1) * namespaceDetailPageSize, activeRestorePointPage * namespaceDetailPageSize);
-  const pagedDetailTasks = detailTasks.slice((activeTaskPage - 1) * namespaceDetailPageSize, activeTaskPage * namespaceDetailPageSize);
   const detailTabs = [
       { id: 'overview' as const, label: 'Overview' },
       ...(detailStage === 'run' ? [
       { id: 'restorePoints' as const, label: 'Restore Points', count: namespaceDetailRestorePoints === null ? restorePointSummaryCount : detailRestorePoints.length },
-      { id: 'tasks' as const, label: 'Tasks', count: namespaceDetailTasks === null ? taskSummaryCount : detailTasks.length },
+      { id: 'tasks' as const, label: 'Tasks', count: namespaceTaskTotal },
       { id: 'storage' as const, label: 'Storage' },
       ] : []),
     ];
@@ -223,7 +216,7 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
                 }}
               >
                 {tab.label}
-                {'count' in tab && <span>{tab.count}</span>}
+                {tab.count !== undefined && <span>{tab.count}</span>}
               </button>
             ))}
           </nav>
@@ -430,7 +423,7 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
               {namespaceDetailLoading ? (
                 <div className="hbdr-namespace-detail-empty" role="status"><RefreshCw className="animate-spin" size={22} /><strong>Loading tasks...</strong><span>Loading tasks for this protection configuration.</span></div>
               ) : namespaceDetailLoadError ? (
-                <div className="hbdr-namespace-detail-empty" role="alert"><AlertCircle size={22} /><strong>Unable to load tasks</strong><span>{namespaceDetailLoadError}</span></div>
+                <div className="hbdr-namespace-detail-empty" role="alert"><AlertCircle size={22} /><strong>Unable to load tasks</strong><span>{namespaceDetailLoadError}</span><button type="button" onClick={retryNamespaceTasks}>Retry</button></div>
               ) : selectedNamespaceTask ? (
                 <div className="hbdr-namespace-task-detail">
                   <button type="button" className="hbdr-namespace-task-back" onClick={() => setNamespaceDetailTaskId('')}>← Back to tasks</button>
@@ -499,11 +492,11 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
                 <>
                   <div className="hbdr-namespace-detail-section-head">
                     <div><strong>Tasks</strong><span>Sync and recovery activity for this namespace or DR plan.</span></div>
-                    <em>{detailTasks.length}</em>
+                    <em>{namespaceTaskTotal ?? 0}</em>
                   </div>
-                  {detailTasks.length > 0 ? (
+                  {namespaceDetailTasks.length > 0 ? (
                     <div className="hbdr-namespace-detail-list">
-                      {pagedDetailTasks.map(task => {
+                      {namespaceDetailTasks.map(task => {
                         const completedAt = formatTaskCompletionTime(task);
                         return <button key={task.id} type="button" className="hbdr-namespace-task-row" onClick={() => setNamespaceDetailTaskId(task.id)}>
                           <span className="hbdr-namespace-task-icon" title="Task execution"><ListChecks size={17} /></span>
@@ -519,11 +512,11 @@ export default function NamespaceDetailDrawer({detail, catalog, presentation, on
                         </button>;
                       })}
                       <div className="hbdr-namespace-detail-pagination">
-                        <span>{(activeTaskPage - 1) * namespaceDetailPageSize + 1}-{Math.min(activeTaskPage * namespaceDetailPageSize, detailTasks.length)} of {detailTasks.length}</span>
+                        <span>{(namespaceTaskPage - 1) * namespaceTaskPageSize + 1}-{(namespaceTaskPage - 1) * namespaceTaskPageSize + namespaceDetailTasks.length} of {namespaceTaskTotal}</span>
                         <div>
-                          <button type="button" disabled={activeTaskPage <= 1} onClick={() => setNamespaceTaskPage(page => Math.max(1, page - 1))}>Prev</button>
-                          <em>{activeTaskPage} / {taskPageCount}</em>
-                          <button type="button" disabled={activeTaskPage >= taskPageCount} onClick={() => setNamespaceTaskPage(page => Math.min(taskPageCount, page + 1))}>Next</button>
+                          <button type="button" disabled={namespaceTaskPage <= 1} onClick={() => setNamespaceTaskPage(namespaceTaskPage - 1)}>Prev</button>
+                          <em>{namespaceTaskPage} / {taskPageCount}</em>
+                          <button type="button" disabled={namespaceTaskPage >= taskPageCount} onClick={() => setNamespaceTaskPage(namespaceTaskPage + 1)}>Next</button>
                         </div>
                       </div>
                     </div>

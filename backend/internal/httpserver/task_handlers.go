@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"hypercdr-platform/platform/backend/internal/store"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,8 +33,9 @@ func (r *Router) listTasks(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
+	paged := query.Has("pageSize") || query.Has("page")
 	filter.LatestPerPlanType = query.Get("latestPerPlanType") == "true"
-	if filter.LatestPerPlanType && (len(filter.ProtectionPlanIDs) == 0 || !filter.Summary || query.Has("limit")) {
+	if filter.LatestPerPlanType && (len(filter.ProtectionPlanIDs) == 0 || !filter.Summary || query.Has("limit") || paged) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_plan_task_summary_query"})
 		return
 	}
@@ -50,34 +52,57 @@ func (r *Router) listTasks(w http.ResponseWriter, req *http.Request) {
 			filter.Statuses = append(filter.Statuses, value)
 		}
 	}
-	if limit, parseErr := strconv.Atoi(query.Get("limit")); parseErr == nil && limit > 0 {
-		if limit > 1000 {
-			limit = 1000
+	var items []store.Task
+	var total *int
+	var err error
+	if paged {
+		if filter.TenantID == "" {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "organization_scope_forbidden"})
+			return
 		}
-		filter.Limit = limit
+		pageSize, sizeErr := strconv.Atoi(query.Get("pageSize"))
+		page := 1
+		var pageErr error
+		if query.Has("page") {
+			page, pageErr = strconv.Atoi(query.Get("page"))
+		}
+		if sizeErr != nil || pageSize < 1 || pageErr != nil || page < 1 || query.Has("limit") {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_task_pagination"})
+			return
+		}
+		filter.Limit = min(pageSize, 500)
+		if page-1 > math.MaxInt/filter.Limit {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_task_pagination"})
+			return
+		}
+		var count int
+		items, count, err = r.store.ListTaskPage(req.Context(), filter, (page-1)*filter.Limit)
+		total = &count
+	} else {
+		if limit, parseErr := strconv.Atoi(query.Get("limit")); parseErr == nil && limit > 0 {
+			if limit > 1000 {
+				limit = 1000
+			}
+			filter.Limit = limit
+		}
+		items, err = r.store.ListTasksFiltered(filter)
 	}
-	items, err := r.store.ListTasksFiltered(filter)
 	if err != nil {
 		r.logger.Error("failed to list tasks", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "list_tasks_failed"})
 		return
 	}
-	typeFilter := map[string]struct{}{}
-	for _, taskType := range strings.Split(query.Get("types"), ",") {
-		if taskType = strings.TrimSpace(taskType); taskType != "" {
-			typeFilter[taskType] = struct{}{}
+	if !paged {
+		visible := items[:0]
+		for _, item := range items {
+			if tenantVisible(req, item.TenantID) && (len(filter.Types) == 0 || slices.Contains(filter.Types, item.Type)) {
+				visible = append(visible, item)
+			}
 		}
+		items = visible
 	}
-	visible := items[:0]
-	for _, item := range items {
-		_, typeAllowed := typeFilter[item.Type]
-		if tenantVisible(req, item.TenantID) && (len(typeFilter) == 0 || typeAllowed) {
-			visible = append(visible, item)
-		}
-	}
-	items = visible
 	items = r.enrichCleanupTaskRestorePointTimes(items)
-	writeJSON(w, http.StatusOK, map[string]any{"items": nonNilSlice(items)})
+	writeJSON(w, http.StatusOK, taskListResponse{Items: nonNilSlice(items), Total: total})
 }
 
 func (r *Router) latestPlanTask(taskType string) http.HandlerFunc {

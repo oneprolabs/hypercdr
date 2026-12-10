@@ -251,6 +251,7 @@ type TaskRepository interface {
 	ClaimQueuedTaskByID(taskID string, taskType string, executorID string) (Task, bool, error)
 	ListTasks(clusterID string) ([]Task, error)
 	ListTasksFiltered(filter TaskFilter) ([]Task, error)
+	ListTaskPage(ctx context.Context, filter TaskFilter, offset int) ([]Task, int, error)
 	GetTask(id string) (Task, bool, error)
 	UpdateTaskStatus(input TaskStatusInput) (Task, bool, error)
 	AddTaskEvent(input TaskEventInput) error

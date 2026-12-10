@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { apiGet, apiUpload, apiDownload, ensureApiResponse, ApiRequestError } from './client.ts';
+import { listNamespaceTasks } from './namespace-detail.ts';
 import { writeStoredAuthSession } from '../auth/session.ts';
 
 test('a bounded catalog request can be canceled without canceling another reader', async t => {
@@ -89,4 +90,26 @@ test('rendered identity cannot borrow another tab credentials or accept its resp
  assert.equal(globalThis.fetch.mock.callCount(), 0);
  assert.ok(events.includes('hypercdr:auth-changed'));
  await assert.rejects(ensureApiResponse(new Response('{}'), '/api/v1/clusters', 'session-1'), /previous account/);
+});
+
+test('DR Plan tasks request one scoped summary page and expose its total and abort signal', async t => {
+ setup(t);
+ const controller = new AbortController();
+ globalThis.fetch.mock.mockImplementation(async (path, options) => {
+  const url = new URL(path, 'http://localhost');
+  assert.equal(url.pathname, '/api/v1/tasks');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+   protectionPlanId: 'plan-a',
+   view: 'summary',
+   types: 'backup,restore,drill,takeover,retention-cleanup,protection-cleanup',
+   page: '51',
+   pageSize: '10',
+  });
+  assert.equal(options.signal, controller.signal);
+  return Response.json({ items: [{ id: 'last-task' }], total: 501 });
+ });
+ assert.deepEqual(await listNamespaceTasks('plan-a', 51, 10, controller.signal), {
+  items: [{ id: 'last-task' }], total: 501,
+ });
+ assert.equal(globalThis.fetch.mock.callCount(), 1);
 });

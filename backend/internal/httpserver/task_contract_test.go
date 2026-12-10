@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"hypercdr-platform/platform/backend/internal/store"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,5 +236,107 @@ func TestTaskCreationActualResponsesMatchContracts(t *testing.T) {
 				t.Fatal("recovery references lost")
 			}
 		})
+	}
+}
+
+func TestTaskListPaginationContract(t *testing.T) {
+	repo := newTestStore(t)
+	actor := testAdmin(t, repo)
+	plan := testTenantPlan(t, repo, actor.TenantID)
+	neighbor := testTenantPlan(t, repo, actor.TenantID)
+	foreign, err := repo.CreateTenant(store.TenantInput{Name: "foreign-pagination", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignPlan := testTenantPlan(t, repo, foreign.ID)
+	create := func(plan store.ProtectionPlan, kind string) string {
+		t.Helper()
+		task, err := repo.CreateTask(store.TaskInput{
+			TenantID: plan.TenantID, ClusterID: plan.SourceClusterID, AppID: plan.AppID, ProtectionPlanID: plan.ID,
+			Type: kind, Status: "succeeded", Payload: map[string]any{"trigger": "scheduled", "privateDetail": "full"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	const total = 503
+	wantIDs := make([]string, 0, total)
+	for i := 0; i < total; i++ {
+		kind := "backup"
+		if i%2 == 0 {
+			kind = "retention-cleanup"
+		}
+		wantIDs = append(wantIDs, create(plan, kind))
+	}
+	slices.Reverse(wantIDs)
+	create(plan, "schedule-sync")
+	create(neighbor, "backup")
+	create(foreignPlan, "backup")
+
+	r := &Router{store: repo, logger: slog.Default()}
+	read := func(query string) taskListResponse {
+		t.Helper()
+		req := tenantRequest(httptest.NewRequest(http.MethodGet, "/api/v1/tasks?"+query, nil), actor)
+		w := httptest.NewRecorder()
+		r.listTasks(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("query %s: %d %s", query, w.Code, w.Body.String())
+		}
+		var result taskListResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	matching := "view=summary&types=backup,retention-cleanup&protectionPlanId=" + plan.ID
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"pageSize=10", wantIDs[:10]},
+		{"pageSize=10&page=2", wantIDs[10:20]},
+		{"pageSize=10&page=51", wantIDs[500:]},
+		{"pageSize=10&page=52", nil},
+		{"pageSize=1000", wantIDs[:500]},
+	} {
+		result := read(matching + "&" + tc.query)
+		if result.Total == nil || *result.Total != total || result.Items == nil || len(result.Items) != len(tc.want) {
+			t.Fatalf("%s: total=%v items=%d", tc.query, result.Total, len(result.Items))
+		}
+		for i, task := range result.Items {
+			if task.ID != tc.want[i] || task.TenantID != actor.TenantID || task.ProtectionPlanID != plan.ID {
+				t.Fatalf("%s row %d: unexpected task %s", tc.query, i, task.ID)
+			}
+			if task.Payload["trigger"] != "scheduled" || task.Payload["privateDetail"] != nil {
+				t.Fatalf("summary payload changed: %v", task.Payload)
+			}
+		}
+	}
+
+	planIDs := url.QueryEscape(plan.ID + "," + foreignPlan.ID)
+	foreignFiltered := read("pageSize=1&types=backup,retention-cleanup&protectionPlanIds=" + planIDs)
+	if foreignFiltered.Total == nil || *foreignFiltered.Total != total || len(foreignFiltered.Items) != 1 || foreignFiltered.Items[0].ID != wantIDs[0] {
+		t.Fatal("foreign task affected the count or first page")
+	}
+	foreignOnly := read("pageSize=1&protectionPlanId=" + foreignPlan.ID)
+	if foreignOnly.Total == nil || *foreignOnly.Total != 0 || foreignOnly.Items == nil || len(foreignOnly.Items) != 0 {
+		t.Fatal("foreign plan was visible or the empty page was malformed")
+	}
+	legacy := read(matching)
+	legacyLimited := read(matching + "&limit=1")
+	if legacy.Total != nil || len(legacy.Items) != total || legacyLimited.Total != nil || len(legacyLimited.Items) != 1 {
+		t.Fatal("legacy task list response changed")
+	}
+	for _, query := range []string{
+		"page=1", "pageSize=0", "pageSize=10&page=0", "pageSize=10&page=" + strconv.Itoa(math.MaxInt),
+		"pageSize=10&limit=1", "pageSize=10&latestPerPlanType=true",
+	} {
+		req := tenantRequest(httptest.NewRequest(http.MethodGet, "/api/v1/tasks?"+query, nil), actor)
+		w := httptest.NewRecorder()
+		r.listTasks(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d", query, w.Code)
+		}
 	}
 }

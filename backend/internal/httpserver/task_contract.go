@@ -5,6 +5,11 @@ import (
 	"reflect"
 )
 
+type taskListResponse struct {
+	Items []store.Task `json:"items"`
+	Total *int         `json:"total,omitempty"`
+}
+
 type cleanupRetryResponse struct {
 	Status string `json:"status"`
 }
@@ -41,7 +46,7 @@ func taskPayloadContract(pattern string) (payloadContract, int, bool) {
 		"POST /api/v1/tasks/{id}/retire-takeover":           {Request: reflect.TypeFor[drillCleanupRequest](), Response: reflect.TypeFor[taskActionResponse]()},
 		"GET /api/v1/tasks/{id}/takeover-confirmation":      {Response: reflect.TypeFor[takeoverConfirmationResponse]()},
 		"POST /api/v1/tasks/{id}/takeover-confirmation":     {Request: reflect.TypeFor[takeoverConfirmationRequest](), Response: reflect.TypeFor[takeoverConfirmationResponse](), Required: []string{"sourceIsolated", "businessValidated", "trafficSwitched"}},
-		"GET /api/v1/tasks":                                 {Response: reflect.TypeFor[listResponse[store.Task]]()},
+		"GET /api/v1/tasks":                                 {Response: reflect.TypeFor[taskListResponse]()},
 		"GET /api/v1/tasks/{id}":                            {Response: reflect.TypeFor[store.Task]()},
 		"GET /api/v1/tasks/{id}/events":                     {Response: reflect.TypeFor[listResponse[store.TaskEvent]]()},
 		"GET /api/v1/protection-plans/{id}/latest-sync":     {Response: reflect.TypeFor[latestTaskResponse]()},
@@ -94,14 +99,21 @@ func applyTaskPayloadContract(pattern string, operation map[string]any) bool {
 		request["anyOf"] = []any{map[string]any{"required": []string{"sourceNamespace"}}, map[string]any{"required": []string{"appId"}}, map[string]any{"required": []string{"protectionPlanId"}}}
 	}
 	if pattern == "GET /api/v1/tasks" {
+		responses["400"] = map[string]any{"description": "Invalid task list query", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/ApiError"}}}}
 		parameters := operation["parameters"].([]any)
-		for _, name := range []string{"clusterId", "protectionPlanId", "protectionPlanIds", "latestPerPlanType", "types", "statuses", "view", "limit"} {
+		for _, name := range []string{"clusterId", "protectionPlanId", "protectionPlanIds", "latestPerPlanType", "types", "statuses", "view", "limit", "page", "pageSize"} {
 			schema := map[string]any{"type": "string"}
 			if name == "latestPerPlanType" {
 				schema = map[string]any{"type": "boolean"}
 			}
 			if name == "limit" {
 				schema = map[string]any{"type": "integer", "description": "Positive limit, capped at 1000 by the server"}
+			}
+			if name == "page" {
+				schema = map[string]any{"type": "integer", "minimum": 1, "default": 1, "description": "One-based page number. Requires pageSize."}
+			}
+			if name == "pageSize" {
+				schema = map[string]any{"type": "integer", "minimum": 1, "description": "Enables pagination and the total response field. Capped at 500 rows per page. Incompatible with limit and latestPerPlanType."}
 			}
 			parameters = append(parameters, map[string]any{"name": name, "in": "query", "required": false, "schema": schema})
 		}
