@@ -20,6 +20,7 @@ export const buildPolicyInput = (form: PolicyForm) => {
   if (!Number.isInteger(form.retention) || form.retention < 1) throw new Error('Restore point quota must be a positive integer.');
   const retentionRules = validateRetentionRules(form.composition === 'schedule' ? [] : form.retentionRules || []);
   const utc = scheduleDisplayToUTC(normalized);
-  return { name: normalized.name, composition: normalized.composition, scheduleType: normalized.type, intervalValue: normalized.intervalValue, intervalUnit: normalized.intervalUnit, hour: utc.hour, minute: utc.minute, weekDay: utc.weekDay, monthDay: utc.monthDay, retentionCount: normalized.retention, retentionDays: 0, retentionRules, retentionTimezone: form.retentionTimezone || getUserTimeZone(), status: 'active' };
+  const scheduleType = normalized.composition === 'retention' ? 'manual' : normalized.type;
+  return { name: normalized.name, composition: normalized.composition, scheduleType, intervalValue: normalized.intervalValue, intervalUnit: normalized.intervalUnit, hour: utc.hour, minute: utc.minute, weekDay: utc.weekDay, monthDay: utc.monthDay, retentionCount: normalized.retention, retentionDays: 0, retentionRules, retentionTimezone: form.retentionTimezone || getUserTimeZone(), status: 'active' };
 };
 export const createPolicy = <T,>(form: PolicyForm): Promise<T> => apiPost<T>('/api/v1/policies', buildPolicyInput(form));

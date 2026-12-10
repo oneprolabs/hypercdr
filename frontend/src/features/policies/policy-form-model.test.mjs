@@ -19,6 +19,13 @@ test('valid integer quotas are retained for every policy composition', () => {
   }
 });
 
+test('retention-only policies use the manual schedule marker for older servers', () => {
+  const form = { ...defaultPolicyForm(), name: 'policy' };
+  assert.equal(buildPolicyInput({ ...form, composition: 'retention' }).scheduleType, 'manual');
+  assert.equal(buildPolicyInput({ ...form, composition: 'schedule' }).scheduleType, 'interval');
+  assert.equal(buildPolicyInput({ ...form, composition: 'combined', type: 'daily' }).scheduleType, 'daily');
+});
+
 test('policy submission handles validation inside its error boundary', () => {
   const source = readFileSync(new URL('./policy-page.tsx', import.meta.url), 'utf8');
   const save = source.slice(source.indexOf('const savePolicy ='), source.indexOf('const togglePolicyStatus ='));

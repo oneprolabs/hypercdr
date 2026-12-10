@@ -538,17 +538,17 @@ func (r *Router) dispatchScheduleSyncTask(plan store.ProtectionPlan) (store.Task
 	if plan.PolicyID == "" {
 		return store.Task{}, "", nil
 	}
-	if existing, ok, err := r.existingScheduleSyncTask(plan.ID); err != nil {
-		return store.Task{}, "", err
-	} else if ok {
-		return existing, "", nil
-	}
 	policy, ok, err := r.findPolicy(plan.PolicyID)
 	if err != nil {
 		return store.Task{}, "", err
 	}
-	if !ok || policy.Status != "active" || policy.ScheduleType == "manual" {
+	if !ok || !policyAllowsScheduling(policy) {
 		return store.Task{}, "", nil
+	}
+	if existing, ok, err := r.existingScheduleSyncTask(plan.ID); err != nil {
+		return store.Task{}, "", err
+	} else if ok {
+		return existing, "", nil
 	}
 	cron, err := policyCron(policy)
 	if err != nil {
@@ -694,13 +694,18 @@ func (r *Router) protectionPlanSchedulePolicy(plan store.ProtectionPlan) (store.
 	if !ok {
 		return store.Policy{}, false, errors.New("policy not found")
 	}
-	if policy.Status != "active" || policy.ScheduleType == "manual" {
+	if !policyAllowsScheduling(policy) {
 		return policy, false, nil
 	}
 	if _, err := policyCron(policy); err != nil {
 		return policy, false, err
 	}
 	return policy, true, nil
+}
+
+func policyAllowsScheduling(policy store.Policy) bool {
+	// Older records can carry a schedule with a legacy composition value.
+	return policy.Status == "active" && policy.Composition != "retention" && policy.ScheduleType != "manual"
 }
 
 func policyCron(policy store.Policy) (string, error) {

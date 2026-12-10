@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,79 @@ import (
 
 	"hypercdr-platform/platform/backend/internal/store"
 )
+
+func TestRetentionOnlyPolicyDisablesHistoricalIntervalAndKeepsManualBackup(t *testing.T) {
+	repo := newTestStore(t)
+	actor := testAdmin(t, repo)
+	cluster := testTenantCluster(t, repo, actor.TenantID, "retention-only")
+	point := seedContractRestorePoint(t, repo, cluster, "keep-retention-history")
+	policy, err := repo.CreatePolicy(store.PolicyInput{
+		TenantID: actor.TenantID, Name: "retention-only", Composition: "retention", RetentionCount: 1,
+		ScheduleType: "interval", IntervalValue: 5, IntervalUnit: "minutes", Status: "active",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := repo.UpdateProtectionPlan(point.ProtectionPlanID, store.ProtectionPlanInput{
+		TenantID: actor.TenantID, SourceClusterID: cluster.ID, AppID: point.AppID, PolicyID: policy.ID, Status: "active",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &Router{store: repo, logger: slog.Default(), hub: newSessionHub(), workersClosing: true}
+	if task, warning, err := router.dispatchScheduleSyncTask(plan); err != nil || task.ID != "" || warning != "" {
+		t.Fatalf("unexpected agent schedule sync: %+v %s %v", task, warning, err)
+	}
+	now := time.Now().UTC()
+	for _, reconcile := range []bool{true, false} {
+		schedule, err := repo.UpsertProtectionPlanSchedule(store.ProtectionPlanScheduleInput{
+			ProtectionPlanID: plan.ID, Enabled: true, NextFireAt: now.Add(-time.Minute),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reconcile {
+			router.reconcilePlatformSchedules(now)
+		} else {
+			router.fireProtectionPlanSchedule(schedule, now)
+		}
+		actual, found, err := repo.GetProtectionPlanSchedule(plan.ID)
+		if err != nil || !found || actual.Enabled {
+			t.Fatalf("stale retention-only schedule still enabled: %+v %v", actual, err)
+		}
+	}
+	tasks, err := repo.ListTasks(cluster.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range tasks {
+		if task.Type == "schedule-sync" || stringPayload(task.Payload, "trigger") == "scheduled" {
+			t.Fatalf("unexpected automatic backup: %+v", task)
+		}
+	}
+	body := `{"clusterId":"` + cluster.ID + `","protectionPlanId":"` + plan.ID + `"}`
+	manual := taskContractRun(t, router, actor, "POST /api/v1/tasks/backup", body, "", router.createBackupTask, 201)
+	taskID := stringFromMap(mapFromAny(manual["task"]), "id")
+	if taskID == "" {
+		t.Fatalf("missing manual backup task: %+v", manual)
+	}
+	if _, err := repo.CreateRestorePoint(store.RestorePointInput{
+		SourceClusterID: cluster.ID, ProtectionPlanID: plan.ID, AppID: point.AppID, BackupTaskID: taskID,
+		VeleroBackupName: "would-exceed-quota", SourceNamespace: "demo", Status: "available",
+	}); !errors.Is(err, store.ErrRestorePointReplacementPending) {
+		t.Fatalf("retention quota should still apply, got %v", err)
+	}
+}
+
+func TestPolicyAllowsSchedulingPreservesLegacyIntervalCompositions(t *testing.T) {
+	policy := store.Policy{Status: "active", ScheduleType: "interval", IntervalValue: 5, IntervalUnit: "minutes"}
+	for _, composition := range []string{"", "manual", "full", "combined", "schedule"} {
+		policy.Composition = composition
+		if !policyAllowsScheduling(policy) {
+			t.Errorf("active interval must remain schedulable for composition %q", composition)
+		}
+	}
+}
 
 func TestNoPolicyDisablesStaleScheduleAndAllowsManualBackup(t *testing.T) {
 	repo := newTestStore(t)
