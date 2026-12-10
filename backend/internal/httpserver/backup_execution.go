@@ -3,6 +3,7 @@ package httpserver
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"hypercdr-platform/platform/backend/internal/protocol"
@@ -17,7 +18,7 @@ func (r *Router) observeInventoryBackups(clusterID string, backups []map[string]
 			continue
 		}
 		task, found, err := r.findTaskByID(clusterID, taskID)
-		if err != nil || !found || task.Type != "backup" || !task.CompletedAt.IsZero() {
+		if err != nil || !found || task.Type != "backup" {
 			continue
 		}
 		if task.ProtectionPlanID != stringFromMap(labels, "hypercdr.io/plan-id") {
@@ -26,19 +27,47 @@ func (r *Router) observeInventoryBackups(clusterID string, backups []map[string]
 		if name := taskPayloadString(task.Payload, "veleroBackupName"); name != "" && name != stringFromMap(backup, "name") {
 			continue
 		}
+		if !task.CompletedAt.IsZero() {
+			r.recordTemporaryCleanup(task, backup)
+			continue
+		}
 		if _, err := r.recordBackupObservation(task, backup, stringFromMap(backup, "phase")); err != nil {
 			r.logger.Error("failed to record backup inventory observation", "task_id", task.ID, "error", err)
 		}
 	}
 }
 
+func temporaryCleanupObservation(backup map[string]any) map[string]any {
+	cleanup := mapFromAny(backup["temporaryCleanup"])
+	switch stringFromMap(cleanup, "status") {
+	case "waiting", "pending", "failed", "completed":
+		return cleanup
+	default:
+		return nil
+	}
+}
+
+func (r *Router) recordTemporaryCleanup(task store.Task, backup map[string]any) {
+	cleanup := temporaryCleanupObservation(backup)
+	if cleanup == nil || reflect.DeepEqual(mapFromAny(task.Payload["temporaryCleanup"]), cleanup) {
+		return
+	}
+	if _, _, err := r.store.UpdateTaskStatus(store.TaskStatusInput{
+		TaskID:  task.ID,
+		Payload: map[string]any{"temporaryCleanup": cleanup},
+	}); err != nil {
+		r.logger.Warn("failed to record temporary resource cleanup", "task_id", task.ID, "error", err)
+	}
+}
+
 func (r *Router) recordBackupObservation(task store.Task, details map[string]any, phase string) (store.Task, error) {
-	updated, _, err := r.store.UpdateTaskStatus(store.TaskStatusInput{
-		TaskID: task.ID,
-		Payload: map[string]any{"backupObservation": map[string]any{
-			"phase": phase, "details": details, "observedAt": time.Now().UTC(),
-		}},
-	})
+	payload := map[string]any{"backupObservation": map[string]any{
+		"phase": phase, "details": details, "observedAt": time.Now().UTC(),
+	}}
+	if cleanup := temporaryCleanupObservation(details); cleanup != nil {
+		payload["temporaryCleanup"] = cleanup
+	}
+	updated, _, err := r.store.UpdateTaskStatus(store.TaskStatusInput{TaskID: task.ID, Payload: payload})
 	return updated, err
 }
 

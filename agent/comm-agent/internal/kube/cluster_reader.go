@@ -751,6 +751,10 @@ func (r *KubernetesClusterReader) readVeleroList(ctx context.Context, gvr schema
 	}
 	summaries := make([]map[string]any, 0, len(items))
 	enrichedBackupCount := 0
+	var cleanupByBackup map[string][]map[string]any
+	if gvr.Group == "velero.io" && gvr.Resource == "backups" && hasManagedSnapshotBackups(items) {
+		cleanupByBackup = r.readUploadCleanupInventory(ctx)
+	}
 	for _, item := range items {
 		phase, _, _ := unstructured.NestedString(item.Object, "status", "phase")
 		if phase == "" {
@@ -762,6 +766,9 @@ func (r *KubernetesClusterReader) readVeleroList(ctx context.Context, gvr schema
 			"phase":     phase,
 			"createdAt": item.GetCreationTimestamp().Time,
 			"labels":    item.GetLabels(),
+		}
+		if cleanup := cleanupByBackup[string(item.GetUID())]; len(cleanup) > 0 && item.GetLabels()["hypercdr.io/managed-by"] == "hypercdr" {
+			summary["temporaryCleanup"] = aggregateUploadCleanup(cleanup, phase)
 		}
 		if storageLocation, _, _ := unstructured.NestedString(item.Object, "spec", "storageLocation"); storageLocation != "" {
 			summary["storageLocation"] = storageLocation

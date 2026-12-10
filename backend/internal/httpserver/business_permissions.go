@@ -50,6 +50,8 @@ func businessPermission(method, path string) string {
 			switch parts[2] {
 			case "takeover-confirmation", "retire-takeover":
 				return "recovery.execute"
+			case "retry-temporary-cleanup":
+				return "sync.manage"
 			case "cancel", "retry", "cleanup-drill":
 				return "task-operation"
 			case "abort":

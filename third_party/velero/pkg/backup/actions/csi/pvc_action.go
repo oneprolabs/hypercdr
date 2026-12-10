@@ -586,6 +586,10 @@ func newDataUpload(
 		},
 	}
 
+	if backup.Labels["hypercdr.io/managed-by"] == "hypercdr" && backup.Labels["hypercdr.io/task-id"] != "" {
+		dataUpload.Labels["hypercdr.io/managed-by"] = "hypercdr"
+	}
+
 	if vs.Spec.VolumeSnapshotClassName != nil {
 		dataUpload.Spec.CSISnapshot.SnapshotClass = *vs.Spec.VolumeSnapshotClassName
 	}

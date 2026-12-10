@@ -206,6 +206,19 @@ func (r *DataUploadReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	} else {
 		delete(r.cancelledDataUpload, du.Name)
+		if du.DeletionTimestamp.IsZero() && managedCSIUpload(du) && du.Annotations[uploadCleanupStatus] != "completed" {
+			ownerNode := du.Status.Node
+			if ownerNode == "" {
+				ownerNode = du.Status.AcceptedByNode
+			}
+			if ownerNode != "" && ownerNode != r.nodeName {
+				return ctrl.Result{}, nil
+			}
+			if r.dataPathMgr != nil && r.dataPathMgr.GetAsyncBR(du.Name) != nil {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
+			return r.reconcileUploadCleanup(ctx, du, log)
+		}
 
 		// put the finalizer remove action here for all cr will goes to the final status, we could check finalizer and do remove action in final status
 		// instead of intermediate state.
@@ -514,7 +527,9 @@ func (r *DataUploadReconciler) OnDataUploadCompleted(ctx context.Context, namesp
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		ep.CleanUp(ctx, getOwnerObject(&du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(&du) {
+			ep.CleanUp(ctx, getOwnerObject(&du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	}
 
 	// Update status to Completed with path & snapshot ID.
@@ -639,7 +654,9 @@ func (r *DataUploadReconciler) cleanUp(ctx context.Context, du *velerov2alpha1ap
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	}
 }
 
@@ -753,7 +770,9 @@ func (r *DataUploadReconciler) errorOut(ctx context.Context, du *velerov2alpha1a
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		se.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			se.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	} else {
 		log.Errorf("failed to clean up exposed snapshot could not find %s snapshot exposer", du.Spec.SnapshotType)
 	}
@@ -863,7 +882,9 @@ func (r *DataUploadReconciler) onPrepareTimeout(ctx context.Context, du *velerov
 			log.Warnf("[Diagnose DU expose]%s", diag)
 		}
 
-		ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 
 		log.Info("Dataupload has been cleaned up")
 	}

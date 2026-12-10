@@ -108,7 +108,13 @@ Reserved for later. First phase does not depend on cancellation.
 
 ### `platform.inventory.request`
 
-Reserved for on-demand inventory refresh. First phase primarily relies on periodic agent inventory reports.
+Periodic reports are supplemented by on-demand inventory requests. The
+`backup-temporary-cleanup` scope is sent with `backupTaskId` and
+`veleroBackupName` for a terminal sync task. The agent verifies the Backup task
+label and its DataUpload owners before requesting a new Velero reconciliation.
+The request does not cancel active uploads or delete backup data. Inventory
+reports carry `temporaryCleanup` on the corresponding recent Backup summary.
+Its cleanup status is independent of the sync result.
 
 ## Agent To Platform
 

@@ -3203,13 +3203,15 @@ export default function ApplicationDrPage(props: {
               const failure = syncTaskDetail.failure || taskFailureSummary(syncTaskDetail.task, events);
               const details = taskFailureDetails(syncTaskDetail.task, events);
               const showError = isFailedStatus(syncTaskDetail.task.status) || taskHasWarning(syncTaskDetail.task);
+              const taskCluster = clusters.find(cluster => cluster.id === syncTaskDetail.task.clusterId);
+              const progressStale = isActiveTaskStatus(syncTaskDetail.task.status) && progressIsStale(syncTaskDetail.task, taskCluster);
               return (
                 <div className="hbdr-sync-detail">
                   <RecoveryTaskContext task={syncTaskDetail.task} point={liveRestorePoints.find(point => point.id === taskRestorePointId(syncTaskDetail.task) || point.backupTaskId === syncTaskDetail.task.id || Boolean(syncTaskDetail.task.payload?.veleroBackupName && point.veleroBackupName === syncTaskDetail.task.payload.veleroBackupName))} clusters={clusters} events={events} />
                   {taskDetailLoadError && <p className="hbdr-task-detail-empty" role="alert">Unable to refresh details. Showing the last available information.</p>}
                   {taskDetailLoading && events.length === 0 && <p className="hbdr-task-detail-empty" role="status">Loading task events…</p>}
-                  {isActiveTaskStatus(syncTaskDetail.task.status) && progressIsStale(syncTaskDetail.task, clusters.find(cluster => cluster.id === syncTaskDetail.task.clusterId)) && <p className="hbdr-task-detail-empty" role="status">{progressFreshnessDetail(syncTaskDetail.task, clusters.find(cluster => cluster.id === syncTaskDetail.task.clusterId), '')}</p>}
-                  <TaskProcessTimeline task={syncTaskDetail.task} events={events} onTaskChange={latest => {
+                  {progressStale && <p className="hbdr-task-detail-empty" role="status">{progressFreshnessDetail(syncTaskDetail.task, taskCluster, '')}</p>}
+                  <TaskProcessTimeline task={syncTaskDetail.task} events={events} progressStale={progressStale} onTaskChange={latest => {
                     setRefreshedDrTasks(previous => ({ ...previous, [latest.id]: preferTaskSnapshot(previous[latest.id], latest) }));
                     updateSyncTaskDetail(previous => previous?.task.id === latest.id ? { ...previous, task: preferTaskSnapshot(previous.task, latest) } : previous);
                   }} />

@@ -5,6 +5,10 @@ import (
 	"reflect"
 )
 
+type cleanupRetryResponse struct {
+	Status string `json:"status"`
+}
+
 type latestTaskResponse struct {
 	Task      *store.Task `json:"task"`
 	Recovered bool        `json:"recovered,omitempty"`
@@ -30,6 +34,9 @@ type drillCleanupRequest struct {
 }
 
 func taskPayloadContract(pattern string) (payloadContract, int, bool) {
+	if pattern == "POST /api/v1/tasks/{id}/retry-temporary-cleanup" {
+		return payloadContract{Response: reflect.TypeFor[cleanupRetryResponse]()}, 202, true
+	}
 	contracts := map[string]payloadContract{
 		"POST /api/v1/tasks/{id}/retire-takeover":           {Request: reflect.TypeFor[drillCleanupRequest](), Response: reflect.TypeFor[taskActionResponse]()},
 		"GET /api/v1/tasks/{id}/takeover-confirmation":      {Response: reflect.TypeFor[takeoverConfirmationResponse]()},

@@ -102,6 +102,7 @@ func (r *Router) routes() {
 	r.handleRoute("POST /api/v1/tasks/{id}/cancel", r.cancelTask)
 	r.handleRoute("POST /api/v1/tasks/{id}/abort", r.abortTask)
 	r.handleRoute("POST /api/v1/tasks/{id}/retry", r.retryRecoveryTask)
+	r.handleRoute("POST /api/v1/tasks/{id}/retry-temporary-cleanup", r.retryTemporaryCleanup)
 	r.handleRoute("POST /api/v1/tasks/{id}/cleanup-drill", r.cleanupDrillTask)
 	r.handleRoute("POST /api/v1/tasks/{id}/retire-takeover", r.retireTakeoverTask)
 	r.handleRoute("GET /api/v1/tasks/{id}/takeover-confirmation", r.takeoverConfirmation)

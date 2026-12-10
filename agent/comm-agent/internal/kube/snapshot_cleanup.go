@@ -54,7 +54,10 @@ func snapshotCleanupTerminal(phase string) bool {
 
 func ownedTemporarySnapshot(snapshot, backup *unstructured.Unstructured) bool {
 	annotations := snapshot.GetAnnotations()
-	return backup.GetUID() != "" && snapshot.GetUID() != "" &&
+	// The Velero DataUpload controller owns intermediate snapshots after the
+	// handoff from the source snapshot. Do not bypass its ownership checks.
+	return annotations["hypercdr.io/temporary-snapshot-upload-uid"] == "" &&
+		backup.GetUID() != "" && snapshot.GetUID() != "" &&
 		backup.GetLabels()["hypercdr.io/managed-by"] == "hypercdr" &&
 		backup.GetLabels()["hypercdr.io/task-id"] != "" &&
 		annotations["hypercdr.io/snapshot-backup-uid"] == string(backup.GetUID()) &&

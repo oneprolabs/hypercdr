@@ -1,3 +1,4 @@
+import { getTask, retryTemporaryCleanup } from '../../api/tasks';
 import { taskStartupPresentation } from './submission-feedback';
 import React from 'react';
 import { TakeoverLifecyclePanel } from './takeover-lifecycle-panel';
@@ -8,7 +9,7 @@ import { formatLocalDateTime, parseUTCInstant } from '../../lib/date-time';
 import type { AppItem, ResourceCategoryKey, ResourceKindSummary, ResourceRef } from '../clusters/types';
 import type { ApiRestorePoint, ApiTask, ApiTaskEvent, VolumeProgressInfo } from './types';
 import { isActiveTaskStatus, isFailedStatus, taskAbortPending, taskAbortUnconfirmed, taskHasWarning, taskTerminationPresentation } from './task-status';
-import { transferPercent } from './progress-snapshot';
+import { preferTaskSnapshot, transferPercent } from './progress-snapshot';
 import { SyncVolumeProgress } from './sync-volume-progress';
 import { syncVolumeDisplay } from './sync-volume-model';
 import { TransferProgress } from './transfer-progress';
@@ -735,7 +736,7 @@ function taskFailureSolution(code: string, details: string[], fallback: string):
   return productTaskMessage(fallback);
 }
 
-export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiTask; events: ApiTaskEvent[]; onTaskChange?: (task: ApiTask) => void }) {
+export function TaskProcessTimeline({ task, events, onTaskChange, progressStale = false }: { task: ApiTask; events: ApiTaskEvent[]; onTaskChange?: (task: ApiTask) => void; progressStale?: boolean }) {
   const timelineRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (timelineRef.current) return followTimeline(timelineRef.current);
@@ -749,8 +750,15 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
   const stageGroups = groupTaskEventsByStage(task, visibleEvents);
   const reachedStages = reachedTaskStages(stageGroups);
   const transferStage = ['drill', 'restore', 'takeover'].includes(task.type) ? 'restoring_data' : 'backing_up_data';
-  const transferCompleted = stageGroups.find(stage => stage.id === transferStage)?.status === 'completed';
-  const transferActive = !terminal && !aborting && stageGroups.find(stage => stage.id === transferStage)?.status === 'in_progress';
+  const transferStatus = stageGroups.find(stage => stage.id === transferStage)?.status;
+  const transferCompleted = transferStatus === 'completed';
+  const backupEnded = transferCompleted || (terminal && transferStatus === 'failed');
+  const showCleanup = task.type === 'backup' && (backupEnded || terminal)
+    && Boolean(task.payload?.temporaryCleanup || task.payload?.dataProtectionMode === 'snapshot-crash-consistent');
+  const renderedStages = showCleanup
+    ? stageGroups.filter(stage => stage.id === 'backing_up_data' || reachedStages.includes(stage))
+    : reachedStages;
+  const transferActive = !terminal && !aborting && !progressStale && stageGroups.find(stage => stage.id === transferStage)?.status === 'in_progress';
   let transferProgress = taskProgressInfo(task, events) || latestVolumeProgress(events);
   if (transferCompleted && !transferProgress?.knownTotal) {
     const completedEvents = events.filter(event => {
@@ -767,31 +775,39 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
         <p>{termination?.detail}</p>
       </div>}
       <div className="hbdr-task-stage-groups" aria-label="Task stages" aria-live="polite">
-        {reachedStages.map(stage => {
+        {renderedStages.map(stage => {
+          const cleanupNode = showCleanup && stage.id === 'backing_up_data';
           const stageEvents = stage.events.filter(event => !(stage.id === 'backing_up_data' && ['progress', 'backup_progress'].includes(event.reason) && event.level !== 'error' && event.level !== 'warning' && event.level !== 'warn' && event.payload?.velero?.volumeProgress));
+          const volumeTimeline = stage.id === 'backing_up_data' && stage.status !== 'not_started';
+          const eventNodes = stageEvents.map(event => (
+            <TaskStageEvent key={event.id} event={event} current={!terminal && !aborting && !progressStale && event.id === stage.currentEventId} />
+          ));
+          const cleanup = cleanupNode && <TemporaryCleanupStage key={task.id} task={task} awaitingReport={backupEnded} />;
           return (
           <TimelineItem
             key={stage.id}
-            status={aborting && stage.status === 'in_progress' ? 'warning' : stage.status}
+            status={stage.status === 'in_progress' ? aborting ? 'warning' : progressStale ? 'waiting' : stage.status : stage.status}
             title={task.type === 'takeover' ? stage.name.replace(/Drill/gi, 'Restore') : stage.name}
             className="hbdr-task-stage-group"
           >
-            {stage.id === transferStage && stage.status !== 'not_started' && transferStage === 'backing_up_data' && <SyncVolumeProgress task={task} events={events} completed={transferCompleted} />}
+            {volumeTimeline && <SyncVolumeProgress task={task} events={events} completed={transferCompleted} progressStale={progressStale}>
+              {eventNodes}
+              {cleanup}
+            </SyncVolumeProgress>}
             {stage.id === transferStage && stage.status !== 'not_started' && transferStage !== 'backing_up_data' && !aborting && (
               <div className="hbdr-task-status-detail hbdr-task-log-progress" role="status" aria-live="polite">
                 <TransferProgress percent={transferCompleted ? 100 : transferProgress?.knownTotal ? transferProgress.percent : undefined} label="Volume data restore progress" active={transferActive} />
-                <span>{!transferActive && !transferCompleted ? 'Data restoration stopped. ' : ''}{transferProgress?.knownTotal ? `${formatPercent(transferProgress.percent)}% · ${formatBytes(transferProgress.bytesDone)} / ${formatBytes(transferProgress.totalBytes)}${transferActive && transferProgress.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(transferProgress.speedBytesPerSecond)}` : ''}` : transferCompleted ? 'Data transfer completed.' : transferActive ? 'Determining transfer size…' : 'Total size was not determined.'}</span>
+                <span>{progressStale && !transferCompleted ? 'Last reported progress. ' : !transferActive && !transferCompleted ? 'Data restoration stopped. ' : ''}{transferProgress?.knownTotal ? `${formatPercent(transferProgress.percent)}% · ${formatBytes(transferProgress.bytesDone)} / ${formatBytes(transferProgress.totalBytes)}${transferActive && transferProgress.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(transferProgress.speedBytesPerSecond)}` : ''}` : transferCompleted ? 'Data transfer completed.' : transferActive ? 'Determining transfer size…' : 'Total size was not determined.'}</span>
               </div>
             )}
             {stage.id === 'waiting_for_workloads' && workloadEvents.length > 0 && <div className="hbdr-task-detail-events" aria-label="Workload readiness events">
               {workloadEvents.map(event => <WorkloadReadinessEvent key={event.id} event={event} />)}
               {stage.status === 'failed' && <WorkloadReadinessEvent event={{ id: 'readiness-failed', at: task.completedAt || stage.events.at(-1)?.createdAt || '', status: 'failed', summary: /TIMEOUT/.test(task.errorCode || '') ? 'Timed out waiting for workloads to become ready.' : 'Workload readiness check failed.', detail: task.errorMessage || stage.events.find(event => event.level === 'error')?.message || 'See the final task result for diagnostic details.' }} />}
             </div>}
-            {stageEvents.length > 0 && !(stage.id === 'waiting_for_workloads' && workloadEvents.length > 0) && (
+            {!volumeTimeline && (stageEvents.length > 0 || cleanupNode) && !(stage.id === 'waiting_for_workloads' && workloadEvents.length > 0) && (
               <div className="hbdr-task-detail-events" aria-label={`${stage.name} events`}>
-                {stageEvents.map(event => (
-                  <TaskStageEvent key={event.id} event={event} current={!terminal && !aborting && event.id === stage.currentEventId} />
-                ))}
+                {eventNodes}
+                {cleanup}
               </div>
             )}
           </TimelineItem>
@@ -800,7 +816,7 @@ export function TaskProcessTimeline({ task, events, onTaskChange }: { task: ApiT
         {task.type === 'takeover' && task.status === 'succeeded' && <>
           <TakeoverLifecyclePanel key={task.id} task={task} timeline onTaskChange={onTaskChange} />
         </>}
-        {reachedStages.length === 0 && <p className="hbdr-task-detail-empty">Waiting for task events...</p>}
+        {renderedStages.length === 0 && <p className="hbdr-task-detail-empty">Waiting for task events...</p>}
       </div>
     </div>
   );
@@ -952,6 +968,63 @@ export function productTaskMessage(message: string): string {
     .replace(/\bVelero\s+/gi, '')
     .trim();
   return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : cleaned;
+}
+
+const pendingTemporaryCleanup = { status: 'pending' };
+
+function TemporaryCleanupStage({ task, awaitingReport }: { task: ApiTask; awaitingReport: boolean }) {
+  const [retrying, setRetrying] = React.useState(false);
+  const [retryError, setRetryError] = React.useState('');
+  const [submitted, setSubmitted] = React.useState(false);
+  const [latest, setLatest] = React.useState<ApiTask>();
+  const observed = (latest?.id === task.id ? preferTaskSnapshot(task, latest) : task).payload?.temporaryCleanup;
+  const cleanup = observed || (awaitingReport && task.payload?.dataProtectionMode === 'snapshot-crash-consistent' ? pendingTemporaryCleanup : undefined);
+
+  React.useEffect(() => {
+    if (task.type !== 'backup' || !cleanup || cleanup.status === 'completed') return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void getTask(task.id).then(result => {
+        if (active) setLatest(result);
+      }).catch(() => undefined);
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [task.id, task.type, cleanup?.status]);
+
+  if (task.type !== 'backup' || !cleanup) return null;
+
+  if (!['waiting', 'pending', 'failed', 'completed'].includes(cleanup.status)) return null;
+
+  const stageStatus = cleanup.status === 'completed' ? 'completed' : cleanup.status === 'failed' ? 'warning' : 'waiting';
+  const remaining: { upload: string; detail?: string; status?: string }[] = Array.isArray(cleanup.remaining) ? cleanup.remaining : [];
+  const failures = remaining.filter(item => item.status === 'failed');
+  return <TimelineItem title="Temporary resource cleanup" status={stageStatus} className="hbdr-task-log-entry">
+    {cleanup.status === 'failed' && (
+      <>
+      <p role="alert">Automatic cleanup of temporary resources failed.</p>
+      <button type="button" disabled={retrying} onClick={async () => {
+        setRetrying(true);
+        setSubmitted(false);
+        setRetryError('');
+        try {
+          await retryTemporaryCleanup(task.id);
+          setSubmitted(true);
+        } catch (error) {
+          setRetryError(error instanceof Error ? error.message : 'Unable to request cleanup retry.');
+        } finally {
+          setRetrying(false);
+        }
+      }}>{retrying ? 'Submitting…' : 'Retry cleanup'}</button>
+      </>
+    )}
+    {retryError && <p role="alert">{retryError}</p>}
+    {submitted && cleanup.status !== 'completed' && <p role="status">Retry requested. Waiting for the cluster to report the cleanup result.</p>}
+    {failures.length > 0 && (
+      <ul className="hbdr-task-detail-events" aria-label="Resources that could not be cleaned up">
+        {failures.map(item => <li key={item.upload}>{item.detail || item.upload}</li>)}
+      </ul>
+    )}
+  </TimelineItem>;
 }
 
 export function TaskFinalResult({ task, events }: { task: ApiTask; events: ApiTaskEvent[] }) {

@@ -2,6 +2,7 @@ package wsclient
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -46,4 +47,16 @@ func (c *Client) cleanupTerminalSnapshots(ctx context.Context) {
 	if err := cleaner.CleanupTerminalBackupSnapshots(cleanupCtx, c.cfg.Namespace); err != nil && ctx.Err() == nil {
 		c.logger.Warn("temporary snapshot cleanup will retry", "error", err)
 	}
+}
+
+func (c *Client) retryTemporaryBackupCleanup(name, taskID string) error {
+	retry, ok := c.applier.(interface {
+		RetryTemporaryBackupCleanup(context.Context, string, string, string) error
+	})
+	if !ok {
+		return fmt.Errorf("temporary backup cleanup is unavailable on this agent")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return retry.RetryTemporaryBackupCleanup(ctx, c.cfg.Namespace, name, taskID)
 }

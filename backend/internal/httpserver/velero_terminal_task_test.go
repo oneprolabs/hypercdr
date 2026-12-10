@@ -32,6 +32,16 @@ func TestLateVeleroCompletionDoesNotResurrectCanceledBackup(t *testing.T) {
 	if got.Status != "canceled" || got.ErrorCode != "SYNC_FORCE_STOPPED" || !got.CompletedAt.Equal(task.CompletedAt) {
 		t.Fatalf("late completion resurrected canceled task: %#v", got)
 	}
+	cleanup := map[string]any{"status": "failed", "remaining": []any{map[string]any{"upload": "temporary-upload", "detail": "Waiting for CSI"}}}
+	router.observeInventoryBackups(clusterID, []map[string]any{{
+		"name": "backup-canceled", "phase": "Completed", "temporaryCleanup": cleanup,
+		"labels": map[string]any{"hypercdr.io/task-id": task.ID, "hypercdr.io/plan-id": plan.ID},
+	}})
+	got, found, err := repo.GetTask(task.ID)
+	if err != nil || !found || got.Status != "canceled" || got.ErrorCode != "SYNC_FORCE_STOPPED" ||
+		!got.CompletedAt.Equal(task.CompletedAt) || stringFromMap(mapFromAny(got.Payload["temporaryCleanup"]), "status") != "failed" {
+		t.Fatalf("cleanup observation changed the sync outcome or was lost: task=%#v found=%v error=%v", got, found, err)
+	}
 	points, err := repo.ListRestorePoints(store.RestorePointFilter{ProtectionPlanID: plan.ID, IncludeDeleted: true})
 	if err != nil {
 		t.Fatal(err)

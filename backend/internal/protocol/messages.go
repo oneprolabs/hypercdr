@@ -284,6 +284,8 @@ type VeleroInventory struct {
 }
 
 type InventoryRequestPayload struct {
+	BackupTaskID               string `json:"backupTaskId,omitempty"`
+	VeleroBackupName           string `json:"veleroBackupName,omitempty"`
 	RequestID                  string `json:"requestId,omitempty"`
 	Scope                      string `json:"scope,omitempty"`
 	Namespace                  string `json:"namespace,omitempty"`

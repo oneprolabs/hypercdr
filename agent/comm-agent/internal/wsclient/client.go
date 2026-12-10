@@ -704,6 +704,12 @@ func inferLogLevel(message string) string {
 }
 
 func (c *Client) handleInventoryRequest(request protocol.Message[protocol.InventoryRequestPayload]) {
+	if request.Payload.Scope == "backup-temporary-cleanup" {
+		if err := c.retryTemporaryBackupCleanup(request.Payload.VeleroBackupName, request.Payload.BackupTaskID); err != nil {
+			_ = c.sendMessageError(request.MessageID, protocol.MessagePlatformInventoryRequest, request.Payload.RequestID, "", "", "TEMPORARY_CLEANUP_REQUEST_FAILED", err.Error(), true)
+			return
+		}
+	}
 	if request.Payload.Scope == "cache-usage" {
 		c.handleCacheUsageRequest(request)
 		return

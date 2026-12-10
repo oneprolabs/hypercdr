@@ -543,6 +543,10 @@ export default function BackupRecoveryTaskPage({
                 </>}
               </div>
 
+              {selectedRow.task.type === 'backup' && selectedRow.task.payload?.temporaryCleanup && (
+                <TaskProcessTimeline task={selectedRow.task} events={selectedTaskEvents} />
+              )}
+
               {!taskAbortPending(selectedRow.task) && (selectedRow.task.errorCode || selectedRow.task.errorMessage || taskFailureDetails(selectedRow.task, selectedTaskEvents).length > 0) && (
                 <TaskErrorDetailBlock
                   failure={taskFailureSummary(selectedRow.task, selectedTaskEvents)}

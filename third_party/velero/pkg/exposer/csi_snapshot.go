@@ -461,6 +461,21 @@ func getVolumeModeByAccessMode(accessMode string) (corev1api.PersistentVolumeMod
 	}
 }
 
+// SnapshotUploadUID identifies intermediate snapshot objects created by an upload.
+const SnapshotUploadUID = "hypercdr.io/temporary-snapshot-upload-uid"
+
+func uploadSnapshotAnnotations(source map[string]string, uid types.UID, managed bool) map[string]string {
+	if !managed {
+		return source
+	}
+	annotations := make(map[string]string, len(source)+1)
+	for key, value := range source {
+		annotations[key] = value
+	}
+	annotations[SnapshotUploadUID] = string(uid)
+	return annotations
+}
+
 func (e *csiSnapshotExposer) createBackupVS(ctx context.Context, ownerObject corev1api.ObjectReference, snapshotVS *snapshotv1api.VolumeSnapshot) (*snapshotv1api.VolumeSnapshot, error) {
 	backupVSName := ownerObject.Name
 	backupVSCName := ownerObject.Name
@@ -469,7 +484,7 @@ func (e *csiSnapshotExposer) createBackupVS(ctx context.Context, ownerObject cor
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        backupVSName,
 			Namespace:   ownerObject.Namespace,
-			Annotations: snapshotVS.Annotations,
+			Annotations: uploadSnapshotAnnotations(snapshotVS.Annotations, ownerObject.UID, snapshotVS.Annotations["hypercdr.io/snapshot-backup-uid"] != ""),
 			// Don't add ownerReference to SnapshotBackup.
 			// The backupPVC should be deleted before backupVS, otherwise, the deletion of backupVS will fail since
 			// backupPVC has its dataSource referring to it
@@ -491,7 +506,7 @@ func (e *csiSnapshotExposer) createBackupVSC(ctx context.Context, ownerObject co
 	vsc := &snapshotv1api.VolumeSnapshotContent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        backupVSCName,
-			Annotations: snapshotVSC.Annotations,
+			Annotations: uploadSnapshotAnnotations(snapshotVSC.Annotations, ownerObject.UID, vs.Annotations[SnapshotUploadUID] != ""),
 			Labels:      map[string]string{},
 		},
 		Spec: snapshotv1api.VolumeSnapshotContentSpec{
