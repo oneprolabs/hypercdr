@@ -1,46 +1,7 @@
-import React, { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Archive } from 'lucide-react';
 import PageTitleBar from '../../components/page-title-bar';
-
-const PAGE_LOAD_TIMEOUT_MS = 10_000;
-
-function ModuleLoadError({ message }: { message: string }) {
-  return (
-    <div className="hbdr-dr-table-card flex min-h-48 flex-col items-center justify-center gap-3 p-4" role="alert">
-      <p>{message}</p>
-      <button type="button" className="hbdr-dr-more" onClick={() => window.location.reload()}>Reload page</button>
-    </div>
-  );
-}
-
-function ModuleLoading() {
-  const [timedOut, setTimedOut] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setTimedOut(true), PAGE_LOAD_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  if (timedOut) return <ModuleLoadError message="The storage page is taking longer than expected to load." />;
-  return (
-    <div className="hbdr-dr-table-card flex min-h-48 items-center justify-center p-4" role="status">
-      Loading storage page…
-    </div>
-  );
-}
-
-class StorageModuleBoundary extends React.Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    return this.state.failed
-      ? <ModuleLoadError message="The storage page could not be loaded." />
-      : this.props.children;
-  }
-}
+import { PageModule } from '../../components/page-module';
 
 export function StorageWorkspace({ children }: { children: ReactNode }) {
   return (
@@ -54,9 +15,7 @@ export function StorageWorkspace({ children }: { children: ReactNode }) {
           </div>
         </div>
       </PageTitleBar>
-      <StorageModuleBoundary>
-        <React.Suspense fallback={<ModuleLoading />}>{children}</React.Suspense>
-      </StorageModuleBoundary>
+      <PageModule pageName="storage">{children}</PageModule>
     </div>
   );
 }

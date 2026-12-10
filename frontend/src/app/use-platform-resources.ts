@@ -1,5 +1,5 @@
 import { scopedResourceSetter } from './resource-scope';
-import { loadPlatformSnapshot, loadApplicationActivitySnapshot, loadTopologySnapshot, loadClusterSummarySnapshot } from './platform-snapshots';
+import { loadApplicationInventory, loadApplicationCatalog, loadPlatformSnapshot, loadApplicationActivitySnapshot, loadTopologySnapshot, loadClusterSummarySnapshot } from './platform-snapshots';
 import { listApplications, listTags } from '../api/applications';
 import { listRestorePoints } from '../api/restore-points';
 import { listPolicies } from '../api/policies';
@@ -11,6 +11,7 @@ import { listItems, type ApiApplication, type ApiList, type ApiPolicy, type ApiP
 import type { ApiCluster, ApiStorageRepo } from '../features/recovery/platform-types';
 import { mapRestorePoint, buildAppTaskMap, mergeTaskMapKeepingActive, mapApps, mapCluster, mapStorageRepo } from './platform-data';
 const STORAGE_REQUEST_TIMEOUT_MS = 10_000;
+const APPLICATION_REQUEST_TIMEOUT_MS = 10_000;
 const SELECTED_CLUSTER_KEY = 'hypercdr.selectedClusterId';
 function selectWorkspaceCluster(previous: Cluster | null, clusters: Cluster[]): Cluster | null {
   const selected = previous && clusters.find(cluster => cluster.id === previous.id);
@@ -42,6 +43,10 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [liveClusters, setLiveClusters] = useState<Cluster[] | null>(null);
   const [resourceLoadError, setResourceLoadError] = useState('');
+  const [applicationInventoryLoaded, setApplicationInventoryLoaded] = useState(false);
+  const [applicationLoadError, setApplicationLoadError] = useState(false);
+  const [applicationCatalogReady, setApplicationCatalogReady] = useState(false);
+  const [applicationCatalogError, setApplicationCatalogError] = useState(false);
   const [storage, setStorage] = useState<StorageRepo[]>([]);
   const [liveStorage, setLiveStorage] = useState<StorageRepo[] | null>(null);
   const [storageLoading, setStorageLoading] = useState(false);
@@ -79,6 +84,10 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     setClusters([]);
     setLiveClusters(null);
     setResourceLoadError('');
+    setApplicationInventoryLoaded(false);
+    setApplicationLoadError(false);
+    setApplicationCatalogReady(false);
+    setApplicationCatalogError(false);
     setStorage([]);
     setLiveStorage(null);
     setStorageLoading(false);
@@ -137,7 +146,11 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     }
     refreshLastStartedAtRef.current = now;
     setResourceLoadError('');
-    const request = (async () => {
+    if (targetView === 'applications') {
+      setApplicationLoadError(false);
+      setApplicationCatalogError(false);
+    }
+    const request: Promise<Cluster[]> = (async () => {
       if (targetView === 'clusters' || targetView === 'dr_tasks' || targetView === 'restore_points' || targetView === 'failback') {
         const summary = targetView === 'clusters'
           ? await loadClusterSummarySnapshot(() => resourceSessionOwnerRef.current === owner)
@@ -195,6 +208,72 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
         const apiClusters = listItems(clusterRes); const apiApps = listItems(appRes);
         const nextClusters = apiClusters.map(cluster => mapCluster(cluster, mapApps(apiApps.filter(app => app.clusterId === cluster.id), [], [], [], apiClusters)));
         setTags(listItems(tagRes)); setLiveApiApps(apiApps); setLiveApiClusters(apiClusters); setLiveClusters(nextClusters); setClusters(nextClusters);
+        return nextClusters;
+      }
+      if (targetView === 'applications') {
+        const isCurrent = () => resourceSessionOwnerRef.current === owner && refreshInFlightRef.current === request;
+        const inventory = await loadApplicationInventory(isCurrent, AbortSignal.timeout(APPLICATION_REQUEST_TIMEOUT_MS), apiClusters => {
+          setLiveApiClusters(apiClusters);
+          setLiveClusters(previous => apiClusters.map(cluster => mapCluster(
+            cluster, previous?.find(item => item.id === cluster.id)?.apps || [],
+          )));
+        });
+        if (!inventory || !isCurrent()) return [];
+        const { clusters: apiClusters, applications: apiApps, plans: apiPlans } = inventory;
+        const nextClusters = apiClusters.map(cluster => mapCluster(cluster, mapApps(
+          apiApps.filter(app => app.clusterId === cluster.id), apiPlans, [], [], apiClusters,
+        )));
+        const preserveCatalogNames = (previous: Cluster[] | null) => nextClusters.map(cluster => ({
+          ...cluster,
+          apps: cluster.apps.map(app => {
+            const existing = previous?.find(item => item.id === cluster.id)?.apps.find(item => item.apiId === app.apiId && item.protectionPlanId === app.protectionPlanId);
+            return existing ? { ...app, policy: existing.policy, storage: existing.storage } : app;
+          }),
+        }));
+        refreshLastResultRef.current = nextClusters;
+        liveApiAppsRef.current = apiApps;
+        setLiveApiApps(apiApps);
+        setLiveApiPlans(apiPlans);
+        setSelectedCluster(previous => selectWorkspaceCluster(previous, nextClusters));
+        setDefaultClusterId(nextClusters.find(cluster => cluster.isDefault)?.id || null);
+        setClusters(preserveCatalogNames);
+        setLiveClusters(preserveCatalogNames);
+        setApplicationInventoryLoaded(true);
+
+        const [repositories, policies, tagCatalog] = await loadApplicationCatalog(AbortSignal.timeout(APPLICATION_REQUEST_TIMEOUT_MS));
+        if (!isCurrent()) return nextClusters;
+        if (repositories.status === 'fulfilled') {
+          const mappedStorage = repositories.value.map(mapStorageRepo);
+          setLiveApiStorageRepos(repositories.value);
+          setLiveStorage(mappedStorage);
+          setStorage(mappedStorage);
+        }
+        if (policies.status === 'fulfilled') {
+          const mappedPolicies = policies.value.map(mapPolicy);
+          setLiveApiPolicies(policies.value);
+          setLivePolicies(mappedPolicies);
+          setPolicies(mappedPolicies);
+        }
+        if (tagCatalog.status === 'fulfilled') setTags(tagCatalog.value);
+        const plansById = new Map(apiPlans.map(plan => [plan.id, plan]));
+        const repositoryNames = repositories.status === 'fulfilled' ? new Map(repositories.value.map(repo => [repo.id, repo.name])) : null;
+        const policyNames = policies.status === 'fulfilled' ? new Map(policies.value.map(policy => [policy.id, policy.name])) : null;
+        const applyCatalogNames = (previous: Cluster[]) => previous.map(cluster => ({
+          ...cluster,
+          apps: cluster.apps.map(app => {
+            const plan = app.protectionPlanId ? plansById.get(app.protectionPlanId) : undefined;
+            if (!plan) return app;
+            return {
+              ...app,
+              storage: repositoryNames ? repositoryNames.get(plan.storageRepoId || '') : app.storage,
+              policy: policyNames ? policyNames.get(plan.policyId || '') : app.policy,
+            };
+          }),
+        }));
+        setClusters(applyCatalogNames);
+        setLiveClusters(previous => previous && applyCatalogNames(previous));
+        setApplicationCatalogReady(repositories.status === 'fulfilled' && policies.status === 'fulfilled');
+        setApplicationCatalogError([repositories, policies, tagCatalog].some(result => result.status === 'rejected'));
         return nextClusters;
       }
       const snapshot = await loadPlatformSnapshot(() => resourceSessionOwnerRef.current === owner, apiClusters => {
@@ -274,7 +353,10 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
       if (resourceSessionOwnerRef.current === owner) setResourceLoadError('');
       return result;
     }).catch(error => {
-      if (resourceSessionOwnerRef.current === owner) setResourceLoadError('Cluster data could not be loaded. Check the connection and retry.');
+      if (resourceSessionOwnerRef.current === owner && refreshInFlightRef.current === request) {
+        if (targetView === 'applications') setApplicationLoadError(true);
+        else setResourceLoadError('Cluster data could not be loaded. Check the connection and retry.');
+      }
       throw error;
     }).finally(() => {
       if (refreshInFlightRef.current === request) {
@@ -367,7 +449,7 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
         const response = await listClusterIdentities();
         if (!cancelled && resourceSessionOwnerRef.current === owner && listItems(response).length > 0) await loadPlatformData();
       } catch {
-        if (!cancelled && resourceSessionOwnerRef.current === owner) setResourceLoadError('Cluster data could not be loaded. Check the connection and retry.');
+        if (!cancelled && resourceSessionOwnerRef.current === owner) setApplicationLoadError(true);
       } finally {
         checkingRegistration = false;
       }
@@ -421,6 +503,10 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
     clusters,
     liveClusters,
     resourceLoadError,
+    applicationInventoryLoaded,
+    applicationLoadError,
+    applicationCatalogReady,
+    applicationCatalogError,
     storage,
     liveStorage,
     storageLoading,

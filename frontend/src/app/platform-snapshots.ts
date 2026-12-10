@@ -25,6 +25,26 @@ async function completePlanTasks(tasks: ApiTask[], plans: ApiProtectionPlan[], i
 
 // These loaders own dependency ordering and session checks. They return domain
 // data; mapping and React state commits belong to usePlatformResources.
+export async function loadApplicationInventory(isCurrent: CurrentScope, signal: AbortSignal, onClusters: (clusters: ApiCluster[]) => void) {
+  const clusters = listClusters(signal).then(response => {
+    const items = listItems(response);
+    if (isCurrent()) onClusters(items);
+    return items;
+  });
+  const [items, apps, plans] = await Promise.all([
+    clusters, listApplications(false, '', signal), listProtectionPlans(signal),
+  ]);
+  return isCurrent() ? { clusters: items, applications: listItems(apps), plans: listItems(plans) } : null;
+}
+
+export function loadApplicationCatalog(signal: AbortSignal) {
+  return Promise.allSettled([
+    listStorageRepositories(signal).then(listItems),
+    listPolicies(signal).then(listItems),
+    listTags(signal).then(listItems),
+  ]);
+}
+
 export async function loadPlatformSnapshot(isCurrent: CurrentScope, onClusters?: (clusters: ApiCluster[]) => void, completeHistory = false, onInventory?: (inventory: { clusters: ApiCluster[]; applications: ApiApplication[]; plans: ApiProtectionPlan[] }) => void, planActivity = false) {
   if (!isCurrent()) return null;
   const clusterRequest = listClusters();

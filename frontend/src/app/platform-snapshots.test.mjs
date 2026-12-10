@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadPlatformSnapshot, loadApplicationActivitySnapshot, loadTopologySnapshot, loadClusterSummarySnapshot } from './platform-snapshots.ts';
+import { loadApplicationInventory, loadApplicationCatalog, loadPlatformSnapshot, loadApplicationActivitySnapshot, loadTopologySnapshot, loadClusterSummarySnapshot } from './platform-snapshots.ts';
 import { buildDRTopology } from '../features/clusters/dr-topology.ts';
 import { writeStoredAuthSession } from '../auth/session.ts';
 import { scopedResourceSetter } from './resource-scope.ts';
@@ -20,6 +20,33 @@ test('application inventory and activity do not fan out historical tasks', async
   await loadPlatformSnapshot(() => true, undefined, false, undefined, true);
   await loadApplicationActivitySnapshot(() => true, false, true);
   assert.equal(paths.filter(path => path.startsWith('/api/v1/tasks')).length, 0);
+});
+
+test('first Application DR inventory excludes catalogs and history', async t => {
+  setup(t);
+  const paths = [];
+  globalThis.fetch.mock.mockImplementation(async path => {
+    paths.push(path);
+    return response({ items: [{ id: path }] });
+  });
+  const published = [];
+  const inventory = await loadApplicationInventory(() => true, new AbortController().signal, clusters => published.push(clusters));
+  assert.deepEqual(paths, ['/api/v1/clusters', '/api/v1/applications', '/api/v1/protection-plans']);
+  assert.deepEqual(published, [inventory.clusters]);
+  assert.equal(inventory.applications[0].id, '/api/v1/applications');
+  assert.equal(inventory.plans[0].id, '/api/v1/protection-plans');
+});
+
+test('an Application DR catalog failure leaves other resources available', async t => {
+  setup(t);
+  globalThis.fetch.mock.mockImplementation(async path =>
+    path === '/api/v1/policies'
+      ? new Response('{}', { status: 503 })
+      : response({ items: [{ id: path }] }));
+  const [storage, policies, tags] = await loadApplicationCatalog(new AbortController().signal);
+  assert.equal(policies.status, 'rejected');
+  assert.deepEqual(storage, { status: 'fulfilled', value: [{ id: '/api/v1/storage-repositories' }] });
+  assert.deepEqual(tags, { status: 'fulfilled', value: [{ id: '/api/v1/tags' }] });
 });
 
 test('cluster namespace details read persisted inventory without requesting an agent scan', async t => {

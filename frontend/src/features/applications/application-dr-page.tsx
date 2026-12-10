@@ -81,6 +81,7 @@ export default function ApplicationDrPage(props: {
   currentCluster: Cluster | null;
   storage: StorageRepo[];
   policies: PolicyItem[];
+  configurationCatalogReady: boolean;
   protectionPlans: ApiProtectionPlan[];
   setProtectionPlans: React.Dispatch<React.SetStateAction<ApiProtectionPlan[]>>;
   tags: TagItem[];
@@ -102,7 +103,7 @@ export default function ApplicationDrPage(props: {
   liveRestorePoints: ApiRestorePointView[];
   platformTasks: ApiTask[];
 }) {
-  const { apps: inventoryApps, clusters, currentCluster, storage, policies, protectionPlans, setProtectionPlans, tags, stage, setStage, currentClusterId, updateAppTags, openStorage, openClusters, openPolicies, toast, refreshPlatformData, loadApplicationRecoveryData, liveAppTasks, setLiveAppTasks, liveRecoveryTasks, setLiveRecoveryTasks, liveRestorePoints } = props;
+  const { apps: inventoryApps, configurationCatalogReady, clusters, currentCluster, storage, policies, protectionPlans, setProtectionPlans, tags, stage, setStage, currentClusterId, updateAppTags, openStorage, openClusters, openPolicies, toast, refreshPlatformData, loadApplicationRecoveryData, liveAppTasks, setLiveAppTasks, liveRecoveryTasks, setLiveRecoveryTasks, liveRestorePoints } = props;
   const apps = useMemo(() => inventoryApps.filter(app => !isDRInternalNamespace(app, clusters, currentCluster)), [inventoryApps, clusters, currentCluster]);
   const [platformTasks, setPlatformTasks] = useState<ApiTask[]>([]);
   const canManageSync = useBusinessPermission('sync.manage');
@@ -518,6 +519,7 @@ export default function ApplicationDrPage(props: {
     const label = nextSyncLabelForApp(app);
     return label ? <small className="hbdr-dr-next-sync">{label}</small> : null;
   };
+  const policyLabelForApp = (app: AppItem) => app.policy || (protectionPlanForApp(app)?.policyId ? 'Policy details unavailable' : 'Manual only');
   const drStatusMetaForApp = (app: AppItem) => drStatusForPlan(protectionPlanForApp(app)?.status);
   const storageFailureForApp = (app: AppItem) => {
     const plan = protectionPlanForApp(app);
@@ -671,8 +673,8 @@ export default function ApplicationDrPage(props: {
     if (filter === 'notChecked') return isDRSupportUnknown(app);
     if (filter === 'hasPvc') return unitMembers(app).some(member => (member.pvcCount || member.resourceSummary?.pvcs || 0) > 0);
     if (filter === 'stateless') return unitMembers(app).every(member => (member.pvcCount || member.resourceSummary?.pvcs || 0) === 0);
-    if (filter === 'manualOnly') return stageOf(app) === 'run' && !app.policy;
-    if (filter === 'scheduled') return stageOf(app) === 'run' && Boolean(app.policy);
+    if (filter === 'manualOnly') return stageOf(app) === 'run' && !protectionPlanForApp(app)?.policyId;
+    if (filter === 'scheduled') return stageOf(app) === 'run' && Boolean(protectionPlanForApp(app)?.policyId);
     return true;
   };
   const matchesQuery = (app: AppItem) => {
@@ -1537,8 +1539,8 @@ export default function ApplicationDrPage(props: {
         size: 122,
         minSize: 104,
         maxSize: 260,
-        cell: info => <span className="hbdr-dr-policy"><Clock size={15} />{info.row.original.policy || 'Manual only'}</span>,
-        meta: { title: app => app.policy || 'Manual only' },
+        cell: info => <span className="hbdr-dr-policy"><Clock size={15} />{policyLabelForApp(info.row.original)}</span>,
+        meta: { title: policyLabelForApp },
       });
     }
     if (visibleRunColumns.includes('repository')) {
@@ -2902,7 +2904,7 @@ export default function ApplicationDrPage(props: {
                 >
                   <ArrowLeft size={15} />{stageMoving ? 'Moving…' : 'Move Back'}
                 </button>
-                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => { setGuidedProtectWizard(true); void handlePrimaryAction(); }} disabled={primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} className="hbdr-dr-action-primary"><ShieldCheck size={15} />Protect applications</button>
+                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => { setGuidedProtectWizard(true); void handlePrimaryAction(); }} disabled={!configurationCatalogReady || primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} className="hbdr-dr-action-primary"><ShieldCheck size={15} />Protect applications</button>
               </>
             )}
             {isRunStage && (
@@ -2941,7 +2943,7 @@ export default function ApplicationDrPage(props: {
                       {isRunStage && (
                         <>
                           <button
-                            disabled={!canManageSync || selectedRunApps.length !== 1 || selectedRunHasCleanupRunning || resourceCatalogLoading}
+                            disabled={!configurationCatalogReady || !canManageSync || selectedRunApps.length !== 1 || selectedRunHasCleanupRunning || resourceCatalogLoading}
                             title="Edit DR configuration"
                             onClick={() => {
                               setAppBulkMenuOpen(false);

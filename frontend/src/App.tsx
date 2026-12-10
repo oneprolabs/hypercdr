@@ -15,6 +15,7 @@ import ClusterRegistrationDrawer from './features/clusters/cluster-registration-
 import { ClusterRegistrationEmptyState } from './features/clusters/cluster-registration-empty-state';
 import { RequiredPasswordChange, PasswordChangeSuccess, PasswordRecoveryPage } from './auth/password-pages';
 import PageTitleBar from './components/page-title-bar';
+import { PageModule } from './components/page-module';
 import { StorageWorkspace } from './features/storage/storage-workspace';
 import './features/management/management-surfaces.css';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -924,6 +925,9 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
   }, [authSession, releaseNotesAdminAudience]);
   const [clusterRegistrationState, setClusterRegistrationState] = useState<'loading' | 'register' | 'default' | 'ready' | 'error'>('loading');
   const [registrationRequested, setRegistrationRequested] = useState(false);
+  useEffect(() => {
+    if (authSession?.session.token && view === 'applications') prefetchView(view);
+  }, [authSession?.session.token, view]);
   const resourceSessionOwnerRef = useRef(authSession?.session.token || '');
   useEffect(() => {
     if (!authSession) return;
@@ -946,6 +950,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     setClusters,
     liveClusters,
     resourceLoadError,
+    applicationInventoryLoaded,
+    applicationLoadError,
+    applicationCatalogReady,
+    applicationCatalogError,
     setLiveClusters,
     storage,
     setStorage,
@@ -1617,8 +1625,8 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       window.history.pushState({ ...window.history.state, view: nextView }, '', window.location.href);
     }
     writeStoredView(nextView);
-    // Show the storage shell before its page module and repository data settle.
-    if (nextView === 'storage') setView(nextView);
+    // Display the target shell while the page module and data load.
+    if (nextView === 'storage' || nextView === 'applications') setView(nextView);
     else React.startTransition(() => setView(nextView));
     setDiagnosticTaskId(nextView === 'logs' ? options.diagnosticTaskId || '' : '');
     if (nextView === 'applications') {
@@ -1682,24 +1690,20 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       <OnboardingGate onboarding={onboarding} openClusters={() => openView('clusters')} />
     </div>
   );
-  const applicationOnboarding = (
-    <div className="hbdr-app-page">
-      <PageTitleBar><div><h3 className="hbdr-app-workspace-title">Application DR</h3><p className="hbdr-app-workspace-desc">Select applications, configure policies, and start DR.</p></div></PageTitleBar>
-      {resourceLoadError ? (
-        <div role="alert" className="hbdr-cluster-load-error rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-sm text-slate-600">{resourceLoadError}</p>
-          <button type="button" className="hbdr-dr-action-primary mt-4" onClick={() => { void refreshPlatformData().catch(() => undefined); }}>Retry</button>
-        </div>
-      ) : liveClusters === null ? (
-        <div role="status" className="p-10 text-center text-sm text-slate-500">Loading clusters…</div>
-      ) : liveClusters.length === 0 ? (
-        <ClusterRegistrationEmptyState onRegister={() => {
-          if (!clusterRegistrationAllowed) { setToast(hasEnterpriseAuditModule ? 'An active license is required to register a cluster. Open Settings > License Management.' : 'Your role cannot register clusters. Contact your organization administrator.'); return; }
-          setRegistrationRequested(true);
-        }} />
-      ) : onboardingGate}
-    </div>
-  );
+  const retryApplicationLoad = () => { void refreshPlatformData('applications').catch(() => undefined); };
+  const applicationOnboarding = liveClusters === null || (onboarding === 'ready' && !applicationInventoryLoaded) ? (
+    applicationLoadError ? (
+      <div role="alert" className="hbdr-cluster-load-error rounded-xl border border-slate-200 bg-white p-10 text-center">
+        <p className="text-sm text-slate-600">Application inventory could not be loaded.</p>
+        <button type="button" className="hbdr-dr-action-primary mt-4" onClick={retryApplicationLoad}>Retry</button>
+      </div>
+    ) : <div role="status" className="p-10 text-center text-sm text-slate-500">Loading applications…</div>
+  ) : liveClusters.length === 0 ? (
+    <ClusterRegistrationEmptyState onRegister={() => {
+      if (!clusterRegistrationAllowed) { setToast(hasEnterpriseAuditModule ? 'An active license is required to register a cluster. Open Settings > License Management.' : 'Your role cannot register clusters. Contact your organization administrator.'); return; }
+      setRegistrationRequested(true);
+    }} />
+  ) : onboardingGate;
 
   if (passwordChangeCompleted) {
     return <PasswordChangeSuccess onContinue={() => { setPasswordChangeCompleted(false); setView('login'); }} />;
@@ -2071,6 +2075,57 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 />
               )}
             </StorageWorkspace>
+          ) : view === 'applications' ? (
+            <div className="hbdr-app-page" key={authSession?.session.token}>
+              <PageTitleBar>
+                <div className="min-w-0">
+                  <h3 className="hbdr-app-workspace-title">Application DR</h3>
+                  <p className="hbdr-app-workspace-desc">Select applications, configure policies, and start DR.</p>
+                </div>
+              </PageTitleBar>
+              {!applicationInventoryLoaded || onboarding !== 'ready' ? applicationOnboarding : (
+                <>
+                  {(applicationLoadError || applicationCatalogError) && (
+                    <div className="hbdr-dr-table-card flex items-center gap-3 px-4 py-3" role="alert">
+                      <p>{applicationLoadError ? 'Application inventory could not be refreshed.' : 'Some DR configuration data could not be loaded.'}</p>
+                      <button type="button" className="hbdr-dr-more" onClick={retryApplicationLoad}>Retry</button>
+                    </div>
+                  )}
+                  {!applicationCatalogReady && !applicationCatalogError && appStage === 'config' && (
+                    <p className="px-4 py-3" role="status">Loading storage repositories and protection policies…</p>
+                  )}
+                  <PageModule pageName="Application DR"><LazyApplicationDrPage
+                    key={drWorkspaceCluster?.id || 'no-dr-cluster'}
+                    apps={drActiveApps}
+                    clusters={drClusters}
+                    currentCluster={drWorkspaceCluster}
+                    storage={drStorage}
+                    policies={drPolicies}
+                    configurationCatalogReady={applicationCatalogReady}
+                    protectionPlans={liveApiPlans}
+                    setProtectionPlans={setLiveApiPlans}
+                    tags={tags}
+                    stage={appStage}
+                    setStage={setAppStage}
+                    currentClusterId={drWorkspaceCluster?.id || null}
+                    updateAppTags={updateAppTags}
+                    openStorage={() => openView('storage')}
+                    openClusters={() => openView('clusters')}
+                    openPolicies={() => openView('policies')}
+                    openTasks={ids => { openView('dr_tasks', { preserveSelectedCluster: true }); setTaskOperationFocus(ids); }}
+                    toast={setToast}
+                    refreshPlatformData={refreshPlatformData}
+                    loadApplicationRecoveryData={loadApplicationRecoveryData}
+                    liveAppTasks={liveAppTasks}
+                    setLiveAppTasks={setLiveAppTasks}
+                    liveRecoveryTasks={liveRecoveryTasks}
+                    setLiveRecoveryTasks={setLiveRecoveryTasks}
+                    liveRestorePoints={liveRestorePoints}
+                    platformTasks={liveApiTasks}
+                  /></PageModule>
+                </>
+              )}
+            </div>
           ) : <AnimatePresence mode={activeModule === 'settings' ? 'sync' : 'wait'}>
             {view === 'dashboard' && (
               <motion.div key="dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -2105,45 +2160,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 /></React.Suspense>
               </motion.div>
             )}
-
-            {view === 'applications' && (liveClusters === null || onboarding !== 'ready' ? applicationOnboarding : (
-              <motion.div key="applications" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hbdr-app-page">
-                <PageTitleBar>
-                  <div className="min-w-0">
-                    <h3 className="hbdr-app-workspace-title">Application DR</h3>
-                    <p className="hbdr-app-workspace-desc">Select applications, configure policies, and start DR.</p>
-                  </div>
-                </PageTitleBar>
-                <React.Suspense fallback={<PageLoadFallback />}><LazyApplicationDrPage
-                  key={drWorkspaceCluster?.id || 'no-dr-cluster'}
-                  apps={drActiveApps}
-                  clusters={drClusters}
-                  currentCluster={drWorkspaceCluster}
-                  storage={drStorage}
-                  policies={drPolicies}
-                  protectionPlans={liveApiPlans}
-                  setProtectionPlans={setLiveApiPlans}
-                  tags={tags}
-                  stage={appStage}
-                  setStage={setAppStage}
-                  currentClusterId={drWorkspaceCluster?.id || null}
-                  updateAppTags={updateAppTags}
-                  openStorage={() => openView('storage')}
-                  openClusters={() => openView('clusters')}
-                  openPolicies={() => openView('policies')}
-                  openTasks={ids => { openView('dr_tasks', { preserveSelectedCluster: true }); setTaskOperationFocus(ids); }}
-                  toast={setToast}
-                  refreshPlatformData={refreshPlatformData}
-                  loadApplicationRecoveryData={loadApplicationRecoveryData}
-                  liveAppTasks={liveAppTasks}
-                  setLiveAppTasks={setLiveAppTasks}
-                  liveRecoveryTasks={liveRecoveryTasks}
-                  setLiveRecoveryTasks={setLiveRecoveryTasks}
-                  liveRestorePoints={liveRestorePoints}
-                  platformTasks={liveApiTasks}
-                /></React.Suspense>
-              </motion.div>
-            ))}
 
             {view === 'failback' && (onboarding !== 'ready' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><FailbackPage toast={setToast} /></React.Suspense>)}
             {view === 'clusters' && (
