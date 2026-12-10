@@ -82,6 +82,21 @@ class StaticCatalogTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['bash', '-c', 'exit 1']).returncode, 0)
         self.assertEqual(json.loads((self.root / 'catalog/latest.json').read_text())['version'], 'ce-v0.0.75')
 
+    def test_internal_deployment_is_dispatched_without_a_production_dependency(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())['jobs']
+        dispatch = jobs['dispatch-deploy-159']
+        self.assertEqual(dispatch['needs'], 'publish')
+        self.assertEqual(dispatch['permissions']['actions'], 'write')
+        self.assertIn('HCDR_DEPLOY_159_ENABLED', dispatch['if'])
+        self.assertEqual(jobs['deploy']['needs'], ['publish', 'sync-updates'])
+        self.assertEqual(jobs['sync-updates']['needs'], 'publish')
+
+        internal = yaml.safe_load((ROOT / '.github/workflows/deploy-159.yml').read_text())
+        self.assertNotEqual(internal['concurrency']['group'], 'hypercdr-release')
+        self.assertEqual(internal['jobs']['deploy-159']['runs-on']['group'], 'hypercdr-deploy-159')
+        self.assertEqual(internal['jobs']['deploy-159']['environment'], 'internal-159')
+
     def test_sync_job_failure_can_be_retried_without_build_or_deploy(self):
         assets = self.release('ce-v0.0.75')
         remote, work, tools = self.root / 'remote.git', self.root / 'checkout', self.root / 'bin'
