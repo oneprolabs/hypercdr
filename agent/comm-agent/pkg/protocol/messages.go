@@ -417,9 +417,10 @@ type TaskDispatchPayload struct {
 }
 
 type SnapshotStorageSelection struct {
-	Namespace     string `json:"namespace"`
-	PVC           string `json:"pvc"`
-	SnapshotClass string `json:"snapshotClass"`
+	TemporaryParameters *map[string]string `json:"temporaryParameters,omitempty"`
+	Namespace           string             `json:"namespace"`
+	PVC                 string             `json:"pvc"`
+	SnapshotClass       string             `json:"snapshotClass"`
 }
 
 type StorageValidationCommand struct {
@@ -540,10 +541,12 @@ type UnregisterCommand struct {
 }
 
 type SnapshotStorageConfiguration struct {
-	StorageClass  string `json:"storageClass"`
-	Driver        string `json:"driver"`
-	SnapshotClass string `json:"snapshotClass"`
-	Fingerprint   string `json:"fingerprint"`
+	TemporaryStorageClass string `json:"temporaryStorageClass,omitempty"`
+	TemporaryFingerprint  string `json:"temporaryFingerprint,omitempty"`
+	StorageClass          string `json:"storageClass"`
+	Driver                string `json:"driver"`
+	SnapshotClass         string `json:"snapshotClass"`
+	Fingerprint           string `json:"fingerprint"`
 }
 
 type BackupCommand struct {

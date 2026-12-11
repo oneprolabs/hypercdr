@@ -493,8 +493,20 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 			if !r.hub.supportsSnapshotStorageSelection(task.ClusterID, conn) {
 				return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("Agent no longer supports explicit snapshot storage selection")
 			}
+			var parameters *map[string]string
+			if raw, found := selection["temporaryParameters"]; found {
+				encoded, err := json.Marshal(raw)
+				if err != nil {
+					return protocol.Message[protocol.TaskDispatchPayload]{}, err
+				}
+				values := map[string]string{}
+				if err := json.Unmarshal(encoded, &values); err != nil {
+					return protocol.Message[protocol.TaskDispatchPayload]{}, err
+				}
+				parameters = &values
+			}
 			payload.StorageValidation.Selection = &protocol.SnapshotStorageSelection{
-				Namespace: stringPayload(selection, "namespace"), PVC: stringPayload(selection, "pvc"), SnapshotClass: stringPayload(selection, "snapshotClass"),
+				TemporaryParameters: parameters, Namespace: stringPayload(selection, "namespace"), PVC: stringPayload(selection, "pvc"), SnapshotClass: stringPayload(selection, "snapshotClass"),
 			}
 		}
 	case "cache-cleanup":

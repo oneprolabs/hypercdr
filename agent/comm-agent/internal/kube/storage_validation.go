@@ -25,6 +25,7 @@ type StorageValidationStage struct {
 }
 
 type StorageValidationResult struct {
+	TemporaryFingerprint  string                   `json:"temporaryFingerprint,omitempty"`
 	SourceOnly            bool                     `json:"sourceOnly,omitempty"`
 	StorageClass          string                   `json:"storageClass"`
 	TemporaryStorageClass string                   `json:"temporaryStorageClass"`
@@ -148,6 +149,14 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		policy, _, _ := unstructured.NestedString(snapshot.Object, "deletionPolicy")
 		if policy != "Delete" {
 			return fmt.Errorf("test requires a Delete snapshot class to avoid retaining test storage")
+		}
+		if selection != nil && selection.TemporaryParameters != nil {
+			temporary, err = r.prepareSnapshotTemporaryStorage(ctx, class, *selection.TemporaryParameters)
+			if err != nil {
+				return err
+			}
+			result.TemporaryStorageClass = temporary.Name
+			result.TemporaryFingerprint = temporaryStorageFingerprint(temporary)
 		}
 		result.SnapshotClass = snapshot.GetName()
 		if selection != nil {
@@ -282,6 +291,18 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		return
 	}
 	if !stage("verify-restored-data", func() error { return probe("restored", "verify") }) {
+		return
+	}
+	if result.TemporaryFingerprint != "" && !stage("verify-restored-volume-driver", func() error {
+		driver, err := r.boundSnapshotDriver(ctx, namespace, "restored", result.TemporaryStorageClass)
+		if err != nil {
+			return err
+		}
+		if driver != result.Driver {
+			return fmt.Errorf("restored test volume uses CSI driver %s, expected %s", driver, result.Driver)
+		}
+		return nil
+	}) {
 		return
 	}
 	result.Status = "passed"

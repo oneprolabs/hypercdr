@@ -130,7 +130,7 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 		}
 		if optimizer, ok := e.applier.(interface {
 			ConfigureBackupVolumes(context.Context, string, []string) error
-		}); ok {
+		}); ok && manifest.SnapshotStorage == nil {
 			optimizationCtx, optimizationCancel := context.WithTimeout(preflightCtx, 15*time.Second)
 			optimizationErr := optimizer.ConfigureBackupVolumes(optimizationCtx, manifest.Metadata.Namespace, manifest.Spec.IncludedNamespaces)
 			optimizationCancel()

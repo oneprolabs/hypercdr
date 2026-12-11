@@ -86,6 +86,16 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 						storageClass := storageClasses[storage]
 						if storageClass != nil && storageClass.DeletionTimestamp == nil && (storageClass.ReclaimPolicy == nil || *storageClass.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete) {
 							fields["provisioner"] = storageClass.Provisioner
+							parameters, _ := json.Marshal(storageClass.Parameters)
+							fields["storageClassParameters"] = string(parameters)
+							temporary := map[string]string{}
+							for _, candidate := range storageClasses {
+								if candidate.DeletionTimestamp == nil && candidate.Labels[temporarySnapshotSourceLabel] == string(storageClass.UID) && storageClass.UID != "" {
+									temporary[candidate.Name] = temporaryStorageFingerprint(candidate)
+								}
+							}
+							encodedTemporary, _ := json.Marshal(temporary)
+							fields["temporaryStorageCandidates"] = string(encodedTemporary)
 							for index := range classes {
 								class := &classes[index]
 								policy, _, _ := unstructured.NestedString(class.Object, "deletionPolicy")

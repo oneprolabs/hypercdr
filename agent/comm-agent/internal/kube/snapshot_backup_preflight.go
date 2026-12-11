@@ -33,6 +33,7 @@ func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, name
 	for _, configuration := range configurations {
 		configByStorage[[2]string{configuration.StorageClass, configuration.Driver}] = configuration
 	}
+	temporaryClasses := map[string]string{}
 	usedByDriver := map[string]protocol.SnapshotStorageConfiguration{}
 	var claimSelector string
 	if selector != nil {
@@ -107,6 +108,19 @@ func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, name
 					return nil, fmt.Errorf("storage classes %s and %s select different snapshot classes for CSI driver %s", previous.StorageClass, storage, driver)
 				}
 				usedByDriver[driver] = configuration
+				target := configuration.TemporaryStorageClass
+				if target == "" {
+					target = storage
+				}
+				if previous := temporaryClasses[storage]; previous != "" && previous != target {
+					return nil, fmt.Errorf("storage class %s has multiple temporary volume classes in this Backup", storage)
+				}
+				if configuration.TemporaryFingerprint != "" {
+					if err := a.checkTemporaryStorageFingerprint(ctx, storage, target, configuration.TemporaryFingerprint); err != nil {
+						return nil, err
+					}
+				}
+				temporaryClasses[storage] = target
 				selected = configuration.SnapshotClass
 			}
 			var matches []string
@@ -146,6 +160,11 @@ func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, name
 	}
 	if configurations != nil {
 		annotations[protocol.SnapshotStorageSelectionAnnotation] = "true"
+		encoded, err := json.Marshal(temporaryClasses)
+		if err != nil {
+			return nil, err
+		}
+		annotations[protocol.SnapshotTemporaryStorageAnnotation] = string(encoded)
 	}
 	annotations[protocol.SnapshotInventoryAnnotation] = string(encoded)
 	return annotations, nil
@@ -163,6 +182,21 @@ func (a *DynamicManifestApplier) checkSnapshotStorageFingerprint(ctx context.Con
 	fingerprint, err := snapshotStorageFingerprint(&class, snapshot)
 	if err != nil || class.DeletionTimestamp != nil || fingerprint != configuration.Fingerprint {
 		return fmt.Errorf("snapshot storage for class %s and CSI driver %s changed; check and save it again", configuration.StorageClass, configuration.Driver)
+	}
+	return nil
+}
+
+func (a *DynamicManifestApplier) checkTemporaryStorageFingerprint(ctx context.Context, source, target, fingerprint string) error {
+	storage, err := a.client.Resource(backupStorageClasses).Get(ctx, target, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read dedicated temporary storage class %s for %s: %w", target, source, err)
+	}
+	var class storagev1.StorageClass
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(storage.Object, &class); err != nil {
+		return err
+	}
+	if class.DeletionTimestamp != nil || temporaryStorageFingerprint(&class) != fingerprint {
+		return fmt.Errorf("temporary storage class %s for %s changed; check and save it again", target, source)
 	}
 	return nil
 }

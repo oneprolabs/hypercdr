@@ -25,6 +25,21 @@ func validSnapshotStorageSelection(input clusterStorageValidationRequest) bool {
 	if selection == nil {
 		return true
 	}
+	if selection.TemporaryParameters != nil {
+		if len(*selection.TemporaryParameters) > 128 {
+			return false
+		}
+		n := 0
+		for key, value := range *selection.TemporaryParameters {
+			if key == "" {
+				return false
+			}
+			n += len(key) + len(value)
+		}
+		if n > 32*1024 {
+			return false
+		}
+	}
 	return input.SourceOnly && !input.DiscoverOnly && len(input.StorageClasses) == 1 &&
 		len(selection.Namespace) <= 63 && snapshotStorageName.MatchString(selection.Namespace) &&
 		len(selection.PVC) <= 253 && snapshotStorageName.MatchString(selection.PVC) &&
@@ -119,7 +134,11 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 	}
 	payload := map[string]any{"sourceOnly": input.SourceOnly, "storageClasses": input.StorageClasses, "discoverOnly": input.DiscoverOnly, "requestedBy": requestActor(req)}
 	if selection := input.Selection; selection != nil {
-		payload["selection"] = map[string]any{"namespace": selection.Namespace, "pvc": selection.PVC, "snapshotClass": selection.SnapshotClass}
+		fields := map[string]any{"namespace": selection.Namespace, "pvc": selection.PVC, "snapshotClass": selection.SnapshotClass}
+		if selection.TemporaryParameters != nil {
+			fields["temporaryParameters"] = *selection.TemporaryParameters
+		}
+		payload["selection"] = fields
 	}
 	task, err := r.store.CreateTask(store.TaskInput{TenantID: cluster.TenantID, ClusterID: clusterID, Type: "storage-validation", Status: "queued", CommandID: store.NewPublicID(), Payload: payload})
 	if errors.Is(err, store.ErrStorageValidationBusy) {

@@ -30414,3 +30414,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-snapshot-storage-actions label { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
 .hbdr-snapshot-storage-actions select { min-width: 0; max-width: 100%; }
 .hbdr-snapshot-storage > button { justify-self: start; }
+
+.hbdr-snapshot-storage-parameters { display: grid; gap: 5px; margin-block: 8px; }
+.hbdr-snapshot-storage-parameters textarea { min-width: 0; width: 100%; font-family: 'IBM Plex Mono', monospace; }

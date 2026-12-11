@@ -13,12 +13,14 @@ import (
 )
 
 type snapshotStorageProof struct {
-	StorageClass  string    `json:"storageClass"`
-	Driver        string    `json:"driver"`
-	SnapshotClass string    `json:"snapshotClass"`
-	Fingerprint   string    `json:"fingerprint"`
-	Status        string    `json:"status"`
-	CompletedAt   time.Time `json:"completedAt"`
+	TemporaryStorageClass string    `json:"temporaryStorageClass"`
+	TemporaryFingerprint  string    `json:"temporaryFingerprint"`
+	StorageClass          string    `json:"storageClass"`
+	Driver                string    `json:"driver"`
+	SnapshotClass         string    `json:"snapshotClass"`
+	Fingerprint           string    `json:"fingerprint"`
+	Status                string    `json:"status"`
+	CompletedAt           time.Time `json:"completedAt"`
 }
 
 func storageProof(task store.Task) (snapshotStorageProof, bool) {
@@ -39,6 +41,10 @@ func storageProof(task store.Task) (snapshotStorageProof, bool) {
 	}
 	result := results[0]
 	requested := stringPayload(selection, "snapshotClass")
+	_, customTemporary := selection["temporaryParameters"]
+	if customTemporary && (result.TemporaryStorageClass == "" || result.TemporaryStorageClass == result.StorageClass || result.TemporaryFingerprint == "") {
+		return snapshotStorageProof{}, false
+	}
 	return result, result.Status == "passed" && !result.CompletedAt.IsZero() &&
 		result.StorageClass == storageClasses[0] && result.Driver != "" && result.SnapshotClass != "" &&
 		(requested == "" || requested == result.SnapshotClass) && result.Fingerprint != ""
@@ -103,6 +109,12 @@ func (r *Router) currentSnapshotVolumes(ctx context.Context, clusterID string, n
 
 func snapshotStorageMatches(proof snapshotStorageProof, volume protocol.NamedCapabilityInventory) bool {
 	var candidates map[string]string
+	if proof.TemporaryFingerprint != "" {
+		var temporary map[string]string
+		if json.Unmarshal([]byte(volume.Fields["temporaryStorageCandidates"]), &temporary) != nil || temporary[proof.TemporaryStorageClass] != proof.TemporaryFingerprint {
+			return false
+		}
+	}
 	return proof.StorageClass == volume.Fields["storageClass"] && proof.Driver == volume.Driver &&
 		json.Unmarshal([]byte(volume.Fields["snapshotStorageCandidates"]), &candidates) == nil &&
 		proof.Fingerprint != "" && candidates[proof.SnapshotClass] == proof.Fingerprint
@@ -189,6 +201,7 @@ func (r *Router) validateProtectionSnapshotStorage(ctx context.Context, input st
 func validateSnapshotStorageScope(volumes []protocol.NamedCapabilityInventory, saved map[[2]string]snapshotStorageProof) error {
 	var pending []string
 	used := map[string]snapshotStorageProof{}
+	temporary := map[string]string{}
 	for _, volume := range volumes {
 		class := volume.Fields["storageClass"]
 		proof := saved[[2]string{class, volume.Driver}]
@@ -199,6 +212,11 @@ func validateSnapshotStorageScope(volumes []protocol.NamedCapabilityInventory, s
 		if previous, ok := used[volume.Driver]; ok && previous.SnapshotClass != proof.SnapshotClass {
 			return fmt.Errorf("storage classes %s and %s select different snapshot classes for CSI driver %s", previous.StorageClass, proof.StorageClass, volume.Driver)
 		}
+		target := firstNonEmptyString(proof.TemporaryStorageClass, class)
+		if previous := temporary[class]; previous != "" && previous != target {
+			return fmt.Errorf("storage class %s selects different backup temporary StorageClasses", class)
+		}
+		temporary[class] = target
 		used[volume.Driver] = proof
 	}
 	if len(pending) > 0 {
@@ -218,7 +236,7 @@ func (r *Router) snapshotStorageForBackup(task store.Task) ([]protocol.SnapshotS
 	}
 	configurations := make([]protocol.SnapshotStorageConfiguration, 0, len(saved))
 	for _, proof := range saved {
-		configurations = append(configurations, protocol.SnapshotStorageConfiguration{StorageClass: proof.StorageClass, Driver: proof.Driver, SnapshotClass: proof.SnapshotClass, Fingerprint: proof.Fingerprint})
+		configurations = append(configurations, protocol.SnapshotStorageConfiguration{StorageClass: proof.StorageClass, Driver: proof.Driver, SnapshotClass: proof.SnapshotClass, Fingerprint: proof.Fingerprint, TemporaryStorageClass: proof.TemporaryStorageClass, TemporaryFingerprint: proof.TemporaryFingerprint})
 	}
 	sort.Slice(configurations, func(i, j int) bool {
 		if configurations[i].StorageClass == configurations[j].StorageClass {

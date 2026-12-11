@@ -4,6 +4,8 @@ export type SnapshotStorageResult = {
   storageClass: string;
   driver?: string;
   snapshotClass: string;
+  temporaryStorageClass?: string;
+  temporaryFingerprint?: string;
   fingerprint?: string;
   status: string;
   completedAt: string;
@@ -26,7 +28,7 @@ export type SnapshotStorageTask = {
 };
 
 type Volume = { namespace: string; name: string; reason?: string; provisioner?: string };
-type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string> };
+type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string>; temporary: Record<string, string>; parameters: string };
 
 export const storageValidationTerminal = new Set(['succeeded', 'failed', 'canceled', 'cancelled']);
 
@@ -52,7 +54,9 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const driver = volume.driver || '';
     const key = JSON.stringify([storageClass, driver]);
     const candidates = snapshotCandidates(volume.fields?.snapshotStorageCandidates);
-    const group = groups.get(key) || { key, storageClass, driver, candidates, volumes: [] };
+    const temporary = snapshotCandidates(volume.fields?.temporaryStorageCandidates);
+    const group = groups.get(key) || { key, storageClass, driver, candidates, temporary, parameters: volume.fields?.storageClassParameters || '{}', volumes: [] };
+    group.temporary = Object.fromEntries(Object.entries(group.temporary).filter(([name, value]) => Object.hasOwn(temporary, name) && temporary[name] === value));
     group.candidates = Object.fromEntries(Object.entries(group.candidates).filter(([name, value]) => Object.hasOwn(candidates, name) && candidates[name] === value));
     group.volumes.push({ namespace: check.namespace, name: volume.name, reason: volume.fields?.snapshotStorageReason || volume.fields?.reason, provisioner: volume.fields?.provisioner });
     groups.set(key, group);
@@ -69,7 +73,8 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const saved = matching.filter(task => task.payload?.snapshotStorageSavedAt).sort((a, b) => Date.parse(b.payload!.snapshotStorageSavedAt!) - Date.parse(a.payload!.snapshotStorageSavedAt!))[0];
     const savedResult = saved?.payload?.storageValidation?.results?.[0];
     const result = latest?.payload?.storageValidation?.results?.[0];
-    const matches = (proof?: SnapshotStorageResult) => !!proof?.fingerprint && Object.hasOwn(group.candidates, proof.snapshotClass) && group.candidates[proof.snapshotClass] === proof.fingerprint;
+    const matches = (proof?: SnapshotStorageResult) => !!proof?.fingerprint && Object.hasOwn(group.candidates, proof.snapshotClass) && group.candidates[proof.snapshotClass] === proof.fingerprint
+      && (!proof.temporaryFingerprint || (!!proof.temporaryStorageClass && group.temporary[proof.temporaryStorageClass] === proof.temporaryFingerprint));
     return {
       ...group, latest, savedResult, result,
       ready: saved?.status === 'succeeded' && savedResult?.status === 'passed' && matches(savedResult),

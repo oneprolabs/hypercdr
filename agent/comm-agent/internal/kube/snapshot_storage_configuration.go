@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -17,9 +20,10 @@ import (
 var snapshotValidationClasses = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}
 
 type SnapshotStorageSelection struct {
-	Namespace     string `json:"namespace"`
-	PVC           string `json:"pvc"`
-	SnapshotClass string `json:"snapshotClass"`
+	TemporaryParameters *map[string]string `json:"temporaryParameters,omitempty"`
+	Namespace           string             `json:"namespace"`
+	PVC                 string             `json:"pvc"`
+	SnapshotClass       string             `json:"snapshotClass"`
 }
 
 func (r *KubernetesClusterReader) boundSnapshotDriver(ctx context.Context, namespace, name, storageClass string) (string, error) {
@@ -59,4 +63,45 @@ func snapshotStorageFingerprint(class *storagev1.StorageClass, snapshot *unstruc
 	}
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:]), nil
+}
+
+const temporarySnapshotSourceLabel = "hypercdr.io/snapshot-temp-source"
+
+func temporaryStorageFingerprint(class *storagev1.StorageClass) string {
+	parameters := class.Parameters
+	if len(parameters) == 0 {
+		parameters = nil
+	}
+	raw, _ := json.Marshal([]any{class.UID, class.Provisioner, parameters, class.ReclaimPolicy, class.VolumeBindingMode, class.MountOptions, class.AllowedTopologies, class.AllowVolumeExpansion})
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorage(ctx context.Context, source *storagev1.StorageClass, parameters map[string]string) (*storagev1.StorageClass, error) {
+	if source.UID == "" {
+		return nil, fmt.Errorf("source storage class identity is missing")
+	}
+	candidate := source.DeepCopy()
+	policy := corev1.PersistentVolumeReclaimDelete
+	candidate.ReclaimPolicy = &policy
+	candidate.Parameters = parameters
+	key := temporaryStorageFingerprint(candidate)
+	candidate.ObjectMeta = metav1.ObjectMeta{Name: "hcdr-snapshot-temp-" + key[:24], Labels: map[string]string{temporarySnapshotSourceLabel: string(source.UID)}}
+	classes := r.clientset.StorageV1().StorageClasses()
+	class, err := classes.Create(ctx, candidate, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		class, err = classes.Get(ctx, candidate.Name, metav1.GetOptions{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if class.DeletionTimestamp != nil || class.Labels[temporarySnapshotSourceLabel] != string(source.UID) {
+		return nil, fmt.Errorf("temporary storage class %s has a different owner", candidate.Name)
+	}
+	expected := candidate.DeepCopy()
+	expected.UID = class.UID
+	if temporaryStorageFingerprint(class) != temporaryStorageFingerprint(expected) ||
+		!reflect.DeepEqual(class.AllowVolumeExpansion, expected.AllowVolumeExpansion) {
+		return nil, fmt.Errorf("temporary storage class %s does not match the requested configuration", candidate.Name)
+	}
+	return class, nil
 }

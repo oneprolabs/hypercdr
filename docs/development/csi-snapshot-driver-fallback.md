@@ -80,7 +80,7 @@ inventory, explicit validation request and backup configuration. Plans created
 with this check require an Agent that supports the new configuration. Backup
 dispatch carries the enabled tuples and the Agent verifies current PVC/PV and
 class fingerprints again. The Backup annotations carry the selected class per
-driver and an explicit mode marker. Managed Velero `v1.18.2-hcdr.13` checks
+driver and an explicit mode marker. Managed Velero `v1.18.2-hcdr.14` checks
 the bound PV driver and rejects conflicting PVC annotations for those backups.
 Existing snapshot plans without this requirement and file-level plans retain
 their previous paths. Drill from a published restore point uses the existing
@@ -89,3 +89,20 @@ target storage mapping and recovery evidence.
 The probe covers snapshot creation and restored data integrity. Object-storage
 upload, cross-cluster recovery, and the managed Velero rollout are separate
 verification steps.
+
+### Dedicated backup temporary StorageClass
+
+In source snapshot checks, **Copy to a dedicated StorageClass** starts with
+the business class parameters. Edit them before starting the probe. The Agent
+creates or reuses a dedicated class with Delete reclaim policy and without
+the business class's default annotation. The test source PVC still uses the
+business class. The restored test PVC uses the dedicated class. Saving enables
+the pair, including the dedicated class UID and configuration fingerprint.
+A deleted or changed dedicated class invalidates the corresponding proof.
+
+Configured backups place the verified class mapping on the Backup and it is
+carried into DataUpload. Without a dedicated class, the mapping explicitly
+uses the business class. This takes precedence over the node-agent legacy
+backupPVC mapping for configured backups. Legacy backups still use their
+existing mapping. The dedicated class is retained for reuse across checks and
+backups. Probe PVCs and snapshots are cleaned up independently.

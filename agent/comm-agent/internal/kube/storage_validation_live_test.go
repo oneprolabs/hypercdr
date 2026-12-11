@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -40,7 +42,44 @@ func TestLiveIsolatedStorageValidation(t *testing.T) {
 		t.Fatal("explicit probe-capable test Agent image required")
 	}
 	var result StorageValidationResult
-	if os.Getenv("HYPERCDR_STORAGE_TEST_SOURCE_ONLY") == "1" {
+	if parameters := os.Getenv("HYPERCDR_STORAGE_TEST_TEMPORARY_PARAMETERS"); parameters != "" {
+		var values map[string]string
+		if err := json.Unmarshal([]byte(parameters), &values); err != nil || values == nil {
+			t.Fatalf("invalid temporary parameters: %v", err)
+		}
+		classes := reader.clientset.StorageV1().StorageClasses()
+		before, err := classes.List(ctx, metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result = reader.ValidateSnapshotStorage(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image, SnapshotStorageSelection{
+			Namespace: os.Getenv("HYPERCDR_STORAGE_TEST_SOURCE_NAMESPACE"), PVC: os.Getenv("HYPERCDR_STORAGE_TEST_SOURCE_PVC"),
+			SnapshotClass: os.Getenv("HYPERCDR_STORAGE_TEST_SNAPSHOT_CLASS"), TemporaryParameters: &values,
+		}, nil)
+		name := result.TemporaryStorageClass
+		if result.TemporaryFingerprint != "" && strings.HasPrefix(name, "hcdr-snapshot-temp-") {
+			reused := false
+			for _, previous := range before.Items {
+				reused = reused || previous.Name == name
+			}
+			if !reused {
+				t.Cleanup(func() {
+					cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					item, err := classes.Get(cleanup, name, metav1.GetOptions{})
+					if err == nil && temporaryStorageFingerprint(item) == result.TemporaryFingerprint {
+						err = classes.Delete(cleanup, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &item.UID}})
+					}
+					if err != nil {
+						t.Errorf("cleanup dedicated test StorageClass: %v", err)
+					}
+				})
+			}
+		}
+		if result.Status == "passed" && (name == class || result.TemporaryFingerprint == "") {
+			t.Fatal("dedicated class was not used")
+		}
+	} else if os.Getenv("HYPERCDR_STORAGE_TEST_SOURCE_ONLY") == "1" {
 		result = reader.ValidateSourceStorageClass(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image)
 	} else {
 		result = reader.ValidateStorageClass(ctx, "hypercdr-agent", class, time.Now().UTC().Format(time.RFC3339Nano), image)

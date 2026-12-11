@@ -4,7 +4,8 @@ import type { SnapshotStorageResult } from './snapshot-storage-model';
 
 export const storageValidationStageLabels: Record<string, string> = {
   prerequisites: 'Check configuration', 'create-isolated-namespace': 'Create test workspace',
-  'provision-source': 'Create test volume', 'verify-test-volume-driver': 'Verify test volume CSI driver', 'write-test-data': 'Write test data',
+  'provision-source': 'Create test volume', 'verify-test-volume-driver': 'Verify test volume CSI driver',
+  'verify-restored-volume-driver': 'Verify restored volume CSI driver', 'write-test-data': 'Write test data',
   'create-snapshot': 'Create CSI snapshot', 'restore-temporary-volume': 'Create volume from snapshot',
   'verify-restored-data': 'Verify restored data', cleanup: 'Clean up test resources',
 };

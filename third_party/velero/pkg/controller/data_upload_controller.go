@@ -924,12 +924,18 @@ func (r *DataUploadReconciler) setupExposeParam(du *velerov2alpha1api.DataUpload
 	log := r.logger.WithField("dataupload", du.Name)
 
 	if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI {
-		backupPVCConfig, err := r.currentBackupPVCConfig(du.Namespace)
-		if err != nil {
-			return nil, err
+		var backupPVCConfig map[string]velerotypes.BackupPVC
+		if selected := du.Annotations["hypercdr.io/temporary-storage-class"]; selected != "" {
+			backupPVCConfig = map[string]velerotypes.BackupPVC{du.Spec.CSISnapshot.StorageClass: {StorageClass: selected}}
+		} else {
+			var err error
+			backupPVCConfig, err = r.currentBackupPVCConfig(du.Namespace)
+			if err != nil {
+				return nil, err
+			}
 		}
 		pvc := &corev1api.PersistentVolumeClaim{}
-		err = r.client.Get(context.Background(), types.NamespacedName{
+		err := r.client.Get(context.Background(), types.NamespacedName{
 			Namespace: du.Spec.SourceNamespace,
 			Name:      du.Spec.SourcePVC,
 		}, pvc)

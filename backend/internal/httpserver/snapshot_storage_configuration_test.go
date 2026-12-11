@@ -75,3 +75,27 @@ func TestSnapshotSelectionCapabilityBelongsToCurrentConnection(t *testing.T) {
 		t.Fatal("reconnected old Agent inherited selection capability")
 	}
 }
+
+func TestSnapshotStorageProofTracksDedicatedClass(t *testing.T) {
+	proof := snapshotStorageProof{StorageClass: "longhorn", Driver: "driver.longhorn.io", SnapshotClass: "snapshot",
+		Fingerprint: "source", TemporaryStorageClass: "temporary", TemporaryFingerprint: "temporary-uid-and-spec"}
+	volume := protocol.NamedCapabilityInventory{Driver: proof.Driver, Fields: map[string]string{
+		"storageClass": proof.StorageClass, "snapshotStorageCandidates": `{"snapshot":"source"}`,
+		"temporaryStorageCandidates": `{"temporary":"temporary-uid-and-spec"}`,
+	}}
+	if !snapshotStorageMatches(proof, volume) {
+		t.Fatal("valid dedicated configuration was rejected")
+	}
+	volume.Fields["temporaryStorageCandidates"] = `{"temporary":"replacement"}`
+	if snapshotStorageMatches(proof, volume) {
+		t.Fatal("a replaced dedicated StorageClass was accepted")
+	}
+	delete(volume.Fields, "temporaryStorageCandidates")
+	if snapshotStorageMatches(proof, volume) {
+		t.Fatal("a removed dedicated StorageClass was accepted")
+	}
+	proof.TemporaryStorageClass, proof.TemporaryFingerprint = "longhorn", ""
+	if !snapshotStorageMatches(proof, volume) {
+		t.Fatal("business StorageClass fallback was rejected")
+	}
+}

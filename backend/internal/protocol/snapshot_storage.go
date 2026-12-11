@@ -4,6 +4,8 @@ import "slices"
 
 const SnapshotStorageInventoryScope = "snapshot-storage"
 
+const SnapshotTemporaryStorageAnnotation = "hypercdr.io/snapshot-temporary-storage-v1"
+
 const SnapshotStorageSelectionAnnotation = "hypercdr.io/snapshot-storage-selection-v1"
 
 // IncludesSnapshotPVCs reflects the resource type selection used by Velero.

@@ -2175,3 +2175,33 @@ func TestGetOrCreateVolumeHelper(t *testing.T) {
 	// The pvcPodCache should be the same instance
 	require.Same(t, cache1, action.pvcPodCache, "Expected same pvcPodCache instance on repeated calls")
 }
+
+func TestCreateDataUploadCarriesValidatedTemporaryStorage(t *testing.T) {
+	for _, sample := range []struct {
+		label, mapping, want string
+		invalid              bool
+	}{
+		{label: "dedicated", mapping: `{"business":"temp"}`, want: "temp"},
+		{label: "business", mapping: `{"business":"business"}`, want: "business"},
+		{label: "historical backup"},
+		{label: "missing mapping", mapping: `{}`, invalid: true},
+	} {
+		t.Run(sample.label, func(t *testing.T) {
+			backup := &velerov1api.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: "velero", Name: "backup"}}
+			if sample.mapping != "" {
+				backup.Annotations = map[string]string{"hypercdr.io/snapshot-temporary-storage-v1": sample.mapping}
+			}
+			class := "business"
+			claim := &corev1api.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "data"}, Spec: corev1api.PersistentVolumeClaimSpec{StorageClassName: &class}}
+			client := velerotest.NewFakeControllerRuntimeClient(t)
+			upload, err := createDataUpload(context.Background(), backup, client, &snapshotv1api.VolumeSnapshot{}, claim, "operation", &snapshotv1api.VolumeSnapshotContent{})
+			if sample.invalid {
+				require.ErrorContains(t, err, "no validated temporary storage mapping")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, sample.want, upload.Annotations["hypercdr.io/temporary-storage-class"])
+			require.Equal(t, "business", upload.Spec.CSISnapshot.StorageClass)
+		})
+	}
+}

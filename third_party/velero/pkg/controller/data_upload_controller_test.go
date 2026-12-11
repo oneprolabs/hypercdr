@@ -1420,12 +1420,14 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 	baseDataUpload := dataUploadBuilder().Result()
 	baseDataUpload.Spec.SourceNamespace = "app-ns"
 	baseDataUpload.Spec.SourcePVC = "test-pvc"
+	baseDataUpload.Spec.CSISnapshot.StorageClass = "business"
 	baseDataUpload.Namespace = velerov1api.DefaultNamespace
 	baseDataUpload.Spec.OperationTimeout = metav1.Duration{Duration: time.Minute * 10}
 
 	type args struct {
-		customLabels      map[string]string
-		customAnnotations map[string]string
+		customLabels          map[string]string
+		customAnnotations     map[string]string
+		temporaryStorageClass string
 	}
 	type want struct {
 		labels      map[string]string
@@ -1437,6 +1439,16 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 		args args
 		want want
 	}{
+		{
+			name: "dedicated temporary class overrides legacy mapping",
+			args: args{temporaryStorageClass: "dedicated"},
+			want: want{labels: map[string]string{velerov1api.DataUploadLabel: baseDataUpload.Name}, annotations: map[string]string{}},
+		},
+		{
+			name: "explicit business class overrides legacy mapping",
+			args: args{temporaryStorageClass: "business"},
+			want: want{labels: map[string]string{velerov1api.DataUploadLabel: baseDataUpload.Name}, annotations: map[string]string{}},
+		},
 		{
 			name: "label has customize values",
 			args: args{
@@ -1506,7 +1518,7 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 				datapath.NewManager(1),
 				nil, // dataPathMgr
 				nil, // exposer (unused in setupExposeParam)
-				map[string]velerotypes.BackupPVC{},
+				map[string]velerotypes.BackupPVC{"business": {StorageClass: "legacy-clone"}},
 				podRes,
 				testclocks.NewFakeClock(time.Now()),
 				"test-node",
@@ -1519,7 +1531,11 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 			)
 
 			// Act
-			got, err := r.setupExposeParam(baseDataUpload)
+			upload := baseDataUpload.DeepCopy()
+			if tt.args.temporaryStorageClass != "" {
+				upload.Annotations = map[string]string{"hypercdr.io/temporary-storage-class": tt.args.temporaryStorageClass}
+			}
+			got, err := r.setupExposeParam(upload)
 
 			// Assert no error
 			require.NoError(t, err)
@@ -1532,6 +1548,12 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 			// Labels and Annotations
 			assert.Equal(t, tt.want.labels, csiParam.HostingPodLabels)
 			assert.Equal(t, tt.want.annotations, csiParam.HostingPodAnnotations)
+			selected := tt.args.temporaryStorageClass
+			if selected == "" {
+				selected = "legacy-clone"
+			}
+			assert.Equal(t, selected, csiParam.BackupPVCConfig["business"].StorageClass)
+			assert.Equal(t, "business", csiParam.StorageClass)
 		})
 	}
 }

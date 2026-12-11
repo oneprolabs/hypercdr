@@ -18,6 +18,7 @@ package csi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
@@ -613,6 +614,17 @@ func createDataUpload(
 	vsc *snapshotv1api.VolumeSnapshotContent,
 ) (*velerov2alpha1.DataUpload, error) {
 	dataUpload := newDataUpload(backup, vs, pvc, operationID, vsc)
+	if raw, configured := backup.Annotations["hypercdr.io/snapshot-temporary-storage-v1"]; configured {
+		var mappings map[string]string
+		if err := json.Unmarshal([]byte(raw), &mappings); err != nil {
+			return nil, errors.Wrap(err, "invalid temporary storage mapping")
+		}
+		selected := mappings[dataUpload.Spec.CSISnapshot.StorageClass]
+		if selected == "" {
+			return nil, errors.Errorf("Backup %s has no validated temporary storage mapping for %s", backup.Name, dataUpload.Spec.CSISnapshot.StorageClass)
+		}
+		dataUpload.Annotations = map[string]string{"hypercdr.io/temporary-storage-class": selected}
+	}
 
 	err := crClient.Create(ctx, dataUpload)
 	if err != nil {
