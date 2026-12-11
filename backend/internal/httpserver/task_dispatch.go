@@ -18,7 +18,7 @@ func (r *Router) waitForTaskSucceeded(ctx context.Context, taskID string, timeou
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		task, ok, err := r.findTask(taskID)
+		task, ok, err := r.store.GetTask(taskID)
 		if err != nil {
 			return err
 		}
@@ -177,14 +177,19 @@ func (r *Router) resumeQueuedStoragePreflight(task store.Task) bool {
 		repositoryID, sourceClusterID = plan.StorageRepoID, plan.SourceClusterID
 	case "restore", "drill", "takeover":
 		pointID := taskPayloadString(task.Payload, "restorePointId")
-		if pointID == "" {
-			return false
+		if pointID != "" {
+			point, found, err := r.store.GetRestorePoint(pointID)
+			if err != nil || !found || point.TenantID != task.TenantID {
+				return true
+			}
+			repositoryID, sourceClusterID = point.StorageRepoID, point.SourceClusterID
 		}
-		point, found, err := r.store.GetRestorePoint(pointID)
-		if err != nil || !found || point.TenantID != task.TenantID {
-			return true
-		}
-		repositoryID, sourceClusterID = point.StorageRepoID, point.SourceClusterID
+		// Use the same ownership check even if the repository becomes ready
+		// between the periodic scan and completion of the original preflight.
+		r.startWorker(func() {
+			r.dispatchRecoveryTaskAfterStorageSync(task, taskPayloadString(task.Payload, "storageRepo"), repositoryID, sourceClusterID)
+		})
+		return true
 	default:
 		return false
 	}
@@ -196,11 +201,7 @@ func (r *Router) resumeQueuedStoragePreflight(task store.Task) bool {
 		return false
 	}
 	r.startWorker(func() {
-		if task.Type == "backup" {
-			r.dispatchBackupTaskAfterStorageSync(task, name, repositoryID, sourceClusterID)
-		} else {
-			r.dispatchRecoveryTaskAfterStorageSync(task, name, repositoryID, sourceClusterID)
-		}
+		r.dispatchBackupTaskAfterStorageSync(task, name, repositoryID, sourceClusterID)
 	})
 	return true
 }
@@ -502,6 +503,9 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("velero upgrade image is required")
 		}
 	case "restore", "drill", "takeover":
+		if task.Type == "drill" {
+			payload.Deadline = time.Time{}
+		}
 		sourceNamespace := stringPayload(task.Payload, "sourceNamespace")
 		sourceNamespaces := stringSlicePayload(task.Payload, "sourceNamespaces")
 		if len(sourceNamespaces) == 0 && sourceNamespace != "" {

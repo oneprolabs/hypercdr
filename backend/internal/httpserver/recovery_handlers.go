@@ -542,6 +542,21 @@ func (r *Router) dispatchRecoveryTaskAfterStorageSync(task store.Task, storageNa
 	if r.backgroundContext().Err() != nil {
 		return
 	}
+	// Periodic dispatch and reconnect can both see this task queued while its
+	// storage preflight is running. Only one worker may own that attempt.
+	if _, busy := r.recoveryDispatching.LoadOrStore(task.ID, struct{}{}); busy {
+		return
+	}
+	defer r.recoveryDispatching.Delete(task.ID)
+	current, found, err := r.store.GetTask(task.ID)
+	if err != nil {
+		r.logger.Error("read recovery task before dispatch", "task_id", task.ID, "error", err)
+		return
+	}
+	if !found || current.Status != "queued" || !current.CompletedAt.IsZero() {
+		return
+	}
+	task = current
 	if storageRepoID == "" {
 		r.dispatchRecoveryTask(task)
 		return

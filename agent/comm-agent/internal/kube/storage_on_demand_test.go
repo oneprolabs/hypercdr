@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestOnDemandStoragePreparationRequiresFreshAcknowledgement(t *testing.T) {
-	for _, failure := range []string{"", "validate", "sync", "timeout"} {
+	for _, failure := range []string{"", "validate", "sync", "timeout", "lock-timeout"} {
 		t.Run(failure, func(t *testing.T) {
 			image := "velero:test-on-demand-cache-v1"
 			location := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "velero.io/v1", "kind": "BackupStorageLocation", "metadata": map[string]any{"name": "store", "namespace": "agent"}}}
@@ -46,6 +47,11 @@ func TestOnDemandStoragePreparationRequiresFreshAcknowledgement(t *testing.T) {
 				return true, current, nil
 			})
 			runtimeManager := NewDynamicManifestApplierWithClient(cli)
+			if failure == "lock-timeout" {
+				lock := make(chan struct{}, 1)
+				lock <- struct{}{}
+				runtimeManager.storageRequests.Store("agent/store", lock)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
 			err := runtimeManager.PrepareObjectStorage(ctx, "agent", "store", "selected-backup")
@@ -54,6 +60,15 @@ func TestOnDemandStoragePreparationRequiresFreshAcknowledgement(t *testing.T) {
 			}
 			if failure != "" && err == nil {
 				t.Fatal("failed or unacknowledged preflight was accepted")
+			}
+			if failure == "lock-timeout" {
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "storage preparation lock") {
+					t.Fatalf("expected a lock-specific deadline error, got %v", err)
+				}
+				return
+			}
+			if failure == "timeout" && (!errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "Velero storage validation")) {
+				t.Fatalf("expected a validation-specific deadline error, got %v", err)
 			}
 			if failure == "validate" && strings.Contains(strings.Join(operations, ","), "sync") {
 				t.Fatal("sync started after validation failed")

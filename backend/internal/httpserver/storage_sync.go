@@ -582,7 +582,9 @@ func (r *Router) ensureStorageSynced(ctx context.Context, clusterID string, stor
 	if warning != "" {
 		return task, errors.New(warning)
 	}
-	if err := r.waitForTaskSucceeded(ctx, task.ID, 2*time.Minute); err != nil {
+	// The agent gives on-demand storage preparation two minutes after applying
+	// its manifests. Leave time for submission and its terminal status report.
+	if err := r.waitForTaskSucceeded(ctx, task.ID, 3*time.Minute); err != nil {
 		return task, err
 	}
 	return task, nil

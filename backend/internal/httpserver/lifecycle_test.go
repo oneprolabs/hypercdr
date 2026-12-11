@@ -59,7 +59,19 @@ func TestShutdownCancelsStoragePreflightWithoutFailingPersistedTask(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			task, err := repo.CreateTask(store.TaskInput{ClusterID: plan.SourceClusterID, AppID: plan.AppID, ProtectionPlanID: plan.ID, Type: taskType, Status: "queued", CommandID: store.NewPublicID()})
+			var payload map[string]any
+			if taskType == "restore" {
+				backup, err := repo.CreateTask(store.TaskInput{ClusterID: source.ID, AppID: app.ID, ProtectionPlanID: plan.ID, Type: "backup", Status: "succeeded"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				point, err := repo.CreateRestorePoint(store.RestorePointInput{SourceClusterID: source.ID, ProtectionPlanID: plan.ID, AppID: app.ID, BackupTaskID: backup.ID, StorageRepoID: storage.ID, VeleroBackupName: "shutdown-backup", Status: "available", SourceNamespace: "demo"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload = map[string]any{"restorePointId": point.ID, "storageRepo": storage.Name}
+			}
+			task, err := repo.CreateTask(store.TaskInput{ClusterID: plan.SourceClusterID, AppID: plan.AppID, ProtectionPlanID: plan.ID, Type: taskType, Status: "queued", CommandID: store.NewPublicID(), Payload: payload})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,6 +110,22 @@ func TestShutdownCancelsStoragePreflightWithoutFailingPersistedTask(t *testing.T
 			if dispatch.Payload.Type != "storage-sync" {
 				t.Fatalf("wrong preflight %s", dispatch.Payload.Type)
 			}
+			if taskType == "restore" {
+				duplicateReturned := make(chan struct{})
+				h.router.startWorker(func() {
+					defer close(duplicateReturned)
+					h.router.dispatchRecoveryTaskAfterStorageSync(task, storage.Name, storage.ID, plan.SourceClusterID)
+				})
+				select {
+				case <-duplicateReturned:
+				case <-time.After(time.Second):
+					t.Fatal("duplicate recovery preflight did not return while the original was pending")
+				}
+				for i := 0; i < 4; i++ {
+					h.router.redispatchPendingSyncTasks(source.ID, conn)
+					h.router.redispatchPendingTasks(source.ID, conn)
+				}
+			}
 			if err := h.Close(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -108,6 +136,22 @@ func TestShutdownCancelsStoragePreflightWithoutFailingPersistedTask(t *testing.T
 			if persisted.Status != "queued" || persisted.ErrorCode == "STORAGE_SYNC_FAILED" {
 				t.Fatalf("shutdown incorrectly failed task: %#v", persisted)
 			}
+			if taskType == "restore" {
+				tasks, err := repo.ListTasks(source.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				storageTasks := 0
+				for _, candidate := range tasks {
+					if candidate.Type == "storage-sync" {
+						storageTasks++
+					}
+				}
+				if storageTasks != 1 {
+					t.Fatalf("restore preflight created %d storage tasks, want 1", storageTasks)
+				}
+			}
+
 			if taskType == "backup" {
 				next := NewRouter(config.Config{}, slog.Default(), repo).(*managedRouter)
 				nextCtx, nextCancel := context.WithTimeout(context.Background(), 3*time.Second)

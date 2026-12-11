@@ -83,7 +83,7 @@ func (e KubernetesStorageExecutor) SubmitStorage(ctx context.Context, manifests 
 			return err
 		}
 		if _, err := e.applier.ApplyManifest(ctx, unstructured); err != nil {
-			return err
+			return fmt.Errorf("apply backup storage credentials: %w", err)
 		}
 	}
 	unstructured, err := kube.ManifestFromStruct(manifests.BackupStorageLocation)
@@ -91,12 +91,13 @@ func (e KubernetesStorageExecutor) SubmitStorage(ctx context.Context, manifests 
 		return err
 	}
 	_, err = e.applier.ApplyManifest(ctx, unstructured)
-	if err == nil {
-		if preparer, ok := e.applier.(kube.ObjectStoragePreparer); ok {
-			return preparer.PrepareObjectStorage(ctx, manifests.BackupStorageLocation.Metadata.Namespace, manifests.BackupStorageLocation.Metadata.Name, "")
-		}
+	if err != nil {
+		return fmt.Errorf("apply Velero BackupStorageLocation: %w", err)
 	}
-	return err
+	if preparer, ok := e.applier.(kube.ObjectStoragePreparer); ok {
+		return preparer.PrepareObjectStorage(ctx, manifests.BackupStorageLocation.Metadata.Namespace, manifests.BackupStorageLocation.Metadata.Name, "")
+	}
+	return nil
 }
 
 type UnsupportedStorageExecutor struct {

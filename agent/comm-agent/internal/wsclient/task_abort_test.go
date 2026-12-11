@@ -230,3 +230,92 @@ func TestAbortDrillCleanupOrderedAndRetryable(t *testing.T) {
 		})
 	}
 }
+
+type abortDrillReader struct {
+	started chan struct{}
+}
+
+func (r abortDrillReader) GetManifestStatus(ctx context.Context, _ kube.AppliedObject) (kube.ManifestStatus, error) {
+	close(r.started)
+	<-ctx.Done()
+	return kube.ManifestStatus{}, ctx.Err()
+}
+
+func (r abortDrillReader) GetNamespaceReadiness(ctx context.Context, _ string, _ kube.ReadinessExpectations) (kube.NamespaceReadiness, error) {
+	close(r.started)
+	<-ctx.Done()
+	return kube.NamespaceReadiness{}, ctx.Err()
+}
+
+func TestAbortDrillDuringRestoreAndReadiness(t *testing.T) {
+	for _, phase := range []string{"restore", "readiness"} {
+		t.Run(phase, func(t *testing.T) {
+			connections := make(chan *websocket.Conn, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil); err == nil {
+					connections <- conn
+				}
+			}))
+			defer server.Close()
+			conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[4:], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			peer := <-connections
+			defer peer.Close()
+			_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+			dir := t.TempDir()
+			ledger, err := newTaskLedger(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outbox, err := newEventOutbox(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := protocol.TaskDispatchPayload{TaskID: "drill-task", CommandID: "command", Type: "drill", Restore: &protocol.RestoreCommand{SourceNamespace: "source", TargetNamespace: "target", VeleroBackupName: "backup"}}
+			if err := ledger.recordTask(task.TaskID, task.CommandID, "", task, taskLedgerObject{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.recordNamespaceOwnership(task.TaskID, protocol.RecoveryNamespaceOwnership{Namespace: "target", UID: "owned-uid", TaskID: task.TaskID, Type: "drill", Created: true}); err != nil {
+				t.Fatal(err)
+			}
+			reader := abortDrillReader{started: make(chan struct{})}
+			applier := &abortDrillApplier{}
+			client := &Client{conn: conn, logger: slog.Default(), ledger: ledger, outbox: outbox, applier: applier, statusReader: reader, readiness: reader, restoreExec: executor.NewRestoreExecutor(executor.Config{AgentNamespace: "agent"})}
+			object := kube.AppliedObject{Kind: "Restore", Namespace: "agent", Name: "drill-restore"}
+			go client.runAbortableTask(task, func() {
+				if phase == "readiness" {
+					client.pollRestoredNamespaceReady(task, object, nil, "target", "restored")
+				} else {
+					client.pollVeleroStatusWithSuccess(task, object, nil, restoreStatusResult, func(map[string]any, string) {})
+				}
+			})
+			select {
+			case <-reader.started:
+			case <-time.After(time.Second):
+				t.Fatal("drill did not start polling")
+			}
+			client.executeTaskAbort(protocol.TaskDispatchPayload{TaskID: "abort", Type: "task-abort", TaskAbort: &task})
+			if got := applier.steps; len(got) != 3 || got[0] != "cancel" || got[1] != "restore" || got[2] != "namespace" {
+				t.Fatalf("unexpected cleanup steps: %v", got)
+			}
+			for {
+				var message protocol.Message[map[string]any]
+				if err := peer.ReadJSON(&message); err != nil {
+					t.Fatal(err)
+				}
+				switch message.Type {
+				case protocol.MessageAgentTaskFailed:
+					t.Fatalf("unexpected failure: %+v", message.Payload)
+				case protocol.MessageAgentTaskCompleted:
+					if message.Payload["taskId"] != "abort" {
+						t.Fatalf("unexpected completion: %+v", message.Payload)
+					}
+					return
+				}
+			}
+		})
+	}
+}

@@ -18,6 +18,9 @@ func TestRecoveryDispatchPreservesSelectionMappingsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !dispatch.Payload.Deadline.IsZero() {
+		t.Fatalf("drill carries an overall deadline: %v", dispatch.Payload.Deadline)
+	}
 	command := dispatch.Payload.Restore
 	if command == nil {
 		t.Fatal("restore command is nil")

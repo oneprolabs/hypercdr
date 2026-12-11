@@ -1739,7 +1739,15 @@ func (c *Client) executeRestoreTask(task protocol.TaskDispatchPayload) {
 			return c.sendTaskProgress(task, map[string]any{"namespaceOwnership": c.ledger.recoveryNamespaceOwnership(task.TaskID)}, 0, "Target namespace ownership recorded")
 		}
 	}
-	if err := c.restoreExec.SubmitRestore(c.taskContext(task), manifest); err != nil {
+	submitCtx := c.taskContext(task)
+	if task.Type == "drill" {
+		// Submission includes bounded backup discovery and namespace replacement.
+		// Bound the API work without imposing a deadline on the running restore.
+		var cancelSubmit context.CancelFunc
+		submitCtx, cancelSubmit = context.WithTimeout(submitCtx, 10*time.Minute)
+		defer cancelSubmit()
+	}
+	if err := c.restoreExec.SubmitRestore(submitCtx, manifest); err != nil {
 		_ = c.sendTaskFailed(task, restoreSubmitErrorCode(err), err.Error())
 		return
 	}
@@ -2519,29 +2527,29 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 	const veleroStalledAfter = 5 * time.Minute
 	const restoreReconcileConflictGrace = 10 * time.Minute
 	interval := veleroPollInterval(object)
-	deadline := task.Deadline
-	if deadline.IsZero() {
-		deadline = time.Now().UTC().Add(30 * time.Minute)
-	}
+	deadline := taskExecutionDeadline(task)
 	started := time.Now().UTC()
 	progress := 0
 	samples := make([]volumeProgressSample, 0, 12)
 	var statusReadErrorSince time.Time
 	var restoreReconcileConflictSince time.Time
 	lastVolumeProgressAt := started
-	var lastVolumeBytes int64
+	var lastVolumeBytes, lastCompletedVolumes int64
+	var drillVolumeEvidence bool
 	for {
 		if c.taskContext(task).Err() != nil {
 			return
 		}
-		status, err := c.statusReader.GetManifestStatus(c.taskContext(task), object)
+		readContext, cancelRead := context.WithTimeout(c.taskContext(task), 20*time.Second)
+		status, err := c.statusReader.GetManifestStatus(readContext, object)
+		cancelRead()
 		if err != nil {
 			now := time.Now().UTC()
-			if isTransientKubernetesReadError(err) && now.Before(deadline) {
+			if isTransientKubernetesReadError(err) && (deadline.IsZero() || now.Before(deadline)) {
 				if statusReadErrorSince.IsZero() {
 					statusReadErrorSince = now
 				}
-				if shouldRetryVeleroStatusRead(err, now, statusReadErrorSince, deadline) {
+				if (deadline.IsZero() && now.Sub(statusReadErrorSince) < 2*time.Minute) || shouldRetryVeleroStatusRead(err, now, statusReadErrorSince, deadline) {
 					if c.logger != nil {
 						c.logger.Warn("temporary Kubernetes API error while reading Velero status; retrying", "kind", object.Kind, "name", object.Name, "error", err)
 					}
@@ -2560,7 +2568,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 			if restoreReconcileConflictSince.IsZero() {
 				restoreReconcileConflictSince = time.Now().UTC()
 			}
-			if time.Since(restoreReconcileConflictSince) < restoreReconcileConflictGrace && time.Now().UTC().Before(deadline) {
+			if time.Since(restoreReconcileConflictSince) < restoreReconcileConflictGrace && (deadline.IsZero() || time.Now().UTC().Before(deadline)) {
 				// Velero can publish this Failed phase when an API outage causes a
 				// second reconciliation while the original restore worker is still
 				// active. Treating it as terminal would cancel that valid worker and
@@ -2592,7 +2600,10 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 			"raw":      status.Raw,
 		}
 		volumeReady := !usesVolumeProgress(object)
-		if volumePayload, volumeProgress, volumeMessage, ready := c.buildVolumeProgressPayload(c.taskContext(task), object, &samples); volumePayload != nil {
+		volumeContext, cancelVolume := context.WithTimeout(c.taskContext(task), 20*time.Second)
+		volumePayload, volumeProgress, volumeMessage, ready := c.buildVolumeProgressPayload(volumeContext, object, &samples)
+		cancelVolume()
+		if volumePayload != nil {
 			payload["volumeProgress"] = volumePayload
 			if failedCount := int64FromAny(volumePayload["failedCount"]); object.Kind == "Restore" && (failedCount > 0 || restorePreparationFailed(volumePayload)) {
 				failureCode, failureMessage := restoreVolumeFailureDetails(volumePayload)
@@ -2600,9 +2611,20 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 				return
 			}
 			volumeReady = ready
-			if bytesDone := int64FromAny(volumePayload["bytesDone"]); bytesDone > lastVolumeBytes {
-				lastVolumeBytes = bytesDone
+			bytesDone := int64FromAny(volumePayload["bytesDone"])
+			completedVolumes := int64FromAny(volumePayload["completedCount"])
+			if bytesDone > lastVolumeBytes || completedVolumes > lastCompletedVolumes {
+				lastVolumeBytes = max(lastVolumeBytes, bytesDone)
+				lastCompletedVolumes = max(lastCompletedVolumes, completedVolumes)
 				lastVolumeProgressAt = time.Now().UTC()
+			}
+			if task.Type == "drill" {
+				reliable := volumePayload["allTotalsKnown"] == true && bytesDone > 0 &&
+					completedVolumes < int64FromAny(volumePayload["itemCount"])
+				if !reliable || !drillVolumeEvidence {
+					lastVolumeProgressAt = time.Now().UTC()
+				}
+				drillVolumeEvidence = reliable
 			}
 			if ready && volumeProgress > progress {
 				progress = volumeProgress
@@ -2632,7 +2654,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 			c.failRestoreTask(task, object, code, message, map[string]any{"velero": payload})
 			return
 		}
-		if object.Kind == "Restore" && (status.Phase == "InProgress" || status.Phase == "WaitingForPluginOperations" || status.Phase == "WaitingForPluginOperationsPartiallyFailed") && volumeReady && time.Since(lastVolumeProgressAt) >= veleroStalledAfter {
+		if object.Kind == "Restore" && (status.Phase == "InProgress" || status.Phase == "WaitingForPluginOperations" || status.Phase == "WaitingForPluginOperationsPartiallyFailed") && volumeReady && (task.Type != "drill" || drillVolumeEvidence) && time.Since(lastVolumeProgressAt) >= veleroStalledAfter {
 			if failure, ok := c.restoreDataPathFailure(task, object, started); ok {
 				payload["dataPathFailure"] = map[string]any{
 					"pod": failure.Pod, "node": failure.Node, "logDetail": failure.LogDetail,
@@ -2644,7 +2666,7 @@ func (c *Client) pollVeleroStatusWithSuccess(task protocol.TaskDispatchPayload, 
 			c.failRestoreTask(task, object, "RESTORE_VOLUME_PROGRESS_STALLED", message, map[string]any{"velero": payload})
 			return
 		}
-		if time.Now().UTC().After(deadline) {
+		if !deadline.IsZero() && time.Now().UTC().After(deadline) {
 			c.failRestoreTask(task, object, object.Kind+"_STATUS_TIMEOUT", "timed out waiting for Velero "+object.Kind+" to complete", nil)
 			return
 		}
@@ -2814,10 +2836,13 @@ func (c *Client) restoreDataPathFailure(task protocol.TaskDispatchPayload, objec
 }
 
 func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, object kube.AppliedObject, basePayload map[string]any, namespace string, restoreMessage string) {
-	deadline := task.Deadline
-	if deadline.IsZero() {
-		deadline = time.Now().UTC().Add(30 * time.Minute)
+	deadline := taskExecutionDeadline(task)
+	ctx := c.taskContext(task)
+	c.taskRunMu.Lock()
+	if run := c.taskRuns[task.TaskID]; run != nil {
+		run.readinessOwnsDeadline = true
 	}
+	c.taskRunMu.Unlock()
 	startPayload := cloneVeleroPayload(basePayload)
 	startPayload["readinessStage"] = "started"
 	startedAt := time.Now().UTC()
@@ -2828,6 +2853,23 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 	var lastObservedAt time.Time
 	previousObjects := map[string]kube.ReadinessObject{}
 	missingPVCObservedAt := time.Time{}
+	var schedulingBlockers map[string]time.Time
+	var readErrorSince time.Time
+	lastPayload := startPayload
+	finished := false
+	fail := func(code, message string, payload map[string]any) {
+		finished = true
+		c.failRestoreTask(task, object, code, message, map[string]any{"velero": payload})
+	}
+	defer func() {
+		if !finished && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			message := "Timed out waiting for restored workloads."
+			if lastObserved != nil {
+				message += " " + restoreReadinessProgressMessage(*lastObserved)
+			}
+			fail("RESTORE_READINESS_TIMEOUT", message, lastPayload)
+		}
+	}()
 	if err := c.sendTaskProgress(task, startPayload, 0, "Resource and volume data restoration completed; restored application readiness validation started."); err != nil {
 		c.logger.Warn("failed to send restore readiness start event; continuing readiness checks", "task_id", task.TaskID, "error", err)
 	}
@@ -2840,12 +2882,16 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 		cancelRead()
 		payload := cloneVeleroPayload(basePayload)
 		payload["readinessStartedAt"] = startedAt
-		payload["readinessDeadline"] = deadline
+		if !deadline.IsZero() {
+			payload["readinessDeadline"] = deadline
+		}
 		// Keep the phase monotonic on every readiness poll. Without this marker,
 		// subsequent samples rebuild recoveryStages from the pre-readiness base
 		// payload and regress Waiting for Workloads from running to pending.
 		payload["readinessStage"] = "started"
+		lastPayload = payload
 		if err == nil {
+			readErrorSince = time.Time{}
 			for index := range readiness.Objects {
 				object := &readiness.Objects[index]
 				key := object.Namespace + "/" + object.Kind + "/" + object.Name + "/" + object.UID
@@ -2865,13 +2911,14 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 					missingPVCObservedAt = time.Now()
 				}
 				if readiness.FailureCode != "RESTORE_EXPECTED_PVC_MISSING" || time.Since(missingPVCObservedAt) >= 15*time.Second {
-					c.failRestoreTask(task, object, readiness.FailureCode, readiness.FailureMessage, map[string]any{"velero": payload})
+					fail(readiness.FailureCode, readiness.FailureMessage, payload)
 					return
 				}
 			} else {
 				missingPVCObservedAt = time.Time{}
 			}
 			if readiness.Ready {
+				finished = true
 				payload["readinessStage"] = "succeeded"
 				if task.Restore != nil && task.Restore.RunValidation {
 					payload["applicationValidationStage"] = "succeeded"
@@ -2887,9 +2934,13 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 				}
 				return
 			}
-			if time.Now().UTC().After(deadline) {
-				c.failRestoreTask(task, object, "RESTORE_READINESS_TIMEOUT", "timed out waiting for restored application readiness: "+readiness.Message, map[string]any{"velero": payload})
-				return
+			if task.Type == "drill" {
+				var blocker string
+				schedulingBlockers, blocker = observeDrillSchedulingBlockers(readiness.Objects, schedulingBlockers, time.Now())
+				if blocker != "" {
+					fail("RESTORE_WORKLOAD_UNSCHEDULABLE", blocker, payload)
+					return
+				}
 			}
 			snapshot := readinessSnapshotKey(readiness)
 			changed := snapshot != lastReadiness
@@ -2913,8 +2964,15 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 				payload["readiness"] = lastObserved
 				payload["readinessObservedAt"] = lastObservedAt
 			}
-			if time.Now().UTC().After(deadline) {
-				c.failRestoreTask(task, object, "RESTORE_READINESS_READ_FAILED", err.Error(), map[string]any{"velero": payload})
+			schedulingBlockers = nil
+			if ctx.Err() != nil {
+				return
+			}
+			if readErrorSince.IsZero() {
+				readErrorSince = time.Now()
+			}
+			if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || time.Since(readErrorSince) >= 2*time.Minute {
+				fail("RESTORE_READINESS_READ_FAILED", err.Error(), payload)
 				return
 			}
 			observationKey := fmt.Sprint(payload["readinessObservationError"])
@@ -2927,7 +2985,9 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 				}
 			}
 		}
-		time.Sleep(5 * time.Second)
+		if !c.waitTaskDelay(task, 5*time.Second) {
+			return
+		}
 	}
 }
 

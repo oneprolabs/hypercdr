@@ -462,6 +462,20 @@ export const ERROR_MESSAGE_CATALOG: ErrorMessageDefinition[] = [
     detail: 'Verify that the image exists in the configured registry, the restored image reference includes the correct registry port and project, registry CA trust is installed on every target node, and image pull credentials are available.',
   },
   {
+    code: '140015',
+    aliases: ['RESTORE_WORKLOAD_UNSCHEDULABLE'],
+    title: 'Restored workload cannot be scheduled',
+    description: 'Kubernetes repeatedly reported the same scheduling conflict for a restored Pod.',
+    detail: 'Review the Pod and the scheduler message in Waiting for Workloads. Check target node taints, tolerations, and pod anti-affinity before retrying.',
+  },
+  {
+    code: '140016',
+    aliases: ['RESTORE_READINESS_TIMEOUT', 'RESTORE_READINESS_READ_FAILED'],
+    title: 'Restored workload readiness could not be confirmed',
+    description: 'The restored application did not reach a confirmed ready state.',
+    detail: 'Review the last workload status or Kubernetes API error in Waiting for Workloads before retrying.',
+  },
+  {
     code: '140006',
     aliases: ['RESTORE_VOLUME_DEPENDENCY_MISSING'],
     title: 'Volume restore dependency is missing',

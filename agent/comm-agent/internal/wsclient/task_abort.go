@@ -12,9 +12,10 @@ import (
 )
 
 type abortableTaskRun struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	done                  chan struct{}
+	readinessOwnsDeadline bool
 }
 
 func isAbortableTask(taskType string) bool {
@@ -42,11 +43,14 @@ func (c *Client) runAbortableTask(task protocol.TaskDispatchPayload, execute fun
 		c.taskRunMu.Unlock()
 		return
 	}
-	deadline := task.Deadline
+	var ctx context.Context
+	var cancel context.CancelFunc
+	deadline := taskExecutionDeadline(task)
 	if deadline.IsZero() {
-		deadline = time.Now().Add(30 * time.Minute)
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		ctx, cancel = context.WithDeadline(context.Background(), deadline)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	run := &abortableTaskRun{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	c.taskRuns[task.TaskID] = run
 	c.taskRunMu.Unlock()
@@ -65,9 +69,16 @@ func (c *Client) runAbortableTask(task protocol.TaskDispatchPayload, execute fun
 		go c.reportCleanupActivity(task, ctx)
 	}
 	execute()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && !run.readinessOwnsDeadline {
 		_ = c.sendTaskFailed(task, "TASK_DEADLINE_EXCEEDED", "The task exceeded its execution deadline. Check cluster and storage health before retrying.")
 	}
+}
+
+func taskExecutionDeadline(task protocol.TaskDispatchPayload) time.Time {
+	if !task.Deadline.IsZero() || task.Type == "drill" {
+		return task.Deadline
+	}
+	return time.Now().Add(30 * time.Minute)
 }
 
 func (c *Client) stopTaskRuns() {

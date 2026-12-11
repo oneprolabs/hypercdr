@@ -79,7 +79,7 @@ func (a *DynamicManifestApplier) requestStorageOperation(ctx context.Context, na
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
 	objects := a.client.Resource(resource).Namespace(namespace)
 	if _, err := objects.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		return err
+		return fmt.Errorf("submit %s request: %w", operation, err)
 	}
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		object, err := objects.Get(ctx, name, metav1.GetOptions{})
@@ -106,15 +106,15 @@ func (a *DynamicManifestApplier) PrepareObjectStorage(ctx context.Context, names
 	case lock <- struct{}{}:
 		defer func() { <-lock }()
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for storage preparation lock for %s: %w", name, ctx.Err())
 	}
 	location, err := a.client.Resource(storageLocationResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return err
+		return fmt.Errorf("read backup storage location for %s: %w", name, err)
 	}
 	supported, err := a.supportsOnDemandStorage(ctx, namespace)
 	if err != nil {
-		return err
+		return fmt.Errorf("check Velero on-demand storage support for %s: %w", name, err)
 	}
 	if !supported {
 		if location.GetAnnotations()[storageAccessPolicy] == "on-demand-v1" {
@@ -123,19 +123,19 @@ func (a *DynamicManifestApplier) PrepareObjectStorage(ctx context.Context, names
 		return nil
 	}
 	if err := a.configureOnDemandLocation(ctx, namespace, name); err != nil {
-		return err
+		return fmt.Errorf("configure on-demand storage location for %s: %w", name, err)
 	}
 	if err := a.requestStorageOperation(ctx, namespace, storageLocationResource, name, "validate", nil); err != nil {
-		return err
+		return fmt.Errorf("wait for Velero storage validation for %s: %w", name, err)
 	}
 	if backup != "" {
 		if err := a.requestStorageOperation(ctx, namespace, storageLocationResource, name, "sync", map[string]string{"hypercdr.io/sync-backup": backup}); err != nil {
-			return err
+			return fmt.Errorf("wait for Velero backup metadata sync for %s: %w", name, err)
 		}
 	}
 	repositories, err := a.client.Resource(repositoryResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return err
+		return fmt.Errorf("list Velero backup repositories for %s: %w", name, err)
 	}
 	for _, repo := range repositories.Items {
 		location, _, _ := unstructured.NestedString(repo.Object, "spec", "backupStorageLocation")
@@ -143,7 +143,7 @@ func (a *DynamicManifestApplier) PrepareObjectStorage(ctx context.Context, names
 		if location == name && phase != "Ready" {
 			patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{"hypercdr.io/open-request": time.Now().UTC().Format(time.RFC3339Nano)}}})
 			if _, err := a.client.Resource(repositoryResource).Namespace(namespace).Patch(ctx, repo.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-				return err
+				return fmt.Errorf("request Velero backup repository open for %s: %w", name, err)
 			}
 		}
 	}

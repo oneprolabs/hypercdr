@@ -47,6 +47,7 @@ type Router struct {
 	contentIndexing        map[string]struct{}
 	contentIndexSlots      chan struct{}
 	taskDispatchMu         sync.Mutex
+	recoveryDispatching    sync.Map // task ID to in-process storage preflight and dispatch owner
 	unregisterMu           sync.Mutex
 	unregisterCleaning     map[string]struct{}
 	logCollectMu           sync.Mutex
