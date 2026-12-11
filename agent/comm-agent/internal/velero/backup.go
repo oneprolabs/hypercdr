@@ -10,10 +10,12 @@ import (
 )
 
 type BackupManifest struct {
-	APIVersion string             `json:"apiVersion"`
-	Kind       string             `json:"kind"`
-	Metadata   ManifestMetadata   `json:"metadata"`
-	Spec       BackupManifestSpec `json:"spec"`
+	SnapshotStorage *[]protocol.SnapshotStorageConfiguration `json:"-"`
+	SnapshotPVCs    bool                                     `json:"-"`
+	APIVersion      string                                   `json:"apiVersion"`
+	Kind            string                                   `json:"kind"`
+	Metadata        ManifestMetadata                         `json:"metadata"`
+	Spec            BackupManifestSpec                       `json:"spec"`
 }
 
 type ManifestMetadata struct {
@@ -87,8 +89,10 @@ func BuildBackupManifest(input BackupBuildInput) (BackupManifest, error) {
 		trigger = "manual"
 	}
 	manifest := BackupManifest{
-		APIVersion: "velero.io/v1",
-		Kind:       "Backup",
+		SnapshotStorage: input.Command.SnapshotStorage,
+		SnapshotPVCs:    protocol.IncludesSnapshotPVCs(input.Command.ResourceSelection, input.Command.IncludedResources, input.Command.ExcludedResources),
+		APIVersion:      "velero.io/v1",
+		Kind:            "Backup",
 		Metadata: ManifestMetadata{
 			Name:      name,
 			Namespace: agentNamespace,

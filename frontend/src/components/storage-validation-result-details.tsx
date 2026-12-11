@@ -1,0 +1,20 @@
+import { CheckCircle2, CircleAlert } from 'lucide-react';
+import { formatLocalDateTime } from '../lib/date-time';
+import type { SnapshotStorageResult } from './snapshot-storage-model';
+
+export const storageValidationStageLabels: Record<string, string> = {
+  prerequisites: 'Check configuration', 'create-isolated-namespace': 'Create test workspace',
+  'provision-source': 'Create test volume', 'verify-test-volume-driver': 'Verify test volume CSI driver', 'write-test-data': 'Write test data',
+  'create-snapshot': 'Create CSI snapshot', 'restore-temporary-volume': 'Create volume from snapshot',
+  'verify-restored-data': 'Verify restored data', cleanup: 'Clean up test resources',
+};
+
+export function StorageValidationResultDetails({ result }: { result: Pick<SnapshotStorageResult, 'snapshotClass' | 'completedAt' | 'stages' | 'cleanupError' | 'error'> }) {
+  return <>
+    <dl><div><dt>Snapshot class</dt><dd>{result.snapshotClass || '—'}</dd></div><div><dt>Checked</dt><dd>{formatLocalDateTime(result.completedAt)}</dd></div></dl>
+    {result.error && <p role="alert">{result.error}</p>}
+    {result.cleanupError && <p role="alert">Cleanup failed: {result.cleanupError}</p>}
+    <ul>{result.stages.map(stage => <li key={stage.name}><span>{stage.error ? <CircleAlert size={13} /> : <CheckCircle2 size={13} />}{storageValidationStageLabels[stage.name] || stage.name}</span><span>{(stage.durationMillis / 1000).toFixed(1)}s</span>{stage.error && <small>{stage.error}</small>}</li>)}</ul>
+    <p className="hbdr-sv-secondary">This check verifies snapshot creation and test-data restore. Upload to object storage and recovery on another cluster have separate results.</p>
+  </>;
+}

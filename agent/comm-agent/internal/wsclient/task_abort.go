@@ -203,6 +203,15 @@ func (c *Client) stopTaskObjects(ctx context.Context, task protocol.TaskDispatch
 	if task.Type == "storage-sync" || task.Type == "schedule-sync" {
 		return nil
 	}
+	if task.Type == "storage-validation" {
+		provider, ok := c.collector.(interface {
+			StorageValidationReader() *kube.KubernetesClusterReader
+		})
+		if !ok || provider.StorageValidationReader() == nil {
+			return errors.New("storage validation cleanup is unavailable")
+		}
+		return provider.StorageValidationReader().CleanupStorageValidationRun(ctx, task.TaskID)
+	}
 	if task.ProtectionCleanup != nil || task.RetentionCleanup != nil {
 		stopper, ok := c.applier.(interface {
 			StopBackupDeletionRequests(context.Context, string, []string) error

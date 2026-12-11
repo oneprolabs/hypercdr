@@ -251,6 +251,7 @@ type TaskRepository interface {
 	ClaimQueuedTaskByID(taskID string, taskType string, executorID string) (Task, bool, error)
 	ListTasks(clusterID string) ([]Task, error)
 	ListTasksFiltered(filter TaskFilter) ([]Task, error)
+	EnableSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID string) error
 	ListTaskPage(ctx context.Context, filter TaskFilter, offset int) ([]Task, int, error)
 	GetTask(id string) (Task, bool, error)
 	UpdateTaskStatus(input TaskStatusInput) (Task, bool, error)
@@ -975,10 +976,11 @@ type ProtectionPlanInput struct {
 // Legacy fields above remain only for rolling-agent protocol compatibility;
 // legacy Filter plans are migrated to the scoped model.
 type DataProtectionSettings struct {
-	Mode                string                        `json:"mode"`
-	Group               *protocol.ConsistencyGroup    `json:"group,omitempty"`
-	RiskAcknowledgement string                        `json:"riskAcknowledgement,omitempty"`
-	RiskAcceptance      *DataProtectionRiskAcceptance `json:"riskAcceptance,omitempty"`
+	SnapshotStorageRequired bool                          `json:"snapshotStorageRequired,omitempty"`
+	Mode                    string                        `json:"mode"`
+	Group                   *protocol.ConsistencyGroup    `json:"group,omitempty"`
+	RiskAcknowledgement     string                        `json:"riskAcknowledgement,omitempty"`
+	RiskAcceptance          *DataProtectionRiskAcceptance `json:"riskAcceptance,omitempty"`
 }
 
 type DataProtectionRiskAcceptance struct {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, LoaderCircle, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, Search, ShieldCheck, X } from 'lucide-react';
 import { apiGet, apiDelete, apiPost } from './api/client';
 import type { Props, ProtectWizardStep } from './dr-configuration-modal';
 import { ScopedResourceSelector, resourceSelectionValid, type ScopedResourceDrafts } from './components/scoped-resource-selector';
@@ -12,8 +12,10 @@ import { ClusterRegistrationChoices } from './features/clusters/cluster-registra
 import { ClusterPlatformRegistrationFields } from './features/clusters/cluster-platform-registration-fields';
 import { ClusterCommandRegistrationFields } from './features/clusters/cluster-command-registration-fields';
 import { uploadRegistrationKubeconfig, inspectRegistrationCluster, startRegistrationTask, cancelRegistrationTask } from './features/clusters/cluster-registration-service';
-import { backupExecutionExplanation, fileLevelConsentValid, snapshotPrerequisiteResult, snapshotPrerequisiteSummary, snapshotSetupGuidance } from './features/recovery/data-protection-model';
-import { ScopedStorageValidation } from './components/scoped-storage-validation';
+import { backupExecutionExplanation, fileLevelConsentValid, type SnapshotNamespaceCheck } from './features/recovery/data-protection-model';
+import { ScopedStorageValidation, useSnapshotStorageTasks } from './components/scoped-storage-validation';
+
+import { snapshotScopeIncludesPVCs, snapshotStorageConflicts, snapshotStorageRows } from './components/snapshot-storage-model';
 
 const steps = [
   ['Protection', 'Entire namespace'],
@@ -32,28 +34,38 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
   const scopeDrafts = useRef<ScopedResourceDrafts>({});
   const [noTargetSelected, setNoTargetSelected] = useState(false);
   const [fileLevelRiskAccepted, setFileLevelRiskAccepted] = useState(false);
-  const [snapshotResult, setSnapshotResult] = useState<(ReturnType<typeof snapshotPrerequisiteResult> & { key: string; message?: string }) | null>(null);
+  const [snapshotResult, setSnapshotResult] = useState<{ key: string; checks: SnapshotNamespaceCheck[]; message?: string } | null>(null);
   const [snapshotRetry, setSnapshotRetry] = useState(0);
-  const snapshotRefreshRef = useRef(props.onRequestSnapshotPrerequisites);
-  snapshotRefreshRef.current = props.onRequestSnapshotPrerequisites;
-  const snapshotScopeKey = JSON.stringify([props.snapshotSourceClusterId, [...new Set(props.snapshotNamespaces || props.targetNames)].sort()]);
+  const snapshotMode = props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent';
+  const needsPVCs = snapshotScopeIncludesPVCs(props.protectConfig.resourceSelection, props.targetCount > 1);
+  const storageCheck = useSnapshotStorageTasks(props.snapshotSourceClusterId, props.open && snapshotMode && needsPVCs);
+  const snapshotScopeKey = JSON.stringify([...new Set(props.snapshotNamespaces || props.targetNames)].sort());
   useEffect(() => {
-    if (!props.open) { setSnapshotResult(null); return; }
-    let canceled = false;
+    if (!props.open || !snapshotMode || !needsPVCs) { setSnapshotResult(null); return; }
+    const controller = new AbortController();
+    const clusterId = props.snapshotSourceClusterId;
+    const key = JSON.stringify([clusterId, snapshotScopeKey]);
     setSnapshotResult(null);
     const refresh = async () => {
       try {
-        if (!snapshotRefreshRef.current) throw new Error('CSI detection is unavailable.');
-        const inventory = await snapshotRefreshRef.current();
-        const result = snapshotPrerequisiteResult(inventory, props.snapshotNamespaces || props.targetNames);
-        if (!canceled) setSnapshotResult({ ...result, key: snapshotScopeKey });
+        const namespaces: string[] = JSON.parse(snapshotScopeKey);
+        if (!clusterId || !namespaces.length) throw new Error('Select a source cluster and application first.');
+        const checks = await Promise.all(namespaces.map(async namespace => {
+          try {
+            const { volumes } = await apiGet<Pick<SnapshotNamespaceCheck, 'volumes'>>(`/api/v1/clusters/${encodeURIComponent(clusterId)}/storage-validation?snapshotNamespace=${encodeURIComponent(namespace)}`, controller.signal);
+            return { namespace, status: 'configured', volumes };
+          } catch (error) {
+            return { namespace, status: 'error', volumes: [], error: error instanceof Error ? error.message : 'Unable to read source storage.' };
+          }
+        }));
+        if (!controller.signal.aborted) setSnapshotResult({ key, checks });
       } catch (error) {
-        if (!canceled) setSnapshotResult({ key: snapshotScopeKey, ...snapshotPrerequisiteResult({ capabilities: [] }, props.snapshotNamespaces || props.targetNames), message: error instanceof Error ? error.message : 'Unable to read source storage.' });
+        if (!controller.signal.aborted) setSnapshotResult({ key, checks: [], message: error instanceof Error ? error.message : 'Unable to read source storage.' });
       }
     };
     void refresh();
-    return () => { canceled = true; };
-  }, [props.open, snapshotScopeKey, snapshotRetry]);
+    return () => controller.abort();
+  }, [props.open, props.snapshotSourceClusterId, snapshotMode, needsPVCs, snapshotScopeKey, snapshotRetry]);
   useEffect(() => { if (!props.open) setFileLevelRiskAccepted(false); }, [props.open]);
   useEffect(() => { if (!props.open) setNoTargetSelected(false); }, [props.open]);
   useEffect(() => { if (!props.open) scopeDrafts.current = {}; }, [props.open]);
@@ -163,15 +175,17 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
   const selectedRepo = props.storage.find(repo => repo.id === props.protectConfig.storageId);
   const selectedPolicy = props.policyOptions.find(policy => policy.id === props.protectConfig.policy);
   const scopeValid = props.targetCount > 1 || resourceSelectionValid(props.protectConfig.resourceSelection);
-  const currentSnapshotResult = snapshotResult?.key === snapshotScopeKey ? snapshotResult : null;
-  const snapshotChecks = currentSnapshotResult?.checks || [];
-  const snapshotSummary = snapshotPrerequisiteSummary(snapshotChecks);
-  const snapshotRefreshing = !currentSnapshotResult;
-  const snapshotAvailable = currentSnapshotResult?.status === 'supported';
-  const snapshotUnavailableReason = snapshotRefreshing ? 'Checking CSI snapshot support…' : currentSnapshotResult.status === 'unsupported' ? 'Selected storage does not meet CSI snapshot requirements.' : `CSI detection failed. ${currentSnapshotResult.message || snapshotChecks.find(check => check.error)?.error || 'Complete snapshot inventory could not be verified.'}`;
+  const currentSnapshotResult = snapshotResult?.key === JSON.stringify([props.snapshotSourceClusterId, snapshotScopeKey]) ? snapshotResult : null;
+  const snapshotChecks = needsPVCs ? currentSnapshotResult?.checks || [] : [];
+  const snapshotRows = snapshotStorageRows(snapshotChecks, storageCheck.tasks || []);
+  const snapshotConflict = snapshotStorageConflicts(snapshotRows, !!props.protectConfig.mergeNamespaces);
+  const snapshotLoading = needsPVCs && (!currentSnapshotResult || (!storageCheck.tasks && !storageCheck.error));
+  const snapshotInventoryError = needsPVCs ? currentSnapshotResult?.message || snapshotChecks.find(check => check.error)?.error || '' : '';
+  const snapshotReady = !needsPVCs || (!snapshotLoading && !snapshotInventoryError && !storageCheck.error && !snapshotConflict && snapshotRows.every(row => row.ready));
+  const refreshSnapshotStorage = () => setSnapshotRetry(value => value + 1);
   const groupError = props.protectConfig.dataProtection?.mode !== 'application-consistent' ? ''
     : 'Application stop/freeze coordination is no longer supported. Select CSI snapshots to continue.';
-  const canNext = scopeValid && !groupError && (props.protectConfig.dataProtection?.mode !== 'snapshot-crash-consistent' || snapshotAvailable) && (props.protectConfig.dataProtection?.mode !== 'live-filesystem' || fileLevelRiskAccepted) && fileLevelConsentValid(props.protectConfig.dataProtection, fileLevelRiskAccepted) && (props.step === 1 || props.step === 5
+  const canNext = scopeValid && !groupError && (!snapshotMode || props.step !== 5 || snapshotReady) && (props.protectConfig.dataProtection?.mode !== 'live-filesystem' || fileLevelRiskAccepted) && fileLevelConsentValid(props.protectConfig.dataProtection, fileLevelRiskAccepted) && (props.step === 1 || props.step === 5
     || props.step === 2 && ((!props.protectConfig.targetCluster && noTargetSelected) || Boolean(selectedTarget?.compatible && selectedTarget.connectionStatus === 'online'))
     || props.step === 3 && Boolean(selectedRepo)
     || props.step === 4 && (props.protectConfig.policy === 'manual' || Boolean(selectedPolicy)));
@@ -289,6 +303,11 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
           {props.step === 4 && <section><h3>Protection policy</h3><p>Optionally choose a policy for scheduled backups.</p><div className="hbdr-protect-wizard-policy-tools"><label><Search size={17}/><input value={policyQuery} onChange={event => { setPolicyQuery(event.target.value); setPolicyPage(1); }} placeholder="Search policies" /></label><button type="button" onClick={() => openCreate('policy')}><Plus size={15}/>New policy</button></div><div className="hbdr-protect-wizard-options"><label className={props.protectConfig.policy === 'manual' ? 'is-selected' : ''}><input type="radio" name="protection-policy" checked={props.protectConfig.policy === 'manual'} onChange={() => props.setProtectConfig(prev => ({ ...prev, policy: 'manual' }))}/><span className="hbdr-protect-wizard-card-copy"><strong>No policy</strong><small>Run backups manually. You can assign a policy later.</small></span></label>{pagePolicies.map(policy => <label key={policy.id} className={props.protectConfig.policy === policy.id ? 'is-selected' : ''}><input type="radio" name="protection-policy" checked={props.protectConfig.policy === policy.id} onChange={() => props.setProtectConfig(prev => ({ ...prev, policy: policy.id }))}/><span className="hbdr-protect-wizard-card-copy"><span className="hbdr-protect-wizard-card-heading"><strong>{policy.name}</strong><em>{policy.type}</em></span><small title={`Schedule: ${policy.schedule} · Retention: ${policy.retention} · ${policy.status} · ${policy.bound ? `${policy.bound} applications bound` : 'No applications bound'}`}>Schedule: {policy.schedule} · Retention: {policy.retention} · {policy.status} · {policy.bound ? `${policy.bound} applications bound` : 'No applications bound'}</small></span></label>)}{policies.length === 0 && <p>No policies match the search.</p>}</div><div className="hbdr-protect-wizard-pagination"><span>Showing {policies.length ? (currentPage - 1) * pageSize + 1 : 0}–{Math.min(currentPage * pageSize, policies.length)} of {policies.length}</span><div><button type="button" disabled={currentPage === 1} onClick={() => setPolicyPage(currentPage - 1)} aria-label="Previous policy page"><ChevronLeft size={16}/></button><span>{currentPage} / {pageCount}</span><button type="button" disabled={currentPage === pageCount} onClick={() => setPolicyPage(currentPage + 1)} aria-label="Next policy page"><ChevronRight size={16}/></button></div></div></section>}
           {props.step === 5 && <section><h3>Review protection</h3><p>Check the selections before creating the protection plan.</p><div className="hbdr-protect-review-groups"><section aria-label="Scope settings"><h4><span>1</span>Scope</h4><dl>
             <div><dt>Applications</dt><dd>{props.targetNames.join(', ')}</dd></div>
+            {snapshotMode && !snapshotReady && <div><dt>Snapshot backup check</dt><dd>
+              {snapshotConflict || snapshotInventoryError || storageCheck.error || 'Snapshot storage is not ready.'}
+              {snapshotRows.some(row => !row.ready) && <ul>{snapshotRows.filter(row => !row.ready).map(row => <li key={row.key}>{row.storageClass || 'Unknown storage class'}{row.driver && ` · ${row.driver}`}</li>)}</ul>}
+              <button type="button" onClick={() => props.setStep(1)}>Back to check</button>
+            </dd></div>}
             <div><dt>Backup method</dt><dd>{props.protectConfig.dataProtection?.mode === 'application-consistent' ? 'Application-consistent CSI snapshots' : props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' ? 'CSI snapshot data movement · Crash-consistent' : 'Live file-level · Application consistency not guaranteed'}</dd></div>
             {props.targetCount > 1 && <div><dt>Protection mode</dt><dd>{props.protectConfig.mergeNamespaces ? 'Merge namespaces into one application scope' : 'Independent protection for each namespace'}</dd></div>}
             <div><dt>Resource scope</dt><dd>{props.targetCount > 1 || props.protectConfig.resourceSelection.mode === 'all' ? 'Default' : 'Custom'}
@@ -317,8 +336,8 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
             <div className="hbdr-protect-settings-panel">
             <h4>Backup method</h4>
             <div className="hbdr-protect-wizard-options">
-              <label className={`${props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' ? 'is-selected' : ''} ${!snapshotAvailable ? 'is-unavailable' : ''}`}>
-                <input type="radio" name="backup-method" disabled={!snapshotAvailable} checked={props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent'} onChange={() => { setFileLevelRiskAccepted(false); props.setProtectConfig(previous => ({ ...previous, dataProtection: { mode: 'snapshot-crash-consistent' } })); }} />
+              <label className={`${props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' ? 'is-selected' : ''}`}>
+                <input type="radio" name="backup-method" checked={props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent'} onChange={() => { setFileLevelRiskAccepted(false); props.setProtectConfig(previous => ({ ...previous, dataProtection: { mode: 'snapshot-crash-consistent' } })); }} />
                 <span className="hbdr-protect-wizard-card-copy"><strong>CSI snapshots <span className="hbdr-backup-recommended">Recommended</span></strong><small>Back up stable snapshots with crash consistency. Applications keep running.</small></span>
               </label>
               <label className={props.protectConfig.dataProtection?.mode === 'live-filesystem' ? 'is-selected' : ''}>
@@ -326,30 +345,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
                 <span className="hbdr-protect-wizard-card-copy"><strong>File-level backup</strong><small>Read live files without snapshots. Files may change during backup; restored data consistency is not guaranteed.</small></span>
               </label>
             </div>
-            {props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent' && <ScopedStorageValidation clusterId={props.snapshotSourceClusterId} scope={snapshotChecks.flatMap(check => check.volumes.filter(volume => volume.fields?.storageClass).map(volume => ({ storageClass: volume.fields!.storageClass!, namespace: check.namespace, pvc: volume.name })))} />}
-            {snapshotAvailable && <p role="status">CSI snapshots supported for the selected namespaces.</p>}
-            {!snapshotAvailable && <>
-              {snapshotRefreshing ? <div className="hbdr-protect-backup-status"><span role="status" aria-live="polite" className="hbdr-protect-backup-checking"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" />{snapshotUnavailableReason}</span></div> : <>
-                <p role="status">{snapshotUnavailableReason}</p>
-                <details className="hbdr-csi-volume-details" key={`${snapshotScopeKey}:${snapshotRetry}`}>
-                  <summary><span>{snapshotSummary.namespaces} namespace{snapshotSummary.namespaces === 1 ? '' : 's'} · {snapshotSummary.volumes} {snapshotSummary.unverifiedNamespaces ? 'checked ' : ''}volume{snapshotSummary.volumes === 1 ? '' : 's'}: {snapshotSummary.supported} supported · {snapshotSummary.unsupported} unsupported{snapshotSummary.failed > 0 && ` · ${snapshotSummary.failed} detection failed`}{snapshotSummary.unverifiedNamespaces > 0 && ` · ${snapshotSummary.unverifiedNamespaces} namespace${snapshotSummary.unverifiedNamespaces === 1 ? '' : 's'} not verified`}</span></summary>
-                  <div className="hbdr-csi-volume-groups">
-                    <table><caption className="sr-only">Volume snapshot support across selected namespaces</caption><thead><tr><th scope="col">Namespace</th><th scope="col">PVC</th><th scope="col">Storage / CSI driver</th><th scope="col">CSI status</th><th scope="col">Reason / next step</th></tr></thead><tbody>
-                      {snapshotChecks.flatMap(check => check.volumes.length ? check.volumes.map(volume => <tr key={JSON.stringify([check.namespace, volume.name])}>
-                        <td>{check.namespace}</td><td>{volume.name}</td><td>{volume.fields?.storageClass || '—'}<small>{volume.driver || 'No CSI driver'}</small></td>
-                        <td><span className={`hbdr-csi-volume-state is-${volume.fields?.status === 'configured' ? 'supported' : volume.fields?.status === 'unsupported' ? 'unsupported' : 'failed'}`}>{volume.fields?.status === 'configured' ? 'Supported' : volume.fields?.status === 'unsupported' ? 'Unsupported' : 'Detection failed'}</span></td>
-                        <td>{volume.fields?.status === 'configured' ? 'CSI prerequisites configured.' : <>{volume.fields?.reason || 'Volume support could not be verified.'}<small>{snapshotSetupGuidance(volume)}</small></>}</td>
-                      </tr>) : [<tr key={JSON.stringify([check.namespace, null])}>
-                        <td>{check.namespace}</td><td>—</td><td>—</td>
-                        <td><span className={`hbdr-csi-volume-state is-${check.status === 'configured' ? 'supported' : 'failed'}`}>{check.status === 'configured' ? 'No volumes' : 'Detection failed'}</span></td>
-                        <td>{check.status === 'configured' ? 'No persistent volumes in this namespace.' : check.error || currentSnapshotResult?.message || 'Complete volume inventory is unavailable. Check Agent connectivity and permissions, then recheck.'}</td>
-                      </tr>])}
-                    </tbody></table>
-                  </div>
-                </details>
-                <div className="hbdr-protect-backup-status"><button type="button" onClick={() => setSnapshotRetry(previous => previous + 1)}>Recheck</button><a href="https://kubernetes.io/docs/concepts/storage/volume-snapshots/" target="_blank" rel="noopener noreferrer">How to enable CSI snapshots? (Kubernetes docs)</a></div>
-              </>}
-            </>}
+            {snapshotMode && <ScopedStorageValidation rows={snapshotRows} storage={storageCheck} loading={snapshotLoading} inventoryError={snapshotInventoryError} conflict={snapshotConflict} recheck={refreshSnapshotStorage} onSaved={refreshSnapshotStorage} />}
             {groupError && <p role="alert">{groupError}</p>}
             <section className="hbdr-protect-settings-scope"><h4>Resources to protect</h4>{props.targetCount > 1 && <div className="hbdr-protect-wizard-scope-summary"><div className="hbdr-protect-wizard-summary"><strong>{props.targetSummary}</strong><span>{props.targetNames.join(', ')}</span></div><fieldset className="hbdr-protect-wizard-scope-mode"><legend>Protection mode</legend><label><input type="radio" name="wizard-scope-mode" checked={!props.protectConfig.mergeNamespaces} onChange={() => props.setProtectConfig(prev => ({ ...prev, mergeNamespaces: false }))}/><span><strong>Independent</strong><small>Protect each namespace as its own application scope.</small></span></label><label><input type="radio" name="wizard-scope-mode" checked={Boolean(props.protectConfig.mergeNamespaces)} onChange={() => props.setProtectConfig(prev => ({ ...prev, mergeNamespaces: true, scope: 'all', includeAllResources: true, includedResources: [], excludedResources: [], labelSelector: { matchLabels: {}, matchExpressions: [] }, resourceSelection: { mode: 'all', namespaceScoped: [], clusterScoped: [] } }))}/><span><strong>Merge</strong><small>Protect all selected namespaces together as one scope.</small></span></label></fieldset></div>}{props.targetCount > 1 ? <p>Multi-namespace protection always includes all application resources.</p> : <ScopedResourceSelector purpose="backup" drafts={scopeDrafts} customUnavailableReason={props.targetClusterOptions.find(cluster => cluster.isCurrent)?.clusterType === 'openshift' ? 'OpenShift OADP currently supports the default scope only.' : undefined} value={props.protectConfig.resourceSelection} onChange={resourceSelection => props.setProtectConfig(prev => ({ ...prev, scope: 'all', includeAllResources: resourceSelection.mode === 'all', resourceSelection, includedResources: [], excludedResources: [], labelSelector: { matchLabels: {}, matchExpressions: [] } }))} namespaceResources={props.namespaceResourceOptions || []} customResourcesLoaded={props.customResourcesLoaded} onRequestCustomResources={props.onRequestCustomResources} />}</section>
             </div>

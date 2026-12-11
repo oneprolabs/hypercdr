@@ -102,13 +102,29 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 		if err := runtimeChecker.CheckSnapshotRuntime(preflightCtx, manifest.Metadata.Namespace); err != nil {
 			return err
 		}
-		preflight, ok := e.applier.(interface {
-			PrepareSnapshotBackup(context.Context, []string) (map[string]string, error)
-		})
-		if !ok {
-			return errors.New("snapshot prerequisite checker unavailable; refusing unchecked snapshot capture")
+		var annotations map[string]string
+		var err error
+		if manifest.SnapshotStorage != nil {
+			preflight, ok := e.applier.(interface {
+				CheckConfiguredSnapshotRuntime(context.Context, string) error
+				PrepareConfiguredSnapshotBackup(context.Context, []string, []protocol.SnapshotStorageConfiguration, bool, *protocol.LabelSelector) (map[string]string, error)
+			})
+			if !ok {
+				return errors.New("configured snapshot prerequisite checker unavailable")
+			}
+			if err := preflight.CheckConfiguredSnapshotRuntime(preflightCtx, manifest.Metadata.Namespace); err != nil {
+				return err
+			}
+			annotations, err = preflight.PrepareConfiguredSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces, *manifest.SnapshotStorage, manifest.SnapshotPVCs, manifest.Spec.LabelSelector)
+		} else {
+			preflight, ok := e.applier.(interface {
+				PrepareSnapshotBackup(context.Context, []string) (map[string]string, error)
+			})
+			if !ok {
+				return errors.New("snapshot prerequisite checker unavailable; refusing unchecked snapshot capture")
+			}
+			annotations, err = preflight.PrepareSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces)
 		}
-		annotations, err := preflight.PrepareSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces)
 		if err != nil {
 			return fmt.Errorf("snapshot prerequisites failed: %w", err)
 		}

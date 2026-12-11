@@ -122,7 +122,7 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 		targetID, _ := input.Payload["targetTaskId"].(string)
 		var status string
 		var completed sql.NullTime
-		if err := tx.QueryRow(`select status,completed_at from tasks where id=nullif($1,'')::uuid and tenant_id=$2 and cluster_id=nullif($3,'')::uuid and protection_plan_id is not distinct from nullif($4,'')::uuid and type in ('backup','restore','drill','takeover','protection-cleanup','retention-cleanup','storage-sync','schedule-sync') for update`, targetID, tenantID, input.ClusterID, input.ProtectionPlanID).Scan(&status, &completed); err != nil {
+		if err := tx.QueryRow(`select status,completed_at from tasks where id=nullif($1,'')::uuid and tenant_id=$2 and cluster_id=nullif($3,'')::uuid and protection_plan_id is not distinct from nullif($4,'')::uuid and type in ('backup','restore','drill','takeover','protection-cleanup','retention-cleanup','storage-sync','schedule-sync','storage-validation') for update`, targetID, tenantID, input.ClusterID, input.ProtectionPlanID).Scan(&status, &completed); err != nil {
 			return Task{}, fmt.Errorf("abort target is unavailable: %w", err)
 		}
 		if completed.Valid || !slices.Contains([]string{"queued", "dispatched", "accepted", "running", "syncing", "finalizing", "canceling"}, status) {
@@ -357,6 +357,27 @@ func (s *PostgresStore) ListTasks(clusterID string) ([]Task, error) {
 func (s *PostgresStore) ListTasksFiltered(filter TaskFilter) ([]Task, error) {
 	items, _, err := s.listTasks(context.Background(), filter, nil, 0)
 	return items, err
+}
+
+// EnableSnapshotStorageValidation marks a verified task as reusable. Keeping
+// the marker on the task preserves the original result and all probe stages.
+func (s *PostgresStore) EnableSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID string) error {
+	result, err := s.db.ExecContext(ctx, `
+		update tasks
+		set payload = payload || jsonb_build_object('snapshotStorageSavedAt', coalesce(payload->>'snapshotStorageSavedAt', $4::text))
+		where id=$1 and tenant_id=$2 and cluster_id=$3 and type='storage-validation' and status='succeeded' and completed_at is not null
+	`, taskID, tenantID, clusterID, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (s *PostgresStore) GetTask(id string) (Task, bool, error) {

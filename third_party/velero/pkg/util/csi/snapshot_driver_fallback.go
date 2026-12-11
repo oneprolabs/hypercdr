@@ -14,6 +14,9 @@ import (
 )
 
 func GetVolumeSnapshotClassWithPVFallback(provisioner string, backup *velerov1.Backup, pvc *corev1.PersistentVolumeClaim, log logrus.FieldLogger, client crclient.Client) (*snapshotv1.VolumeSnapshotClass, error) {
+	if backup.Annotations["hypercdr.io/snapshot-storage-selection-v1"] == "true" {
+		return getConfiguredSnapshotClass(backup, pvc, client)
+	}
 	selected, originalErr := GetVolumeSnapshotClass(provisioner, backup, pvc, log, client)
 	if originalErr == nil || !errors.Is(originalErr, ErrNoMatchingSnapshotDriver) {
 		return selected, originalErr
@@ -77,4 +80,36 @@ func selectSnapshotClassForPV(driver, provisioner string, backup *velerov1.Backu
 		}
 	}
 	return nil, errors.Errorf("no VolumeSnapshotClass for actual CSI driver %s", driver)
+}
+
+// A validated backup must use the actual bound driver and the precise class
+// chosen by the Agent. Recheck PVC overrides because they can change after preflight.
+func getConfiguredSnapshotClass(backup *velerov1.Backup, pvc *corev1.PersistentVolumeClaim, client crclient.Client) (*snapshotv1.VolumeSnapshotClass, error) {
+	pv := new(corev1.PersistentVolume)
+	if pvc.Spec.VolumeName == "" {
+		return nil, errors.Errorf("PVC %s/%s has no bound PV for configured snapshot selection", pvc.Namespace, pvc.Name)
+	}
+	if err := client.Get(context.TODO(), crclient.ObjectKey{Name: pvc.Spec.VolumeName}, pv); err != nil {
+		return nil, errors.Wrap(err, "read PV for configured snapshot selection")
+	}
+	owner := pv.Spec.ClaimRef
+	if pv.DeletionTimestamp != nil || pvc.UID == "" || owner == nil || owner.UID != pvc.UID || owner.Namespace != pvc.Namespace || owner.Name != pvc.Name || pv.Spec.CSI == nil || pv.Spec.CSI.Driver == "" {
+		return nil, errors.Errorf("PV %s has no matching CSI binding for PVC %s/%s", pv.Name, pvc.Namespace, pvc.Name)
+	}
+	driver := pv.Spec.CSI.Driver
+	name := backup.Annotations[fmt.Sprintf("%s_%s", velerov1.VolumeSnapshotClassDriverBackupAnnotationPrefix, driver)]
+	if name == "" {
+		return nil, errors.Errorf("Backup %s has no validated snapshot class for CSI driver %s", backup.Name, driver)
+	}
+	if override, ok := pvc.Annotations[velerov1.VolumeSnapshotClassDriverPVCAnnotation]; ok && override != name {
+		return nil, errors.Errorf("PVC %s/%s overrides validated snapshot class %s", pvc.Namespace, pvc.Name, name)
+	}
+	selected := new(snapshotv1.VolumeSnapshotClass)
+	if err := client.Get(context.TODO(), crclient.ObjectKey{Name: name}, selected); err != nil {
+		return nil, errors.Wrap(err, "read validated snapshot class")
+	}
+	if selected.DeletionTimestamp != nil || selected.Driver != driver {
+		return nil, errors.Errorf("validated snapshot class %s no longer matches CSI driver %s", name, driver)
+	}
+	return selected, nil
 }

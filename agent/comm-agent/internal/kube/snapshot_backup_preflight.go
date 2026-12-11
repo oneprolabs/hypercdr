@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"hypercdr-platform/agent/comm-agent/pkg/protocol"
 
@@ -13,8 +15,36 @@ import (
 )
 
 func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, namespaces []string) (map[string]string, error) {
+	return a.prepareSnapshotBackup(ctx, namespaces, nil, true, nil)
+}
+
+func (a *DynamicManifestApplier) PrepareConfiguredSnapshotBackup(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector) (map[string]string, error) {
+	if configurations == nil {
+		configurations = []protocol.SnapshotStorageConfiguration{}
+	}
+	return a.prepareSnapshotBackup(ctx, namespaces, configurations, includePVCs, selector)
+}
+
+func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector) (map[string]string, error) {
 	if len(namespaces) == 0 {
 		return nil, fmt.Errorf("snapshot backup requires explicit namespaces")
+	}
+	configByStorage := map[[2]string]protocol.SnapshotStorageConfiguration{}
+	for _, configuration := range configurations {
+		configByStorage[[2]string{configuration.StorageClass, configuration.Driver}] = configuration
+	}
+	usedByDriver := map[string]protocol.SnapshotStorageConfiguration{}
+	var claimSelector string
+	if selector != nil {
+		kubeSelector := metav1.LabelSelector{MatchLabels: selector.MatchLabels}
+		for _, rule := range selector.MatchExpressions {
+			kubeSelector.MatchExpressions = append(kubeSelector.MatchExpressions, metav1.LabelSelectorRequirement{Key: rule.Key, Operator: metav1.LabelSelectorOperator(rule.Operator), Values: rule.Values})
+		}
+		parsed, err := metav1.LabelSelectorAsSelector(&kubeSelector)
+		if err != nil {
+			return nil, err
+		}
+		claimSelector = parsed.String()
 	}
 	var volumes []SnapshotVolumeRequirement
 	seen := map[string]bool{}
@@ -23,7 +53,10 @@ func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, name
 			return nil, fmt.Errorf("invalid or duplicate snapshot namespace")
 		}
 		seen[namespace] = true
-		claims, err := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if !includePVCs {
+			continue
+		}
+		claims, err := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: claimSelector})
 		if err != nil {
 			return nil, fmt.Errorf("read snapshot PVC inventory: %w", err)
 		}
@@ -59,10 +92,33 @@ func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, name
 				return nil, fmt.Errorf("snapshot PVC %s/%s is not CSI-backed", namespace, claim.GetName())
 			}
 			selected := claim.GetAnnotations()["velero.io/csi-volumesnapshot-class"]
+			var configuration protocol.SnapshotStorageConfiguration
+			if configurations != nil {
+				storage, _, _ := unstructured.NestedString(claim.Object, "spec", "storageClassName")
+				volumeClass, _, _ := unstructured.NestedString(volume.Object, "spec", "storageClassName")
+				configuration = configByStorage[[2]string{storage, driver}]
+				if configuration.SnapshotClass == "" || storage != volumeClass {
+					return nil, fmt.Errorf("PVC %s/%s requires saved snapshot storage for class %s and CSI driver %s", namespace, claim.GetName(), storage, driver)
+				}
+				if _, specified := claim.GetAnnotations()["velero.io/csi-volumesnapshot-class"]; specified && selected != configuration.SnapshotClass {
+					return nil, fmt.Errorf("PVC %s/%s overrides saved snapshot class %s", namespace, claim.GetName(), configuration.SnapshotClass)
+				}
+				if previous, ok := usedByDriver[driver]; ok && previous.SnapshotClass != configuration.SnapshotClass {
+					return nil, fmt.Errorf("storage classes %s and %s select different snapshot classes for CSI driver %s", previous.StorageClass, storage, driver)
+				}
+				usedByDriver[driver] = configuration
+				selected = configuration.SnapshotClass
+			}
 			var matches []string
 			for _, class := range classes.Items {
 				classDriver, _, _ := unstructured.NestedString(class.Object, "driver")
 				if class.GetDeletionTimestamp() == nil && classDriver == driver && (selected == "" || selected == class.GetName()) {
+					if configurations != nil {
+						err := a.checkSnapshotStorageFingerprint(ctx, configuration, &class)
+						if err != nil {
+							return nil, err
+						}
+					}
 					matches = append(matches, class.GetName())
 				}
 			}
@@ -88,6 +144,25 @@ func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, name
 	if err != nil {
 		return nil, err
 	}
+	if configurations != nil {
+		annotations[protocol.SnapshotStorageSelectionAnnotation] = "true"
+	}
 	annotations[protocol.SnapshotInventoryAnnotation] = string(encoded)
 	return annotations, nil
+}
+
+func (a *DynamicManifestApplier) checkSnapshotStorageFingerprint(ctx context.Context, configuration protocol.SnapshotStorageConfiguration, snapshot *unstructured.Unstructured) error {
+	storage, err := a.client.Resource(schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "storageclasses"}).Get(ctx, configuration.StorageClass, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read saved storage class %s: %w", configuration.StorageClass, err)
+	}
+	var class storagev1.StorageClass
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(storage.Object, &class); err != nil {
+		return err
+	}
+	fingerprint, err := snapshotStorageFingerprint(&class, snapshot)
+	if err != nil || class.DeletionTimestamp != nil || fingerprint != configuration.Fingerprint {
+		return fmt.Errorf("snapshot storage for class %s and CSI driver %s changed; check and save it again", configuration.StorageClass, configuration.Driver)
+	}
+	return nil
 }

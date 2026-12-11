@@ -3,6 +3,10 @@ import { CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Loader2, 
 import { apiGet, apiPost } from '../../api/client';
 import { ResourceCreateDrawer } from '../../components/resource-create-drawer';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
+import { StorageValidationResultDetails } from '../../components/storage-validation-result-details';
+import { ScopedStorageValidation, useSnapshotStorageTasks } from '../../components/scoped-storage-validation';
+import { snapshotStorageConflicts, snapshotStorageRows } from '../../components/snapshot-storage-model';
+import type { SnapshotNamespaceCheck } from '../recovery/data-protection-model';
 import { formatLocalDateTime } from '../../lib/date-time';
 
 type StorageClass = { name: string; driver: string; usage: string; namespaces: string[]; businessPVCs: number; systemPVCs: number; prerequisites: string; reason?: string; fingerprint?: string; sourceFingerprint?: string };
@@ -20,16 +24,39 @@ function configurationState(item: StorageClass) {
   return { label: 'Check failed', reason };
 }
 
-const stageLabels: Record<string, string> = {
-  prerequisites: 'Check configuration', 'create-isolated-namespace': 'Create test workspace',
-  'provision-source': 'Create test volume', 'write-test-data': 'Write test data',
-  'create-snapshot': 'Create CSI snapshot', 'restore-temporary-volume': 'Create volume from snapshot',
-  'verify-restored-data': 'Verify restored data', cleanup: 'Clean up test resources',
-};
+type StorageValidationScope = { storageClass: string; namespace: string; pvc: string }[];
 
-export type StorageValidationScope = { storageClass: string; namespace: string; pvc: string }[];
+function SourceSnapshotChecks({ clusterId }: { clusterId: string }) {
+  const [namespace, setNamespace] = useState('');
+  const [checks, setChecks] = useState<SnapshotNamespaceCheck[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const storage = useSnapshotStorageTasks(clusterId, true);
+  const rows = snapshotStorageRows(checks, storage.tasks || []);
+  const refresh = async (selected: string) => {
+    setChecks([]);
+    setLoading(true);
+    setError('');
+    try {
+      const { volumes } = await apiGet<Pick<SnapshotNamespaceCheck, 'volumes'>>(`${storage.path}?snapshotNamespace=${encodeURIComponent(selected)}`);
+      setChecks([{ namespace: selected, volumes, status: 'configured' }]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to read source storage.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  return <div>
+    <div className="hbdr-snapshot-storage-actions">
+      <label>Source namespace <input value={namespace} disabled={loading || storage.busy || !!storage.active} onChange={event => { setNamespace(event.target.value); setChecks([]); setError(''); }} /></label>
+      <button type="button" disabled={!namespace.trim() || loading} onClick={() => { void refresh(namespace.trim()); }}>Check namespace</button>
+    </div>
+    {(checks.length > 0 || loading || error) && <ScopedStorageValidation rows={rows} storage={storage} loading={loading} inventoryError={error} conflict={snapshotStorageConflicts(rows, true)} recheck={() => { void refresh(namespace.trim()); }} onSaved={() => { void refresh(namespace.trim()); }} />}
+  </div>;
+}
 
 export function ClusterStorageValidationDrawer({ clusterId, name, onClose, scope }: { clusterId: string; name: string; onClose: () => void; scope?: StorageValidationScope }) {
+  const [showSource, setShowSource] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [initialized, setInitialized] = useState(false);
@@ -106,7 +133,9 @@ export function ClusterStorageValidationDrawer({ clusterId, name, onClose, scope
     } },
   ];
   const detail = expanded ? results.get(expanded) : undefined;
-  return <ResourceCreateDrawer title={scope ? 'Test CSI snapshot capability' : 'Storage validation'} kind="cluster" className={`hbdr-storage-validation ${scope ? 'is-scoped' : ''}`} onClose={onClose} actions={<><button type="button" onClick={onClose}>Close</button><button type="button" className="is-primary" disabled={busy || !!active || !eligibleSelected.length} onClick={() => { void submit(false); }}><ShieldCheck size={14} />{active && !active.payload?.discoverOnly ? 'Testing…' : `Run test (${eligibleSelected.length})`}</button></>}>
+  return <ResourceCreateDrawer title={scope ? 'Test CSI snapshot capability' : 'Storage validation'} kind="cluster" className={`hbdr-storage-validation ${scope ? 'is-scoped' : ''}`} onClose={onClose} actions={<><button type="button" onClick={onClose}>Close</button>{!showSource && <button type="button" className="is-primary" disabled={busy || !!active || !eligibleSelected.length} onClick={() => { void submit(false); }}><ShieldCheck size={14} />{active && !active.payload?.discoverOnly ? 'Testing…' : `Run test (${eligibleSelected.length})`}</button>}</>}>
+    {!scope && <button type="button" aria-expanded={showSource} onClick={() => setShowSource(value => !value)}>{showSource ? 'Backup storage mapping checks' : 'Source snapshot checks'}</button>}
+    {showSource ? <SourceSnapshotChecks clusterId={clusterId} /> : <>
     <div className="hbdr-sv-intro">{!scope && <strong>{name}</strong>}<p>Test snapshot and restore with isolated 1 GiB volumes. Business data stays unchanged.</p></div>
     <div className="hbdr-sv-toolbar"><span>{classes.length} storage class{classes.length === 1 ? '' : 'es'}<span className="hbdr-sv-toolbar-selection"> · {eligibleSelected.length} selected</span></span><button type="button" className="hbdr-sv-refresh" title="Refresh storage classes and configuration only; no test volumes are created" disabled={busy || !!active || (scope && !scope.length)} onClick={() => { void submit(true); }}><RefreshCw size={13} className={busy || active?.payload?.discoverOnly ? 'animate-spin' : ''} />Refresh</button></div>
     {error && <p role="alert">{error}</p>}
@@ -115,6 +144,7 @@ export function ClusterStorageValidationDrawer({ clusterId, name, onClose, scope
     <HyperTable variant="modal" density="compact" pagination={classes.length > 10} columns={columns} data={classes} getRowId={item => item.name} emptyMessage={scope && !scope.length ? 'No PVC storage classes in the selected namespaces. No volume test is needed.' : 'Refresh storage to load storage classes and configuration.'} />
     <div className="hbdr-sv-footnote">{classes.length > 0 && <span>Updated {formatLocalDateTime(tasks.find(task => task.payload?.storageValidation?.classes?.length)?.createdAt)}</span>}<details className="hbdr-sv-about"><summary>About this test</summary><p>{scope ? 'Tests only storage classes used by the selected namespaces. Snapshot and restore use the same business class, not a dedicated backup class. ' : 'Tests the configured backup storage class mapping. '}Test resources are cleaned up afterwards. Results can be reused for 24 hours if configuration is unchanged. Passing does not guarantee application consistency or fast cloning.</p></details></div>
     {configurationDetail && classes.filter(item => item.name === configurationDetail).map(item => <section className="hbdr-sv-detail" key={item.name}><strong>{item.name} · {configurationState(item).label}</strong><p>{configurationState(item).reason}</p><p className="hbdr-sv-secondary">After fixing the configuration, click Refresh storage. Only classes with ready configuration can be selected for testing.</p>{item.reason && <details><summary>Technical details</summary><p>{item.reason}</p></details>}</section>)}
-    {detail && <section className="hbdr-sv-detail"><div className="hbdr-sv-detail-heading"><strong>{detail.storageClass}</strong><span>{formatLocalDateTime(detail.completedAt)}</span></div><dl><div><dt>Snapshot class</dt><dd>{detail.snapshotClass || '—'}</dd></div><div><dt>Temporary volume class</dt><dd>{detail.temporaryStorageClass || '—'}</dd></div></dl>{detail.error && <p role="alert">{detail.error}</p>}{detail.cleanupError && <p role="alert">Cleanup failed: {detail.cleanupError}</p>}<ul>{detail.stages.map(stage => <li key={stage.name}><span>{stage.error ? <CircleAlert size={13} /> : <CheckCircle2 size={13} />}{stageLabels[stage.name] || stage.name}</span><span>{(stage.durationMillis / 1000).toFixed(1)}s</span>{stage.error && <small>{stage.error}</small>}</li>)}</ul><p className="hbdr-sv-secondary">Verifies snapshot creation, volume restore and test-data integrity. Does not certify application consistency, upload performance or fast cloning.</p></section>}
+    {detail && <section className="hbdr-sv-detail"><strong>{detail.storageClass}</strong><dl><div><dt>Temporary volume class</dt><dd>{detail.temporaryStorageClass || '—'}</dd></div></dl><StorageValidationResultDetails result={detail} /></section>}
+    </>}
   </ResourceCreateDrawer>;
 }

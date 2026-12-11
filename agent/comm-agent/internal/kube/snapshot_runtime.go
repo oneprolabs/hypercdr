@@ -3,6 +3,8 @@ package kube
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +38,25 @@ func enableVeleroCSI(args []string) []string {
 }
 
 func (a *DynamicManifestApplier) CheckSnapshotRuntime(ctx context.Context, namespace string) error {
+	return a.checkSnapshotRuntime(ctx, namespace, false)
+}
+
+func (a *DynamicManifestApplier) CheckConfiguredSnapshotRuntime(ctx context.Context, namespace string) error {
+	return a.checkSnapshotRuntime(ctx, namespace, true)
+}
+
+var configuredSnapshotImageRevision = regexp.MustCompile(`:[^/@:]+-hcdr\.([0-9]+)(?:[-+@]|$)`)
+
+func supportsConfiguredSnapshotImage(image string) bool {
+	version := configuredSnapshotImageRevision.FindStringSubmatch(image)
+	if len(version) != 2 {
+		return false
+	}
+	revision, err := strconv.Atoi(version[1])
+	return err == nil && revision >= 13
+}
+
+func (a *DynamicManifestApplier) checkSnapshotRuntime(ctx context.Context, namespace string, configured bool) error {
 	if namespace == "" || namespace == "*" {
 		return fmt.Errorf("CSI runtime check requires an explicit Agent namespace")
 	}
@@ -52,6 +73,12 @@ func (a *DynamicManifestApplier) CheckSnapshotRuntime(ctx context.Context, names
 			container, ok := value.(map[string]any)
 			if !ok || container["name"] != "velero" {
 				continue
+			}
+			if configured {
+				image, _ := container["image"].(string)
+				if !supportsConfiguredSnapshotImage(image) {
+					continue
+				}
 			}
 			args, _, _ := unstructured.NestedStringSlice(container, "args")
 			for index, arg := range args {
@@ -77,6 +104,9 @@ func (a *DynamicManifestApplier) CheckSnapshotRuntime(ctx context.Context, names
 				}
 			}
 		}
+	}
+	if configured {
+		return fmt.Errorf("configured CSI snapshots require a ready managed Velero hcdr.13 or later with EnableCSI")
 	}
 	return fmt.Errorf("CSI snapshot execution is unavailable: enable --features=EnableCSI on Velero and wait for its rollout to complete; no file-level fallback was used")
 }

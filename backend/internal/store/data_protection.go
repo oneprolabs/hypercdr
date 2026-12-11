@@ -37,6 +37,7 @@ func snapshotTaskDataProtection(tx *sql.Tx, input *TaskInput) error {
 		return err
 	}
 	input.Payload["dataProtectionMode"] = plan.DataProtection.Mode
+	input.Payload["snapshotStorageRequired"] = plan.DataProtection.SnapshotStorageRequired
 	input.Payload["dataProtectionRiskAcknowledgement"] = plan.DataProtection.RiskAcknowledgement
 	input.Payload["dataProtectionRiskAcceptance"] = plan.DataProtection.RiskAcceptance
 	input.Payload["consistencyGroup"] = nil

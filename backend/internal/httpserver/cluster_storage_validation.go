@@ -2,15 +2,33 @@ package httpserver
 
 import (
 	"errors"
+	"regexp"
+
+	"hypercdr-platform/platform/backend/internal/protocol"
 	"net/http"
 
 	"hypercdr-platform/platform/backend/internal/store"
 )
 
 type clusterStorageValidationRequest struct {
-	SourceOnly     bool     `json:"sourceOnly"`
-	StorageClasses []string `json:"storageClasses"`
-	DiscoverOnly   bool     `json:"discoverOnly"`
+	SaveTaskID     string                             `json:"saveTaskId"`
+	Selection      *protocol.SnapshotStorageSelection `json:"selection"`
+	SourceOnly     bool                               `json:"sourceOnly"`
+	StorageClasses []string                           `json:"storageClasses"`
+	DiscoverOnly   bool                               `json:"discoverOnly"`
+}
+
+var snapshotStorageName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
+func validSnapshotStorageSelection(input clusterStorageValidationRequest) bool {
+	selection := input.Selection
+	if selection == nil {
+		return true
+	}
+	return input.SourceOnly && !input.DiscoverOnly && len(input.StorageClasses) == 1 &&
+		len(selection.Namespace) <= 63 && snapshotStorageName.MatchString(selection.Namespace) &&
+		len(selection.PVC) <= 253 && snapshotStorageName.MatchString(selection.PVC) &&
+		len(selection.SnapshotClass) <= 253 && (selection.SnapshotClass == "" || snapshotStorageName.MatchString(selection.SnapshotClass))
 }
 
 type clusterStorageValidationResponse struct {
@@ -39,23 +57,41 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if req.Method == http.MethodGet {
-		tasks, err := r.store.ListTasks(clusterID)
+		if namespace := req.URL.Query().Get("snapshotNamespace"); namespace != "" {
+			if len(namespace) > 63 || !snapshotStorageName.MatchString(namespace) {
+				writeJSON(w, 400, map[string]any{"error": "invalid_namespace"})
+				return
+			}
+			volumes, err := r.currentSnapshotVolumes(req.Context(), cluster.ID, []string{namespace})
+			if err != nil {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_inventory_failed", "message": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"volumes": volumes})
+			return
+		}
+		tasks, err := r.store.ListTasksFiltered(store.TaskFilter{TenantID: cluster.TenantID, ClusterID: clusterID, Types: []string{"storage-validation"}})
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"error": "list_tasks_failed"})
 			return
 		}
-		result := []store.Task{}
-		for _, task := range tasks {
-			if task.Type == "storage-validation" {
-				result = append(result, task)
-			}
+		if tasks == nil {
+			tasks = []store.Task{}
 		}
-		writeJSON(w, 200, map[string]any{"tasks": result})
+		writeJSON(w, 200, clusterStorageValidationResponse{Tasks: tasks})
 		return
 	}
 	var input clusterStorageValidationRequest
-	if err := decodeJSON(req, &input); err != nil || len(input.StorageClasses) > 64 {
+	if err := decodeJSON(req, &input); err != nil || len(input.StorageClasses) > 64 || !validSnapshotStorageSelection(input) {
 		writeJSON(w, 400, map[string]any{"error": "invalid_storage_validation_request"})
+		return
+	}
+	if input.SaveTaskID != "" {
+		if err := r.saveSnapshotStorage(req.Context(), *cluster, input.SaveTaskID); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_save_failed", "message": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "saved"})
 		return
 	}
 	for _, name := range input.StorageClasses {
@@ -77,7 +113,15 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 		writeJSON(w, 409, map[string]any{"error": "Upgrade the communication Agent to test business storage classes independently"})
 		return
 	}
-	task, err := r.store.CreateTask(store.TaskInput{TenantID: cluster.TenantID, ClusterID: clusterID, Type: "storage-validation", Status: "queued", CommandID: store.NewPublicID(), Payload: map[string]any{"sourceOnly": input.SourceOnly, "storageClasses": input.StorageClasses, "discoverOnly": input.DiscoverOnly, "requestedBy": requestActor(req)}})
+	if input.Selection != nil && !r.hub.supportsSnapshotStorageSelection(clusterID, conn) {
+		writeJSON(w, 409, map[string]any{"error": "snapshot_storage_agent_upgrade_required", "message": "Upgrade the communication Agent to select a snapshot class using a bound PVC."})
+		return
+	}
+	payload := map[string]any{"sourceOnly": input.SourceOnly, "storageClasses": input.StorageClasses, "discoverOnly": input.DiscoverOnly, "requestedBy": requestActor(req)}
+	if selection := input.Selection; selection != nil {
+		payload["selection"] = map[string]any{"namespace": selection.Namespace, "pvc": selection.PVC, "snapshotClass": selection.SnapshotClass}
+	}
+	task, err := r.store.CreateTask(store.TaskInput{TenantID: cluster.TenantID, ClusterID: clusterID, Type: "storage-validation", Status: "queued", CommandID: store.NewPublicID(), Payload: payload})
 	if errors.Is(err, store.ErrStorageValidationBusy) {
 		writeJSON(w, 409, map[string]any{"error": "storage_validation_running"})
 		return

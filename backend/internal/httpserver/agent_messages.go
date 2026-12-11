@@ -81,6 +81,13 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 				r.logger.Warn("failed to decode inventory report", "cluster_id", clusterID, "error", err)
 				return
 			}
+			if inventory.Payload.Scope == protocol.SnapshotStorageInventoryScope {
+				status, found := r.getInventoryRequestStatus(clusterID, inventory.Payload.RequestID)
+				if found && status.Scope == inventory.Payload.Scope && status.MessageID == inventory.Payload.AckMessageID {
+					r.completeInventoryRequest(clusterID, inventory.Payload)
+				}
+				continue
+			}
 			if inventory.Payload.Scope == "cache-usage" {
 				writer, supported := r.store.(interface {
 					SaveClusterCacheUsage(string, map[string]any) error

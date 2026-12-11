@@ -2,6 +2,8 @@ package wsclient
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"time"
 
 	"hypercdr-platform/agent/comm-agent/internal/kube"
@@ -35,6 +37,10 @@ func (c *Client) executeStorageValidationTask(task protocol.TaskDispatchPayload)
 	cleanupCancel()
 	if cleanupErr != nil {
 		_ = c.sendTaskFailed(task, "STORAGE_VALIDATION_RECOVERY_CLEANUP_FAILED", cleanupErr.Error())
+		return
+	}
+	if selection := task.StorageValidation.Selection; selection != nil {
+		c.executeSnapshotStorageCheck(ctx, task, reader)
 		return
 	}
 	classes, err := reader.ReadStorageValidationClasses(ctx, c.cfg.Namespace)
@@ -92,4 +98,59 @@ func (c *Client) executeStorageValidationTask(task protocol.TaskDispatchPayload)
 		}
 	}
 	_ = c.sendTaskCompleted(task, payload, "Storage validation finished; review each class result")
+}
+
+func (c *Client) executeSnapshotStorageCheck(ctx context.Context, task protocol.TaskDispatchPayload, reader *kube.KubernetesClusterReader) {
+	command := task.StorageValidation
+	if !command.SourceOnly || command.DiscoverOnly || len(command.StorageClasses) != 1 {
+		_ = c.sendTaskFailed(task, "SNAPSHOT_STORAGE_SELECTION_INVALID", "A source PVC and one storage class are required for a snapshot check")
+		return
+	}
+	const kind = "StorageValidation"
+	result := reader.ValidateSnapshotStorage(ctx, c.cfg.Namespace, command.StorageClasses[0], task.TaskID, c.cfg.AgentImage, kube.SnapshotStorageSelection(*command.Selection), func(stage string, stages []kube.StorageValidationStage) {
+		payload := map[string]any{"kind": kind, "currentStage": stage, "stages": stages}
+		_ = c.sendTaskProgress(task, payload, 0, "Snapshot storage check: "+stage)
+	})
+	payload := map[string]any{"kind": kind, "results": []kube.StorageValidationResult{result}}
+	if ctx.Err() != nil {
+		_ = c.sendTaskFailedWithDetails(task, "STORAGE_VALIDATION_TIMEOUT", ctx.Err().Error(), payload)
+		return
+	}
+	_ = c.sendTaskCompleted(task, payload, "Snapshot storage check finished")
+}
+
+func (c *Client) handleSnapshotStorageInventory(request protocol.Message[protocol.InventoryRequestPayload]) {
+	provider, ok := c.collector.(interface {
+		StorageValidationReader() *kube.KubernetesClusterReader
+	})
+	var reader *kube.KubernetesClusterReader
+	if ok {
+		reader = provider.StorageValidationReader()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var volumes []kube.NamedCapability
+	var err error
+	if reader == nil {
+		err = fmt.Errorf("snapshot storage inventory unavailable")
+	} else {
+		volumes, err = reader.ReadSnapshotVolumePrerequisites(ctx, request.Payload.Namespace)
+	}
+	if err != nil {
+		_ = c.sendMessageError(request.MessageID, protocol.MessagePlatformInventoryRequest, request.Payload.RequestID, "", "", "SNAPSHOT_STORAGE_INVENTORY_FAILED", err.Error(), true)
+		return
+	}
+	namespace := request.Payload.Namespace
+	capabilities := []protocol.NamedCapabilityInventory{{
+		Type: "CSISnapshotNamespaceInventory", Name: namespace,
+		Fields: map[string]string{"namespace": namespace, "complete": "true", "volumeCount": strconv.Itoa(len(volumes))},
+	}}
+	for _, volume := range volumes {
+		capabilities = append(capabilities, protocol.NamedCapabilityInventory{Type: volume.Type, Name: volume.Name, Driver: volume.Driver, Fields: volume.Fields})
+	}
+	report := protocol.InventoryReportPayload{
+		AckMessageID: request.MessageID, AckType: protocol.MessagePlatformInventoryRequest, RequestID: request.Payload.RequestID,
+		Scope: request.Payload.Scope, Namespace: namespace, CollectedAt: time.Now().UTC(), Capabilities: capabilities,
+	}
+	_ = c.writeJSON(protocol.NewMessage(protocol.MessageKindResponse, protocol.MessageAgentInventoryReport, c.cfg.ClusterID, c.cfg.AgentID, report))
 }

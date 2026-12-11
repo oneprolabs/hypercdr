@@ -2,10 +2,13 @@ package kube
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,6 +32,15 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 		classErr = err
 		if err == nil {
 			classes = list.Items
+		}
+	}
+	storageClasses := map[string]*storagev1.StorageClass{}
+	if len(claims.Items) > 0 && len(classes) > 0 {
+		if list, err := r.clientset.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
+			for index := range list.Items {
+				class := &list.Items[index]
+				storageClasses[class.Name] = class
+			}
 		}
 	}
 	items := make([]NamedCapability, 0, len(claims.Items))
@@ -61,14 +73,36 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 					fields["status"], fields["reason"] = "error", "Cannot read snapshot classes; check API availability and Agent permissions"
 				default:
 					var matches []string
-					selected := claim.Annotations["velero.io/csi-volumesnapshot-class"]
+					selected, explicit := claim.Annotations["velero.io/csi-volumesnapshot-class"]
 					for _, class := range classes {
 						driver, _, _ := unstructured.NestedString(class.Object, "driver")
-						if class.GetDeletionTimestamp() == nil && driver == item.Driver && (selected == "" || selected == class.GetName()) {
+						if class.GetDeletionTimestamp() == nil && driver == item.Driver && (!explicit || selected == class.GetName()) {
 							matches = append(matches, class.GetName())
 						}
 					}
 					sort.Strings(matches)
+					candidates := map[string]string{}
+					if storage := fields["storageClass"]; storage != "" && volume.Spec.StorageClassName == storage {
+						storageClass := storageClasses[storage]
+						if storageClass != nil && storageClass.DeletionTimestamp == nil && (storageClass.ReclaimPolicy == nil || *storageClass.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete) {
+							fields["provisioner"] = storageClass.Provisioner
+							for index := range classes {
+								class := &classes[index]
+								policy, _, _ := unstructured.NestedString(class.Object, "deletionPolicy")
+								if policy != "Delete" || !slices.Contains(matches, class.GetName()) {
+									continue
+								}
+								if fingerprint, err := snapshotStorageFingerprint(storageClass, class); err == nil {
+									candidates[class.GetName()] = fingerprint
+								}
+							}
+						}
+					}
+					if len(matches) > 0 && len(candidates) == 0 {
+						fields["snapshotStorageReason"] = "Use a driver-matching snapshot class with Delete policy and a storage class with Delete reclaim policy."
+					}
+					encoded, _ := json.Marshal(candidates)
+					fields["snapshotStorageCandidates"] = string(encoded)
 					switch len(matches) {
 					case 0:
 						fields["reasonCode"] = "snapshot-class-missing"

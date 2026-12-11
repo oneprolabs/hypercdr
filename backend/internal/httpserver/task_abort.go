@@ -11,7 +11,7 @@ import (
 
 func supportsTaskAbort(taskType string) bool {
 	switch taskType {
-	case "backup", "restore", "drill", "takeover", "protection-cleanup", "retention-cleanup", "storage-sync", "schedule-sync":
+	case "backup", "restore", "drill", "takeover", "protection-cleanup", "retention-cleanup", "storage-sync", "schedule-sync", "storage-validation":
 		return true
 	}
 	return false

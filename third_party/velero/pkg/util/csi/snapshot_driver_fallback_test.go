@@ -88,3 +88,26 @@ type snapshotListForbiddenClient struct {
 func (client *snapshotListForbiddenClient) List(context.Context, crclient.ObjectList, ...crclient.ListOption) error {
 	return apierrors.NewForbidden(schema.GroupResource{Group: "snapshot.storage.k8s.io", Resource: "volumesnapshotclasses"}, "", nil)
 }
+
+func TestConfiguredSnapshotSelectionUsesTheBoundDriverWithoutFallback(t *testing.T) {
+	const driver = "disk.csi.everest.io"
+	const provisioner = "everest-csi-provisioner"
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "data", UID: "claim"}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "disk"}}
+	pv := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "disk"}, Spec: corev1.PersistentVolumeSpec{
+		ClaimRef:               &corev1.ObjectReference{Namespace: "app", Name: "data", UID: pvc.UID},
+		PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: driver}},
+	}}
+	wanted := &snapshotv1.VolumeSnapshotClass{ObjectMeta: metav1.ObjectMeta{Name: "wanted"}, Driver: driver}
+	other := &snapshotv1.VolumeSnapshotClass{ObjectMeta: metav1.ObjectMeta{Name: "other"}, Driver: provisioner}
+	backup := &velerov1.Backup{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+		"hypercdr.io/snapshot-storage-selection-v1":                             "true",
+		velerov1.VolumeSnapshotClassDriverBackupAnnotationPrefix + "_" + driver: wanted.Name,
+	}}}
+	client := velerotest.NewFakeControllerRuntimeClient(t, pv, wanted, other)
+	selected, err := GetVolumeSnapshotClassWithPVFallback(provisioner, backup, pvc, logrus.New(), client)
+	require.NoError(t, err)
+	require.Equal(t, wanted.Name, selected.Name)
+	pvc.Annotations = map[string]string{velerov1.VolumeSnapshotClassDriverPVCAnnotation: other.Name}
+	_, err = GetVolumeSnapshotClassWithPVFallback(provisioner, backup, pvc, logrus.New(), client)
+	require.ErrorContains(t, err, "overrides validated")
+}

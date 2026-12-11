@@ -48,3 +48,44 @@ References:
 - https://github.com/velero-io/velero/issues/8277
 - https://github.com/velero-io/velero/pull/9214
 - https://velero.io/docs/main/csi/
+
+## Saved source snapshot configuration
+
+Application DR and the Clusters storage validation drawer use the same source
+snapshot check. The read-only
+`GET /api/v1/clusters/{id}/storage-validation?snapshotNamespace=<namespace>`
+requests a fresh, correlated PVC/PV inventory from the Agent. The original GET
+still returns validation tasks.
+
+Send `sourceOnly: true`, one `storageClasses` value and a `selection`
+containing `namespace`, `pvc` and `snapshotClass` to the existing POST
+endpoint to start a check. An empty snapshot class requests the unique matching
+candidate. The Agent reads the bound PV's CSI driver and verifies it again on
+the isolated test volume, then checks snapshot creation and restored data.
+Probe classes must use Delete policies for both volume reclamation and snapshot
+content. Existing validation tasks and their cancellation use the normal
+task protocol and owner-verified namespace cleanup.
+
+POST `{"saveTaskId":"<task-id>"}` to the same endpoint to enable its successful
+result. The API verifies the current source PVC and class fingerprint before
+saving. The PostgreSQL validation task stores the original proof, including
+resource UIDs, UTC stage times, and a separate UTC enablement marker.
+Enabled proofs are scoped by tenant, source cluster, StorageClass and actual
+CSI driver. A new class UID or changed relevant configuration invalidates the
+affected proof. The new protection endpoint behavior verifies all selected PVC
+configuration again and rejects incompatible choices for a single Backup.
+
+The `snapshot-storage-selection-v1` Agent capability gates the read-only
+inventory, explicit validation request and backup configuration. Plans created
+with this check require an Agent that supports the new configuration. Backup
+dispatch carries the enabled tuples and the Agent verifies current PVC/PV and
+class fingerprints again. The Backup annotations carry the selected class per
+driver and an explicit mode marker. Managed Velero `v1.18.2-hcdr.13` checks
+the bound PV driver and rejects conflicting PVC annotations for those backups.
+Existing snapshot plans without this requirement and file-level plans retain
+their previous paths. Drill from a published restore point uses the existing
+target storage mapping and recovery evidence.
+
+The probe covers snapshot creation and restored data integrity. Object-storage
+upload, cross-cluster recovery, and the managed Velero rollout are separate
+verification steps.

@@ -30396,3 +30396,21 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-consistency-group-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; margin: 8px 0; }
 .hbdr-consistency-group-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .hbdr-consistency-group-fields input, .hbdr-consistency-group-fields select { width: 100%; min-width: 0; box-sizing: border-box; }
+
+#root .premium-app .hbdr-snapshot-storage.hbdr-storage-validation {
+  display: grid;
+  width: auto;
+  min-width: 0;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--hc-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.hbdr-snapshot-storage p { margin: 4px 0; }
+.hbdr-snapshot-storage p[role="status"] svg { display: inline-block; vertical-align: text-bottom; }
+.hbdr-snapshot-storage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.hbdr-snapshot-storage-actions label { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.hbdr-snapshot-storage-actions select { min-width: 0; max-width: 100%; }
+.hbdr-snapshot-storage > button { justify-self: start; }

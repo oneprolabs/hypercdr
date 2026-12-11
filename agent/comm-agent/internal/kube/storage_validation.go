@@ -28,6 +28,9 @@ type StorageValidationResult struct {
 	SourceOnly            bool                     `json:"sourceOnly,omitempty"`
 	StorageClass          string                   `json:"storageClass"`
 	TemporaryStorageClass string                   `json:"temporaryStorageClass"`
+	Driver                string                   `json:"driver,omitempty"`
+	StorageClassUID       string                   `json:"storageClassUid,omitempty"`
+	SnapshotClassUID      string                   `json:"snapshotClassUid,omitempty"`
 	SnapshotClass         string                   `json:"snapshotClass"`
 	ReadOnly              bool                     `json:"readOnly"`
 	Status                string                   `json:"status"`
@@ -40,20 +43,27 @@ type StorageValidationResult struct {
 }
 
 func (r *KubernetesClusterReader) ValidateStorageClass(ctx context.Context, agentNamespace, source, runID, image string) (result StorageValidationResult) {
-	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, false)
+	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, false, nil, nil)
 }
 
 func (r *KubernetesClusterReader) ValidateSourceStorageClass(ctx context.Context, agentNamespace, source, runID, image string) StorageValidationResult {
-	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, true)
+	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, true, nil, nil)
 }
 
-func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agentNamespace, source, runID, image string, sourceOnly bool) (result StorageValidationResult) {
+func (r *KubernetesClusterReader) ValidateSnapshotStorage(ctx context.Context, agentNamespace, source, runID, image string, selection SnapshotStorageSelection, report func(string, []StorageValidationStage)) StorageValidationResult {
+	return r.validateStorageClass(ctx, agentNamespace, source, runID, image, true, &selection, report)
+}
+
+func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agentNamespace, source, runID, image string, sourceOnly bool, selection *SnapshotStorageSelection, report func(string, []StorageValidationStage)) (result StorageValidationResult) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	result = StorageValidationResult{StorageClass: source, TemporaryStorageClass: source, Status: "failed", StartedAt: time.Now().UTC(), Stages: []StorageValidationStage{}}
 	result.SourceOnly = sourceOnly
 	defer func() { result.CompletedAt = time.Now().UTC() }()
 	stage := func(name string, operation func() error) bool {
+		if report != nil {
+			report(name, result.Stages)
+		}
 		started := time.Now().UTC()
 		err := operation()
 		entry := StorageValidationStage{Name: name, StartedAt: started, DurationMillis: time.Since(started).Milliseconds()}
@@ -72,6 +82,20 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		if err != nil {
 			return err
 		}
+		driver := class.Provisioner
+		if selection != nil {
+			if class.DeletionTimestamp != nil {
+				return fmt.Errorf("storage class %s is being deleted", source)
+			}
+			driver, err = r.boundSnapshotDriver(ctx, selection.Namespace, selection.PVC, source)
+			if err != nil {
+				return err
+			}
+			if class.ReclaimPolicy != nil && *class.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
+				return fmt.Errorf("test requires a Delete volume reclaim policy to avoid retaining test storage")
+			}
+		}
+		result.Driver = driver
 		if !sourceOnly {
 			configuration, err := r.clientset.CoreV1().ConfigMaps(agentNamespace).Get(ctx, "node-agent-config", metav1.GetOptions{})
 			if err != nil && !apierrors.IsNotFound(err) {
@@ -109,8 +133,8 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		var snapshot *unstructured.Unstructured
 		for index := range classes.Items {
 			candidate := &classes.Items[index]
-			driver, _, _ := unstructured.NestedString(candidate.Object, "driver")
-			if driver != class.Provisioner || candidate.GetDeletionTimestamp() != nil {
+			candidateDriver, _, _ := unstructured.NestedString(candidate.Object, "driver")
+			if candidateDriver != driver || candidate.GetDeletionTimestamp() != nil || (selection != nil && selection.SnapshotClass != "" && candidate.GetName() != selection.SnapshotClass) {
 				continue
 			}
 			if snapshot != nil {
@@ -119,13 +143,18 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			snapshot = candidate
 		}
 		if snapshot == nil {
-			return fmt.Errorf("no matching VolumeSnapshotClass for %s", class.Provisioner)
+			return fmt.Errorf("no matching VolumeSnapshotClass for CSI driver %s", driver)
 		}
 		policy, _, _ := unstructured.NestedString(snapshot.Object, "deletionPolicy")
 		if policy != "Delete" {
 			return fmt.Errorf("test requires a Delete snapshot class to avoid retaining test storage")
 		}
 		result.SnapshotClass = snapshot.GetName()
+		if selection != nil {
+			result.StorageClassUID, result.SnapshotClassUID = string(class.UID), string(snapshot.GetUID())
+			result.Fingerprint, err = snapshotStorageFingerprint(class, snapshot)
+			return err
+		}
 		result.Fingerprint, err = r.storageValidationFingerprintForMode(ctx, agentNamespace, source, sourceOnly)
 		return err
 	}) {
@@ -214,6 +243,18 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		return
 	}
 	if !stage("write-test-data", func() error { return probe("source", "write") }) {
+		return
+	}
+	if selection != nil && !stage("verify-test-volume-driver", func() error {
+		driver, err := r.boundSnapshotDriver(ctx, namespace, "source", source)
+		if err != nil {
+			return err
+		}
+		if driver != result.Driver {
+			return fmt.Errorf("test volume uses CSI driver %s, expected %s", driver, result.Driver)
+		}
+		return nil
+	}) {
 		return
 	}
 	if !stage("create-snapshot", func() error {

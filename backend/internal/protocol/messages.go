@@ -416,10 +416,17 @@ type TaskDispatchPayload struct {
 	ControlPlaneHandover *ControlPlaneHandoverCommand `json:"controlPlaneHandover,omitempty"`
 }
 
+type SnapshotStorageSelection struct {
+	Namespace     string `json:"namespace"`
+	PVC           string `json:"pvc"`
+	SnapshotClass string `json:"snapshotClass"`
+}
+
 type StorageValidationCommand struct {
-	SourceOnly     bool     `json:"sourceOnly,omitempty"`
-	StorageClasses []string `json:"storageClasses,omitempty"`
-	DiscoverOnly   bool     `json:"discoverOnly,omitempty"`
+	Selection      *SnapshotStorageSelection `json:"selection,omitempty"`
+	SourceOnly     bool                      `json:"sourceOnly,omitempty"`
+	StorageClasses []string                  `json:"storageClasses,omitempty"`
+	DiscoverOnly   bool                      `json:"discoverOnly,omitempty"`
 }
 
 type PlanCapacityTarget struct {
@@ -532,23 +539,31 @@ type UnregisterCommand struct {
 	Reason          string `json:"reason,omitempty"`
 }
 
+type SnapshotStorageConfiguration struct {
+	StorageClass  string `json:"storageClass"`
+	Driver        string `json:"driver"`
+	SnapshotClass string `json:"snapshotClass"`
+	Fingerprint   string `json:"fingerprint"`
+}
+
 type BackupCommand struct {
-	ConsistencyGroup        *ConsistencyGroup `json:"consistencyGroup,omitempty"`
-	DataProtectionMode      string            `json:"dataProtectionMode,omitempty"`
-	PlanID                  string            `json:"planId,omitempty"`
-	Trigger                 string            `json:"trigger,omitempty"`
-	SourceClusterID         string            `json:"sourceClusterId,omitempty"`
-	SourceNamespace         string            `json:"sourceNamespace"`
-	SourceNamespaces        []string          `json:"sourceNamespaces,omitempty"`
-	VeleroBackupName        string            `json:"veleroBackupName,omitempty"`
-	Scope                   string            `json:"scope"`
-	IncludedResources       []string          `json:"includedResources,omitempty"`
-	LabelSelector           LabelSelector     `json:"labelSelector,omitempty"`
-	StorageRepo             string            `json:"storageRepo"`
-	IncludeClusterResources bool              `json:"includeClusterResources"`
-	ExcludedResources       []string          `json:"excludedResources,omitempty"`
-	ResourceSelection       ResourceSelection `json:"resourceSelection,omitempty"`
-	Hooks                   HookSet           `json:"hooks"`
+	SnapshotStorage         *[]SnapshotStorageConfiguration `json:"snapshotStorage,omitempty"`
+	ConsistencyGroup        *ConsistencyGroup               `json:"consistencyGroup,omitempty"`
+	DataProtectionMode      string                          `json:"dataProtectionMode,omitempty"`
+	PlanID                  string                          `json:"planId,omitempty"`
+	Trigger                 string                          `json:"trigger,omitempty"`
+	SourceClusterID         string                          `json:"sourceClusterId,omitempty"`
+	SourceNamespace         string                          `json:"sourceNamespace"`
+	SourceNamespaces        []string                        `json:"sourceNamespaces,omitempty"`
+	VeleroBackupName        string                          `json:"veleroBackupName,omitempty"`
+	Scope                   string                          `json:"scope"`
+	IncludedResources       []string                        `json:"includedResources,omitempty"`
+	LabelSelector           LabelSelector                   `json:"labelSelector,omitempty"`
+	StorageRepo             string                          `json:"storageRepo"`
+	IncludeClusterResources bool                            `json:"includeClusterResources"`
+	ExcludedResources       []string                        `json:"excludedResources,omitempty"`
+	ResourceSelection       ResourceSelection               `json:"resourceSelection,omitempty"`
+	Hooks                   HookSet                         `json:"hooks"`
 }
 
 // ResourceSelection uses Velero v1.18 Backup's scope-specific resource

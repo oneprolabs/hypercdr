@@ -232,6 +232,15 @@ func (r *Router) dispatchStoredTask(conn *websocket.Conn, task store.Task) error
 		}
 		return r.writeAgentMessage(conn, dispatch)
 	}
+	if (dispatch.Payload.Backup != nil && dispatch.Payload.Backup.SnapshotStorage != nil) ||
+		(dispatch.Payload.StorageValidation != nil && dispatch.Payload.StorageValidation.Selection != nil) {
+		r.hub.mu.RLock()
+		defer r.hub.mu.RUnlock()
+		if r.hub.sessions[task.ClusterID] != conn || !r.hub.snapshotStorageSelection[task.ClusterID] {
+			return errors.New("snapshot storage selection capability does not belong to the dispatch connection")
+		}
+		return r.writeAgentMessage(conn, dispatch)
+	}
 	if dispatch.Payload.Backup != nil && dispatch.Payload.Backup.ConsistencyGroup != nil {
 		r.hub.mu.RLock()
 		defer r.hub.mu.RUnlock()
@@ -394,6 +403,13 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 			ExcludedResources:       stringSlicePayload(task.Payload, "excludedResources"),
 			Hooks:                   protocol.HookSet{},
 		}
+		if boolPayload(task.Payload, "snapshotStorageRequired") {
+			configurations, err := r.snapshotStorageForBackup(task)
+			if err != nil {
+				return protocol.Message[protocol.TaskDispatchPayload]{}, err
+			}
+			payload.Backup.SnapshotStorage = &configurations
+		}
 	case "task-abort":
 		if !r.hub.supportsTaskAbort(task.ClusterID) {
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("upgrade the Comm-agent before force abort")
@@ -472,6 +488,15 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 	case "storage-validation":
 		payload.Deadline = time.Now().UTC().Add(30 * time.Minute)
 		payload.StorageValidation = &protocol.StorageValidationCommand{SourceOnly: boolPayload(task.Payload, "sourceOnly"), StorageClasses: stringSlicePayload(task.Payload, "storageClasses"), DiscoverOnly: boolPayload(task.Payload, "discoverOnly")}
+		if selection, ok := task.Payload["selection"].(map[string]any); ok {
+			conn, _ := r.hub.get(task.ClusterID)
+			if !r.hub.supportsSnapshotStorageSelection(task.ClusterID, conn) {
+				return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("Agent no longer supports explicit snapshot storage selection")
+			}
+			payload.StorageValidation.Selection = &protocol.SnapshotStorageSelection{
+				Namespace: stringPayload(selection, "namespace"), PVC: stringPayload(selection, "pvc"), SnapshotClass: stringPayload(selection, "snapshotClass"),
+			}
+		}
 	case "cache-cleanup":
 		payload.Deadline = time.Now().UTC().Add(24 * time.Hour)
 		payload.CacheSettings = &protocol.CacheSettingsCommand{Namespace: stringPayload(task.Payload, "namespace"), CleanupPaths: stringSlicePayload(task.Payload, "cleanupPaths")}

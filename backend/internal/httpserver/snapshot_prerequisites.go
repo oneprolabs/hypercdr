@@ -18,7 +18,7 @@ type snapshotPrerequisiteCheck struct {
 
 func snapshotCheckFromReport(namespace string, payload protocol.InventoryReportPayload) *snapshotPrerequisiteCheck {
 	check := &snapshotPrerequisiteCheck{Namespace: namespace, Status: "error", Volumes: []protocol.NamedCapabilityInventory{}, Error: "Snapshot inventory is incomplete. Check Agent permissions and retry detection."}
-	if namespace == "" || payload.Namespace != namespace || payload.Scope != "capabilities" {
+	if namespace == "" || payload.Namespace != namespace || (payload.Scope != "capabilities" && payload.Scope != protocol.SnapshotStorageInventoryScope) {
 		return check
 	}
 	markers := []protocol.NamedCapabilityInventory{}

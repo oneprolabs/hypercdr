@@ -834,7 +834,7 @@ func (r *Router) completeInventoryRequest(clusterID string, payload protocol.Inv
 	status.Status = "succeeded"
 	status.Message = "inventory updated"
 	status.CompletedAt = time.Now().UTC()
-	if status.Scope == "capabilities" && status.Namespace != "" {
+	if (status.Scope == "capabilities" || status.Scope == protocol.SnapshotStorageInventoryScope) && status.Namespace != "" {
 		status.SnapshotCheck = snapshotCheckFromReport(status.Namespace, payload)
 	}
 	r.inventory[key] = status
