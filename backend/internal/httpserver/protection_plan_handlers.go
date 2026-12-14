@@ -179,6 +179,8 @@ func (r *Router) createProtectionPlan(w http.ResponseWriter, req *http.Request) 
 	}
 	input.DataProtection.SnapshotStorageRequired = false
 	if input.DataProtection.Mode == "snapshot-crash-consistent" {
+		r.snapshotPlanMu.Lock()
+		defer r.snapshotPlanMu.Unlock()
 		id := req.PathValue("id")
 		requiresCheck := id == ""
 		if id != "" {

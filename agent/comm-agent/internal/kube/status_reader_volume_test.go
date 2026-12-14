@@ -35,6 +35,25 @@ func TestVolumeProgressIncludesSourceAndStartTimestamp(t *testing.T) {
 	}
 }
 
+func TestDataUploadProgressReportsExposedStorageClass(t *testing.T) {
+	item := unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"annotations": map[string]any{"hypercdr.io/temporary-storage-class": "backup"}},
+		"spec":     map[string]any{"csiSnapshot": map[string]any{"snapshotClass": "snapshot"}},
+		"status":   map[string]any{"phase": "Accepted"},
+	}}
+	progress := volumeProgressFromItem("DataUpload", item)
+	if progress.SnapshotClass != "snapshot" || progress.BackupStorageClass != "" {
+		t.Fatalf("unexposed upload progress: %#v", progress)
+	}
+	if err := unstructured.SetNestedField(item.Object, "Prepared", "status", "phase"); err != nil {
+		t.Fatal(err)
+	}
+	progress = volumeProgressFromItem("DataUpload", item)
+	if progress.SnapshotClass != "snapshot" || progress.BackupStorageClass != "backup" {
+		t.Fatalf("exposed upload progress: %#v", progress)
+	}
+}
+
 func TestRestoreVolumeProgressObservesEmptyPhaseDuringGracePeriod(t *testing.T) {
 	progress := restoreVolumeProgressForAge(t, restoreVolumeStartGrace-time.Minute, true)
 	if progress.FailedCount != 0 || len(progress.Items) != 1 {

@@ -25,6 +25,9 @@ type sessionHub struct {
 	snapshotBackup           map[string]bool
 	sourceStorageValidation  map[string]bool
 	snapshotStorageSelection map[string]bool
+	snapshotExistingStorage  map[string]bool
+	snapshotNamedStorage     map[string]bool
+	snapshotStorageTemplate  map[string]bool
 	consistencyRestore       map[string]bool
 }
 
@@ -44,6 +47,9 @@ func (h *sessionHub) set(clusterID string, conn *websocket.Conn) {
 	delete(h.snapshotBackup, clusterID)
 	delete(h.sourceStorageValidation, clusterID)
 	delete(h.snapshotStorageSelection, clusterID)
+	delete(h.snapshotExistingStorage, clusterID)
+	delete(h.snapshotNamedStorage, clusterID)
+	delete(h.snapshotStorageTemplate, clusterID)
 	delete(h.consistencyRestore, clusterID)
 }
 
@@ -224,6 +230,9 @@ func (h *sessionHub) remove(clusterID string, conn *websocket.Conn) {
 		delete(h.snapshotBackup, clusterID)
 		delete(h.sourceStorageValidation, clusterID)
 		delete(h.snapshotStorageSelection, clusterID)
+		delete(h.snapshotExistingStorage, clusterID)
+		delete(h.snapshotNamedStorage, clusterID)
+		delete(h.snapshotStorageTemplate, clusterID)
 		delete(h.consistencyRestore, clusterID)
 	}
 }
@@ -272,4 +281,58 @@ func (h *sessionHub) supportsSnapshotStorageSelection(clusterID string, conn *we
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return conn != nil && h.sessions[clusterID] == conn && h.snapshotStorageSelection[clusterID]
+}
+
+func (h *sessionHub) setSnapshotExistingStorageSupport(clusterID string, conn *websocket.Conn, supported bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[clusterID] != conn {
+		return
+	}
+	if h.snapshotExistingStorage == nil {
+		h.snapshotExistingStorage = map[string]bool{}
+	}
+	h.snapshotExistingStorage[clusterID] = supported
+}
+
+func (h *sessionHub) supportsSnapshotExistingStorage(clusterID string, conn *websocket.Conn) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return conn != nil && h.sessions[clusterID] == conn && h.snapshotExistingStorage[clusterID]
+}
+
+func (h *sessionHub) setSnapshotNamedStorageSupport(clusterID string, conn *websocket.Conn, supported bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[clusterID] != conn {
+		return
+	}
+	if h.snapshotNamedStorage == nil {
+		h.snapshotNamedStorage = map[string]bool{}
+	}
+	h.snapshotNamedStorage[clusterID] = supported
+}
+
+func (h *sessionHub) supportsSnapshotNamedStorage(clusterID string, conn *websocket.Conn) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return conn != nil && h.sessions[clusterID] == conn && h.snapshotNamedStorage[clusterID]
+}
+
+func (h *sessionHub) setSnapshotStorageTemplateSupport(clusterID string, conn *websocket.Conn, supported bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[clusterID] != conn {
+		return
+	}
+	if h.snapshotStorageTemplate == nil {
+		h.snapshotStorageTemplate = map[string]bool{}
+	}
+	h.snapshotStorageTemplate[clusterID] = supported
+}
+
+func (h *sessionHub) supportsSnapshotStorageTemplate(clusterID string, conn *websocket.Conn) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return conn != nil && h.sessions[clusterID] == conn && h.snapshotStorageTemplate[clusterID]
 }

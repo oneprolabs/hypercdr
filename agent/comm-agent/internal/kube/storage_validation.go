@@ -151,9 +151,23 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			return fmt.Errorf("test requires a Delete snapshot class to avoid retaining test storage")
 		}
 		if selection != nil && selection.TemporaryParameters != nil {
-			temporary, err = r.prepareSnapshotTemporaryStorage(ctx, class, *selection.TemporaryParameters)
+			temporary, err = r.prepareSnapshotTemporaryStorage(ctx, class, *selection.TemporaryParameters, "")
 			if err != nil {
 				return err
+			}
+			result.TemporaryStorageClass = temporary.Name
+			result.TemporaryFingerprint = temporaryStorageFingerprint(temporary)
+		}
+		if selection != nil && selection.ExistingTemporaryClass != "" {
+			if selection.TemporaryParameters != nil {
+				return fmt.Errorf("choose an existing temporary StorageClass or supply parameters for a new one")
+			}
+			temporary, err = r.clientset.StorageV1().StorageClasses().Get(ctx, selection.ExistingTemporaryClass, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if !eligibleExistingSnapshotClass(temporary, source, driver) && !ownedSnapshotBackupClass(temporary, class) {
+				return fmt.Errorf("backup StorageClass %s must use CSI driver %s and Delete reclaim policy", temporary.Name, driver)
 			}
 			result.TemporaryStorageClass = temporary.Name
 			result.TemporaryFingerprint = temporaryStorageFingerprint(temporary)

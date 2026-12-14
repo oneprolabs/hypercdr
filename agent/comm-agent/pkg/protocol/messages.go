@@ -417,10 +417,14 @@ type TaskDispatchPayload struct {
 }
 
 type SnapshotStorageSelection struct {
-	TemporaryParameters *map[string]string `json:"temporaryParameters,omitempty"`
-	Namespace           string             `json:"namespace"`
-	PVC                 string             `json:"pvc"`
-	SnapshotClass       string             `json:"snapshotClass"`
+	DeleteStorageClass     string             `json:"deleteStorageClass,omitempty"`
+	TemplateStorageClass   string             `json:"templateStorageClass,omitempty"`
+	NewTemporaryClass      string             `json:"newTemporaryClass,omitempty"`
+	ExistingTemporaryClass string             `json:"existingTemporaryClass,omitempty"`
+	TemporaryParameters    *map[string]string `json:"temporaryParameters,omitempty"`
+	Namespace              string             `json:"namespace"`
+	PVC                    string             `json:"pvc"`
+	SnapshotClass          string             `json:"snapshotClass"`
 }
 
 type StorageValidationCommand struct {

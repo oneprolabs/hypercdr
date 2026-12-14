@@ -21,13 +21,16 @@ const nonnegative = (value: unknown): number => {
 };
 
 export function syncVolumeSummary(task: ApiTask, events: ApiTaskEvent[], now = Date.now()) {
-  const csi = task.payload?.dataProtectionMode === 'snapshot-crash-consistent';
   const samples = events.filter(event => !event.taskId || event.taskId === task.id)
     .map(event => ({ at: Date.parse(event.createdAt) || 0, progress: event.payload?.velero?.volumeProgress }));
   if (task.payload?.volumeProgress) samples.push({ at: Date.parse(String(task.payload.lastStatusAt || task.completedAt || task.createdAt)) || 0, progress: task.payload.volumeProgress });
   const observation = task.payload?.backupObservation;
   if (observation?.details?.volumeProgress) samples.push({ at: Date.parse(String(observation.observedAt)) || 0, progress: observation.details.volumeProgress });
   samples.sort((left, right) => left.at - right.at);
+  const csi = task.payload?.dataProtectionMode === 'snapshot-crash-consistent'
+    || samples.some(({ progress }) => Array.isArray(progress?.items) && progress.items.some(
+      (item: Record<string, unknown>) => item?.kind === 'DataUpload' && typeof item.snapshotClass === 'string' && Boolean(item.snapshotClass)
+    ));
   const progress = samples.filter(sample => sample.progress && typeof sample.progress === 'object').at(-1)?.progress;
   const items = Array.isArray(progress?.items) ? progress.items : [];
   const volumes: SyncVolume[] = items.filter((item: unknown) => item && typeof item === 'object').map((item: Record<string, unknown>, index: number) => {
@@ -64,6 +67,15 @@ export function syncVolumeSummary(task: ApiTask, events: ApiTaskEvent[], now = D
   const bytesDone = volumes.length > 0 ? volumes.reduce((total, volume) => total + volume.bytesDone, 0) : progress ? nonnegative(progress.bytesDone) : nonnegative(task.payload?.progressMetrics?.syncedBytes);
   const observed = samples.filter(sample => sample.progress && typeof sample.progress === 'object');
   const timestamp = (at?: number) => at && at > 0 ? new Date(at).toISOString() : '';
+  const storageClasses = new Map<string, { snapshotClass: string; backupStorageClass: string; at: string }>();
+  for (const sample of observed) {
+    for (const item of Array.isArray(sample.progress.items) ? sample.progress.items : []) {
+      if (item?.kind !== 'DataUpload' || !item.snapshotClass || !item.backupStorageClass) continue;
+      const { snapshotClass, backupStorageClass } = item;
+      const key = JSON.stringify([snapshotClass, backupStorageClass]);
+      if (!storageClasses.has(key)) storageClasses.set(key, { snapshotClass, backupStorageClass, at: timestamp(sample.at) });
+    }
+  }
   const preparationAt = (mounting: boolean) => timestamp(observed.find(sample => Array.isArray(sample.progress.items) && sample.progress.items.some((item: Record<string, unknown>) => {
     const started = Boolean(item.startedAt) || Number(item.bytesDone) > 0 || ['Prepared', 'InProgress', 'Completed'].includes(String(item.phase));
     return mounting ? item.temporaryVolumeReady === true || started || item.snapshotReady === true && item.phase === 'Accepted'
@@ -81,7 +93,7 @@ export function syncVolumeSummary(task: ApiTask, events: ApiTaskEvent[], now = D
     : volumes.length > 0 ? `${count('Waiting')} volume(s) waiting to start` : 'Identifying volumes';
   return {
     activity, stale, allDataComplete,
-    csi,
+    csi, storageClasses: [...storageClasses.values()],
     snapshotStartedAt: csi ? preparationAt(false) : '',
     temporaryVolumeStartedAt: csi ? preparationAt(true) : '',
     discoveryStartedAt: timestamp(observed[0]?.at),

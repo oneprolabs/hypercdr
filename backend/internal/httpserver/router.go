@@ -31,6 +31,7 @@ type Router struct {
 	store                  store.Store
 	hub                    *sessionHub
 	inventoryMu            sync.Mutex
+	snapshotPlanMu         sync.Mutex
 	inventory              map[string]inventoryRequestStatus
 	imageDigestMu          sync.Mutex
 	imageDigests           map[string]imageDigestCacheEntry

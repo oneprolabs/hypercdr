@@ -3373,6 +3373,8 @@ func (c *Client) buildVolumeProgressPayload(ctx context.Context, object kube.App
 	for _, item := range progress.Items {
 		items = append(items, map[string]any{
 			"snapshotReady":        item.SnapshotReady,
+			"snapshotClass":        item.SnapshotClass,
+			"backupStorageClass":   item.BackupStorageClass,
 			"temporaryVolumeReady": item.TemporaryVolumeReady,
 			"preparationMessage":   item.PreparationMessage,
 			"kind":                 item.Kind,

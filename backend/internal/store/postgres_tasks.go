@@ -12,6 +12,8 @@ import (
 )
 
 var ErrCacheConfigurationBusy = errors.New("cluster cache configuration conflicts with an active task")
+var ErrBackupStorageClassReferenced = errors.New("backup StorageClass is in use")
+
 var ErrStorageValidationBusy = errors.New("storage validation is already running on this cluster")
 
 func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
@@ -50,6 +52,31 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 		}
 		if busy {
 			return Task{}, ErrStorageValidationBusy
+		}
+		if selection, ok := input.Payload["selection"].(map[string]any); ok {
+			if name, ok := selection["deleteStorageClass"].(string); ok && name != "" {
+				var reference string
+				if err := tx.QueryRow(`
+					with saved as (
+						select distinct on (result->>'storageClass', result->>'driver') result
+						from tasks cross join lateral (select payload #> '{storageValidation,results,0}' as result) proof
+						where tenant_id=$1 and cluster_id=$2 and type='storage-validation' and status='succeeded'
+						  and payload ? 'snapshotStorageSavedAt' and result->>'status'='passed'
+						order by result->>'storageClass', result->>'driver', (payload->>'snapshotStorageSavedAt')::timestamptz desc
+					)
+					select coalesce(
+						(select 'saved configuration for ' || (result->>'storageClass') from saved where $3 in (result->>'temporaryStorageClass', result->>'storageClass') limit 1),
+						(select type || ' task ' || id::text from tasks
+						 where tenant_id=$1 and cluster_id=$2 and completed_at is null
+						   and status not in ('succeeded','failed','canceled','cancelled')
+						   and (status <> 'queued' or sync_admitted_at is not null) limit 1), '')
+				`, input.TenantID, input.ClusterID, name).Scan(&reference); err != nil {
+					return Task{}, err
+				}
+				if reference != "" {
+					return Task{}, fmt.Errorf("%w: %s", ErrBackupStorageClassReferenced, reference)
+				}
+			}
 		}
 	}
 	if input.Type == "velero-upgrade" {
@@ -362,10 +389,24 @@ func (s *PostgresStore) ListTasksFiltered(filter TaskFilter) ([]Task, error) {
 // EnableSnapshotStorageValidation marks a verified task as reusable. Keeping
 // the marker on the task preserves the original result and all probe stages.
 func (s *PostgresStore) EnableSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID string) error {
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `select id from clusters where id=$1 for update`, clusterID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
 		update tasks
 		set payload = payload || jsonb_build_object('snapshotStorageSavedAt', coalesce(payload->>'snapshotStorageSavedAt', $4::text))
 		where id=$1 and tenant_id=$2 and cluster_id=$3 and type='storage-validation' and status='succeeded' and completed_at is not null
+		  and not (payload ? 'snapshotStorageClearedAt')
+		  and not exists (
+			select 1 from tasks removal where removal.cluster_id=$3 and removal.tenant_id=$2 and removal.type='storage-validation'
+			  and removal.payload #>> '{selection,deleteStorageClass}' in (tasks.payload #>> '{storageValidation,results,0,temporaryStorageClass}', tasks.payload #>> '{storageValidation,results,0,storageClass}')
+			  and (removal.status not in ('succeeded','failed','canceled','cancelled') or (removal.status='succeeded' and removal.completed_at >= tasks.completed_at))
+		  )
 	`, taskID, tenantID, clusterID, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return err
@@ -377,7 +418,53 @@ func (s *PostgresStore) EnableSnapshotStorageValidation(ctx context.Context, ten
 	if count != 1 {
 		return sql.ErrNoRows
 	}
-	return nil
+	return tx.Commit()
+}
+
+// ClearSnapshotStorageValidation removes every saved version for the pair, so
+// clearing the latest version cannot restore an older configuration.
+func (s *PostgresStore) ClearSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID, storageClass, driver string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `select id from clusters where id=$1 and tenant_id=$2 for update`, clusterID, tenantID); err != nil {
+		return err
+	}
+	var busy bool
+	if err := tx.QueryRowContext(ctx, `select exists(select 1 from tasks where tenant_id=$1 and cluster_id=$2
+		and type='storage-validation' and completed_at is null and status not in ('succeeded','failed','canceled','cancelled'))`, tenantID, clusterID).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("wait for the current storage operation to finish")
+	}
+	result, err := tx.ExecContext(ctx, `
+		with matching as (
+			select id, payload from tasks
+			where tenant_id=$1 and cluster_id=$2 and type='storage-validation' and status='succeeded'
+			  and payload #>> '{storageValidation,results,0,storageClass}' = $4
+			  and payload #>> '{storageValidation,results,0,driver}' = $5
+		), current as (
+			select id from matching where payload ? 'snapshotStorageSavedAt'
+			order by (payload->>'snapshotStorageSavedAt')::timestamptz desc, id desc limit 1
+		)
+		update tasks set payload=(tasks.payload - 'snapshotStorageSavedAt') || jsonb_build_object('snapshotStorageClearedAt', $6::text)
+		from matching where tasks.id=matching.id and not (tasks.payload ? 'snapshotStorageClearedAt')
+		  and (select id from current)=$3
+	`, tenantID, clusterID, taskID, storageClass, driver, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return errors.New("the saved configuration changed; refresh and try again")
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) GetTask(id string) (Task, bool, error) {

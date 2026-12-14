@@ -71,3 +71,58 @@ func TestSnapshotStorageFingerprintOnlyChangesWithRelevantConfiguration(t *testi
 		})
 	}
 }
+
+func TestExistingBackupStorageClassRequiresActualCSIDriverAndDeletePolicy(t *testing.T) {
+	const driver = "driver.longhorn.io"
+	class := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "longhorn-backup", UID: "backup-id"}, Provisioner: driver}
+	if !eligibleExistingSnapshotClass(class, "longhorn", driver) {
+		t.Fatal("same-driver backup class was rejected")
+	}
+	class.Provisioner = "cephfs.csi.ceph.com"
+	if eligibleExistingSnapshotClass(class, "longhorn", driver) {
+		t.Fatal("CephFS was accepted for a Longhorn volume")
+	}
+	class.Provisioner = driver
+	retain := corev1.PersistentVolumeReclaimRetain
+	class.ReclaimPolicy = &retain
+	if eligibleExistingSnapshotClass(class, "longhorn", driver) {
+		t.Fatal("Retain reclaim policy would leave a test volume behind")
+	}
+}
+
+func TestNamedBackupStorageClassCopiesConfigurationAndLeavesBusinessClassIntact(t *testing.T) {
+	source := &storagev1.StorageClass{
+		ObjectMeta:  metav1.ObjectMeta{Name: "longhorn", UID: "source-uid", Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"}},
+		Provisioner: "driver.longhorn.io", Parameters: map[string]string{"numberOfReplicas": "3"},
+	}
+	client := fake.NewSimpleClientset(source)
+	reader := NewKubernetesClusterReaderWithClients(client, nil, nil)
+	result, err := reader.prepareSnapshotTemporaryStorage(context.Background(), source, map[string]string{"numberOfReplicas": "1"}, "longhorn-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Name != "longhorn-backup" || result.Parameters["numberOfReplicas"] != "1" || result.Provisioner != source.Provisioner || len(result.Annotations) != 0 || source.Parameters["numberOfReplicas"] != "3" {
+		t.Fatalf("unexpected source or copied class: source=%+v copied=%+v", source, result)
+	}
+	if _, err := reader.prepareSnapshotTemporaryStorage(context.Background(), source, map[string]string{"numberOfReplicas": "2"}, "longhorn-backup"); err == nil {
+		t.Fatal("existing class with different parameters must not be overwritten")
+	}
+}
+
+func TestBackupStorageTemplateKeepsBusinessOwnership(t *testing.T) {
+	source := &storagev1.StorageClass{
+		ObjectMeta:  metav1.ObjectMeta{Name: "business", UID: "business-uid"},
+		Provisioner: "driver.longhorn.io",
+	}
+	template := source.DeepCopy()
+	template.Name, template.UID = "template", "template-uid"
+	template.MountOptions = []string{"discard"}
+	reader := NewKubernetesClusterReaderWithClients(fake.NewSimpleClientset(source, template), nil, nil)
+	result, err := reader.prepareSnapshotTemporaryStorageFrom(context.Background(), source, template, map[string]string{"numberOfReplicas": "1"}, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Labels[temporarySnapshotSourceLabel] != string(source.UID) || len(result.MountOptions) != 1 || result.MountOptions[0] != "discard" {
+		t.Fatalf("template settings or business ownership lost: %+v", result)
+	}
+}

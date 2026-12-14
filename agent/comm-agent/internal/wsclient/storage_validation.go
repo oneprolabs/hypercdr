@@ -107,6 +107,24 @@ func (c *Client) executeSnapshotStorageCheck(ctx context.Context, task protocol.
 		return
 	}
 	const kind = "StorageValidation"
+	if command.Selection.DeleteStorageClass != "" {
+		result, err := reader.DeleteSnapshotBackupStorage(ctx, command.StorageClasses[0], kube.SnapshotStorageSelection(*command.Selection))
+		if err != nil {
+			_ = c.sendTaskFailed(task, "BACKUP_STORAGE_CLASS_DELETE_FAILED", err.Error())
+			return
+		}
+		_ = c.sendTaskCompleted(task, map[string]any{"kind": kind, "results": []kube.StorageValidationResult{result}}, "Backup StorageClass deleted")
+		return
+	}
+	if command.Selection.NewTemporaryClass != "" {
+		result, err := reader.CreateSnapshotBackupStorage(ctx, command.StorageClasses[0], kube.SnapshotStorageSelection(*command.Selection))
+		if err != nil {
+			_ = c.sendTaskFailed(task, "BACKUP_STORAGE_CLASS_CREATE_FAILED", err.Error())
+			return
+		}
+		_ = c.sendTaskCompleted(task, map[string]any{"kind": kind, "results": []kube.StorageValidationResult{result}}, "Backup StorageClass created")
+		return
+	}
 	result := reader.ValidateSnapshotStorage(ctx, c.cfg.Namespace, command.StorageClasses[0], task.TaskID, c.cfg.AgentImage, kube.SnapshotStorageSelection(*command.Selection), func(stage string, stages []kube.StorageValidationStage) {
 		payload := map[string]any{"kind": kind, "currentStage": stage, "stages": stages}
 		_ = c.sendTaskProgress(task, payload, 0, "Snapshot storage check: "+stage)

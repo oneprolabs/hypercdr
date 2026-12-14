@@ -220,6 +220,8 @@ type RestoreResultSummary struct {
 }
 
 type VolumeProgressItem struct {
+	SnapshotClass        string
+	BackupStorageClass   string
 	Node                 string
 	Diagnostics          []string
 	SnapshotReady        bool
@@ -710,21 +712,32 @@ func volumeProgressFromItem(kind string, item unstructured.Unstructured) VolumeP
 		pod = item.GetName()
 	}
 	startedAt, _, _ := unstructured.NestedString(item.Object, "status", "startTimestamp")
+	var snapshotClass, backupStorageClass string
+	if kind == "DataUpload" {
+		snapshotClass, _, _ = unstructured.NestedString(item.Object, "spec", "csiSnapshot", "snapshotClass")
+		// Velero applies this annotation to the temporary PVC during exposure.
+		// Report it once the upload has reached the exposed volume.
+		if phase == "Prepared" || phase == "InProgress" || phase == "Completed" {
+			backupStorageClass = item.GetAnnotations()["hypercdr.io/temporary-storage-class"]
+		}
+	}
 	return VolumeProgressItem{
-		CacheStats:       parseCacheStats(item.GetAnnotations()["hypercdr.io/cache-stats-v1"]),
-		Volume:           volume,
-		Pod:              pod,
-		Namespace:        namespace,
-		StartedAt:        startedAt,
-		Kind:             kind,
-		Name:             item.GetName(),
-		Phase:            phase,
-		BytesDone:        bytesDone,
-		TotalBytes:       totalBytes,
-		IncrementalBytes: incrementalBytes,
-		IncrementalKnown: incrementalKnown,
-		KnownTotal:       ok && totalBytes > 0,
-		Message:          message,
+		SnapshotClass:      snapshotClass,
+		BackupStorageClass: backupStorageClass,
+		CacheStats:         parseCacheStats(item.GetAnnotations()["hypercdr.io/cache-stats-v1"]),
+		Volume:             volume,
+		Pod:                pod,
+		Namespace:          namespace,
+		StartedAt:          startedAt,
+		Kind:               kind,
+		Name:               item.GetName(),
+		Phase:              phase,
+		BytesDone:          bytesDone,
+		TotalBytes:         totalBytes,
+		IncrementalBytes:   incrementalBytes,
+		IncrementalKnown:   incrementalKnown,
+		KnownTotal:         ok && totalBytes > 0,
+		Message:            message,
 	}
 }
 

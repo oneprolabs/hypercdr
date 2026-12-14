@@ -40,6 +40,12 @@ export function SyncVolumeProgress({ task, events, completed, progressStale = fa
   return <div className="hbdr-task-detail-events hbdr-sync-volume-timeline" aria-label="Volume backup events">
     {summary.discoveryStartedAt && <TimelineItem status={discoveryDone ? 'completed' : failed ? 'failed' : activeStatus} className="hbdr-task-log-entry" title={<><time>[{formatLocalDateTime(discoveryAt)}]</time><span>{discoveryDone ? 'Volume discovery completed.' : 'Discovering volume data.'} {counts.join(' · ')}</span></>} />}
     {summary.csi && preparation.filter(stage => stage.at).map(stage => <TimelineItem key={stage.title} status={total > 0 && stage.count === total ? 'completed' : failed ? 'failed' : activeStatus} className="hbdr-task-log-entry" title={<><time>[{formatLocalDateTime(stage.at)}]</time><span>{total > 0 && stage.count === total ? stage.doneTitle : stage.title} · Ready: {stage.count}/{total}</span></>} />)}
+    {summary.csi && summary.storageClasses.map(({ snapshotClass, backupStorageClass, at }) => <TimelineItem
+      key={JSON.stringify([snapshotClass, backupStorageClass])}
+      status="completed"
+      className="hbdr-task-log-entry"
+      title={<>{at && <time>[{formatLocalDateTime(at)}]</time>}<span>Snapshot class: <strong>{snapshotClass}</strong> · Backup storage class: <strong>{backupStorageClass}</strong></span></>}
+    />)}
     {(summary.transferStartedAt || completed) && <TimelineItem status={completed ? 'completed' : failed ? 'failed' : activeStatus} className="hbdr-task-log-entry" title={<>{summary.transferStartedAt && <time>[{formatLocalDateTime(summary.transferStartedAt)}]</time>}<span>{summary.csi ? 'Scanning and backing up snapshot data.' : 'Scanning and backing up live volume data.'}</span></>}>
     <div className="hbdr-sync-transfer-body">
       <TransferProgress percent={completed ? 100 : percent} active={!completed && !failed && !progressStale} label={completed ? 'Volume data backup completed' : 'Volume data backup progress'} />

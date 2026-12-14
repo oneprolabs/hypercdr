@@ -22,7 +22,7 @@ fi
 current="$(kubectl "${kubectl_args[@]}" get clusterrole "$role" -o json)"
 patch="$(jq -c '
   def required: [
-    {apiGroups:["storage.k8s.io"],resources:["storageclasses"],verbs:["get","list","watch","create"]},
+    {apiGroups:["storage.k8s.io"],resources:["storageclasses"],verbs:["get","list","watch","create","delete"]},
     {apiGroups:["storage.k8s.io"],resources:["csidrivers"],verbs:["get","list","watch"]},
     {apiGroups:["snapshot.storage.k8s.io"],resources:["volumesnapshotclasses"],verbs:["get","list","watch"]},
     {apiGroups:["snapshot.storage.k8s.io"],resources:["volumesnapshots"],verbs:["get","list","watch","create","update","delete"]},

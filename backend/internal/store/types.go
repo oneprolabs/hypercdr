@@ -252,6 +252,7 @@ type TaskRepository interface {
 	ListTasks(clusterID string) ([]Task, error)
 	ListTasksFiltered(filter TaskFilter) ([]Task, error)
 	EnableSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID string) error
+	ClearSnapshotStorageValidation(ctx context.Context, tenantID, clusterID, taskID, storageClass, driver string) error
 	ListTaskPage(ctx context.Context, filter TaskFilter, offset int) ([]Task, int, error)
 	GetTask(id string) (Task, bool, error)
 	UpdateTaskStatus(input TaskStatusInput) (Task, bool, error)

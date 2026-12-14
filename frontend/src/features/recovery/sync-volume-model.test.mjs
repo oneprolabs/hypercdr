@@ -195,3 +195,19 @@ test('timeline timestamps come from first matching persisted observations, not t
   assert.equal(summary.transferStartedAt, '2026-11-05T02:00:01.000Z');
   assert.equal(summary.transferCompletedAt, '2026-11-05T02:00:03.000Z');
 });
+
+test('CSI storage class evidence survives later samples without repeating a class pair', () => {
+  const sample = (createdAt, items) => ({ taskId: 'sync', createdAt, payload: { velero: { volumeProgress: { items } } } });
+  const upload = { kind: 'DataUpload', name: 'one', snapshotClass: 'snapshot' };
+  const exposed = { ...upload, backupStorageClass: 'dedicated' };
+  const samples = [
+    sample('2026-11-05T02:00:01Z', [upload]),
+    sample('2026-11-05T02:00:02Z', [exposed, { ...exposed, name: 'two' }]),
+    sample('2026-11-05T02:00:03Z', []),
+  ];
+  const summary = syncVolumeSummary(task, samples);
+  assert.equal(summary.csi, true);
+  assert.deepEqual(summary.storageClasses, [
+    { snapshotClass: 'snapshot', backupStorageClass: 'dedicated', at: '2026-11-05T02:00:02.000Z' },
+  ]);
+});

@@ -18,8 +18,8 @@ export function preloadDialog(module: DialogModule) {
   void module.preload().catch(() => undefined);
 }
 
-export function DialogModuleFrame({ module, title, onClose, children, embedded = false }: {
-  module: DialogModule; title: string; onClose: () => void; children: ReactNode; embedded?: boolean;
+export function DialogModuleFrame({ module, title, onClose, children, embedded = false, maxWidthClass }: {
+  module: DialogModule; title: string; onClose: () => void; children: ReactNode; embedded?: boolean; maxWidthClass?: string;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(() => module.isReady() ? 'ready' : 'loading');
@@ -42,5 +42,5 @@ export function DialogModuleFrame({ module, title, onClose, children, embedded =
         <button type="button" onClick={() => window.location.reload()}>Reload page</button>
       </div>
     </div>;
-  return embedded ? content : <ModalFrame title={title} onClose={onClose}>{content}</ModalFrame>;
+  return embedded ? content : <ModalFrame maxWidthClass={maxWidthClass} title={title} onClose={onClose}>{content}</ModalFrame>;
 }

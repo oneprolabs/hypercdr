@@ -25,6 +25,9 @@ type snapshotStorageProof struct {
 
 func storageProof(task store.Task) (snapshotStorageProof, bool) {
 	selection, _ := task.Payload["selection"].(map[string]any)
+	if stringPayload(selection, "newTemporaryClass") != "" {
+		return snapshotStorageProof{}, false
+	}
 	storageClasses := stringSlicePayload(task.Payload, "storageClasses")
 	if task.Type != "storage-validation" || task.Status != "succeeded" || !boolPayload(task.Payload, "sourceOnly") ||
 		len(storageClasses) != 1 || stringPayload(selection, "namespace") == "" || stringPayload(selection, "pvc") == "" {
@@ -41,6 +44,10 @@ func storageProof(task store.Task) (snapshotStorageProof, bool) {
 	}
 	result := results[0]
 	requested := stringPayload(selection, "snapshotClass")
+	requestedExisting := stringPayload(selection, "existingTemporaryClass")
+	if requestedExisting != "" && (result.TemporaryStorageClass != requestedExisting || result.TemporaryFingerprint == "") {
+		return snapshotStorageProof{}, false
+	}
 	_, customTemporary := selection["temporaryParameters"]
 	if customTemporary && (result.TemporaryStorageClass == "" || result.TemporaryStorageClass == result.StorageClass || result.TemporaryFingerprint == "") {
 		return snapshotStorageProof{}, false
@@ -53,7 +60,7 @@ func storageProof(task store.Task) (snapshotStorageProof, bool) {
 func (r *Router) currentSnapshotVolumes(ctx context.Context, clusterID string, namespaces []string) ([]protocol.NamedCapabilityInventory, error) {
 	conn, _ := r.hub.get(clusterID)
 	if !r.hub.supportsSnapshotStorageSelection(clusterID, conn) {
-		return nil, fmt.Errorf("connect an upgraded communication Agent before configuring snapshot backups")
+		return nil, fmt.Errorf("Upgrade the cluster Agent to load CSI snapshot storage settings.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -151,6 +158,55 @@ func (r *Router) saveSnapshotStorage(ctx context.Context, cluster store.Cluster,
 		return fmt.Errorf("could not save storage validation result")
 	}
 	return fmt.Errorf("storage configuration for %s changed; run the check again", proof.StorageClass)
+}
+
+func (r *Router) clearSnapshotStorage(ctx context.Context, cluster store.Cluster, taskID string) error {
+	r.snapshotPlanMu.Lock()
+	defer r.snapshotPlanMu.Unlock()
+	task, found, err := r.store.GetTask(taskID)
+	if err != nil || !found || task.ClusterID != cluster.ID || task.TenantID != cluster.TenantID ||
+		stringPayload(task.Payload, "snapshotStorageSavedAt") == "" {
+		return fmt.Errorf("saved storage configuration is unavailable; refresh and try again")
+	}
+	proof, valid := storageProof(task)
+	if !valid {
+		return fmt.Errorf("saved storage configuration is unavailable; refresh and try again")
+	}
+	plans, err := r.store.ListProtectionPlans(cluster.ID)
+	if err != nil {
+		return fmt.Errorf("unable to check protection plan usage; try again")
+	}
+	namespaces := map[string]struct{}{}
+	for _, plan := range plans {
+		if plan.TenantID != cluster.TenantID || !plan.DataProtection.SnapshotStorageRequired ||
+			!protocol.IncludesSnapshotPVCs(protocolResourceSelection(plan.ResourceSelection), plan.IncludedResources, plan.ExcludedResources) {
+			continue
+		}
+		names, err := r.protectionPlanNamespaces(plan)
+		if err != nil {
+			return fmt.Errorf("unable to check protection plan usage; try again")
+		}
+		for _, name := range names {
+			namespaces[name] = struct{}{}
+		}
+	}
+	if len(namespaces) > 0 {
+		names := make([]string, 0, len(namespaces))
+		for name := range namespaces {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		volumes, err := r.currentSnapshotVolumes(ctx, cluster.ID, names)
+		if err != nil {
+			return fmt.Errorf("unable to verify protection plan usage; check that the cluster Agent is online and try again")
+		}
+		for _, volume := range volumes {
+			if volume.Fields["storageClass"] == proof.StorageClass && volume.Driver == proof.Driver {
+				return fmt.Errorf("a CSI protection plan uses this configuration in namespace %s", volume.Fields["namespace"])
+			}
+		}
+	}
+	return r.store.ClearSnapshotStorageValidation(ctx, cluster.TenantID, cluster.ID, taskID, proof.StorageClass, proof.Driver)
 }
 
 func (r *Router) savedSnapshotStorage(tenantID, clusterID string) (map[[2]string]snapshotStorageProof, error) {

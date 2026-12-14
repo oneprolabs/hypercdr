@@ -239,6 +239,12 @@ func (r *Router) dispatchStoredTask(conn *websocket.Conn, task store.Task) error
 		if r.hub.sessions[task.ClusterID] != conn || !r.hub.snapshotStorageSelection[task.ClusterID] {
 			return errors.New("snapshot storage selection capability does not belong to the dispatch connection")
 		}
+		if validation := dispatch.Payload.StorageValidation; validation != nil && validation.Selection != nil &&
+			((validation.Selection.ExistingTemporaryClass != "" && !r.hub.snapshotExistingStorage[task.ClusterID]) ||
+				(validation.Selection.NewTemporaryClass != "" && !r.hub.snapshotNamedStorage[task.ClusterID]) ||
+				((validation.Selection.TemplateStorageClass != "" || validation.Selection.DeleteStorageClass != "") && !r.hub.snapshotStorageTemplate[task.ClusterID])) {
+			return errors.New("upgrade the cluster Agent to use an existing backup StorageClass")
+		}
 		return r.writeAgentMessage(conn, dispatch)
 	}
 	if dispatch.Payload.Backup != nil && dispatch.Payload.Backup.ConsistencyGroup != nil {
@@ -506,7 +512,7 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 				parameters = &values
 			}
 			payload.StorageValidation.Selection = &protocol.SnapshotStorageSelection{
-				TemporaryParameters: parameters, Namespace: stringPayload(selection, "namespace"), PVC: stringPayload(selection, "pvc"), SnapshotClass: stringPayload(selection, "snapshotClass"),
+				TemporaryParameters: parameters, TemplateStorageClass: stringPayload(selection, "templateStorageClass"), DeleteStorageClass: stringPayload(selection, "deleteStorageClass"), NewTemporaryClass: stringPayload(selection, "newTemporaryClass"), ExistingTemporaryClass: stringPayload(selection, "existingTemporaryClass"), Namespace: stringPayload(selection, "namespace"), PVC: stringPayload(selection, "pvc"), SnapshotClass: stringPayload(selection, "snapshotClass"),
 			}
 		}
 	case "cache-cleanup":

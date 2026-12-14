@@ -24,6 +24,9 @@ import {
   ShieldCheck, ShieldOff, Trash2, Upload, X, Zap,
 } from 'lucide-react';
 import type { Props as DrWizardProps, ProtectConfig } from '../../dr-configuration-modal';
+import { useSnapshotStorageInventory } from '../../components/use-snapshot-storage-inventory';
+import { useSnapshotStorageTasks } from '../../components/scoped-storage-validation';
+import { snapshotStorageSupport } from '../../components/snapshot-storage-model';
 import { initialDataProtection } from '../recovery/data-protection-model';
 import type { BackupContentResource, RecoveryWizardConfig } from '../../recovery-wizard-modal';
 import { lazyWithUpgradeRecovery } from '../../app/lazy-page';
@@ -140,7 +143,7 @@ export default function ApplicationDrPage(props: {
   const [appUiOverrides, setAppUiOverrides] = useState<Record<string, Partial<AppItem>>>({});
   const [protectWizardOpen, setProtectWizardOpen] = useState(false);
   const [guidedProtectWizard, setGuidedProtectWizard] = useState(false);
-  const [protectWizardMode, setProtectWizardMode] = useState<'create' | 'modify'>('create');
+  const [protectWizardMode, setProtectWizardMode] = useState<'prepare' | 'create' | 'modify'>('create');
   const [protectWizardStep, setProtectWizardStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
   const [protectConfig, setProtectConfig] = useState<ProtectConfig>({
     dataProtection: initialDataProtection(),
@@ -369,7 +372,7 @@ export default function ApplicationDrPage(props: {
   const wizardPolicyPageSize = 4;
   const wizardPolicyTotalPages = Math.max(1, Math.ceil(filteredPolicyOptions.length / wizardPolicyPageSize));
   const paginatedPolicyOptions = filteredPolicyOptions.slice((wizardPolicyPage - 1) * wizardPolicyPageSize, wizardPolicyPage * wizardPolicyPageSize);
-  const wizardTargetNames = protectWizardMode === 'modify' ? selectedRunApps : selectedConfigApps;
+  const wizardTargetNames = protectWizardMode === 'modify' ? selectedRunApps : protectWizardMode === 'prepare' ? selectedSelectApps : selectedConfigApps;
   const wizardTargetSummary = wizardTargetNames.length === 1
     ? wizardTargetNames[0]
     : `${wizardTargetNames.length} applications selected`;
@@ -885,6 +888,9 @@ export default function ApplicationDrPage(props: {
   const activeStage = stageCards.find(card => card.key === stage) || stageCards[0];
   const isRunStage = stage === 'run';
   const currentRows = isRunStage ? visibleProtectedRows : visibleNamespaceRows;
+  const configSnapshotCheck = stage === 'config' && !protectWizardOpen;
+  const configInventory = useSnapshotStorageInventory(currentClusterId, configSnapshotCheck ? currentRows.flatMap(unitNamespaces) : [], configSnapshotCheck);
+  const configStorage = useSnapshotStorageTasks(currentClusterId, configSnapshotCheck);
   const resourceColumns = [
     { value: 'workloads', label: 'Workloads' },
     { value: 'network', label: 'Network' },
@@ -1368,6 +1374,14 @@ export default function ApplicationDrPage(props: {
         meta: { className: 'hbdr-dr-support-cell' },
       });
     }
+    if (stage === 'config') {
+      columns.push({
+        id: 'csiSnapshotSupport',
+        header: 'CSI snapshot support',
+        size: 148,
+        cell: ({ row }) => snapshotStorageSupport(configInventory || [], configStorage.tasks, unitNamespaces(row.original)),
+      });
+    }
     columns.push(...resourceColumnsFor(visibleConfigColumns));
     if (visibleConfigColumns.includes('resource')) {
       columns.push({
@@ -1394,7 +1408,7 @@ export default function ApplicationDrPage(props: {
       });
     }
     return columns;
-  }, [allVisibleSelected, selectableCurrentRows, selectedNames, visibleConfigColumns, tags, syncTasks, liveRecoveryTasks, stage, expandedResourceCells, expandedResourceSummaries]);
+  }, [allVisibleSelected, selectableCurrentRows, selectedNames, visibleConfigColumns, tags, syncTasks, liveRecoveryTasks, stage, expandedResourceCells, expandedResourceSummaries, configInventory, configStorage.tasks]);
   const appRunTableColumns = useMemo<HyperTableColumn<AppItem>[]>(() => {
     const columns: HyperTableColumn<AppItem>[] = [appSelectColumn, appNameColumn];
     if (visibleRunColumns.includes('drStatus')) {
@@ -2076,6 +2090,29 @@ export default function ApplicationDrPage(props: {
       setStageMoving(false);
     }
   };
+  const resetProtectionDraft = () => {
+    setProtectConfig(prev => ({
+      ...prev,
+      scope: 'all',
+      targetCluster: '',
+      dataProtection: initialDataProtection(),
+      storageId: '',
+      policy: '',
+      includeAllResources: true,
+      includedResources: [],
+      excludedResources: [],
+      labelSelector: { matchLabels: {}, matchExpressions: [] },
+      resourceSelection: { mode: 'all', namespaceScoped: [], clusterScoped: [] },
+    }));
+  };
+  const completeBackupPreparation = async () => {
+    const names = [...selectedSelectApps];
+    if (!await moveAppsToStage(names, 'config')) return;
+    setProtectWizardOpen(false);
+    setSelectedSelectApps([]);
+    setSelectedConfigApps(names);
+    setStage('config');
+  };
   const handlePrimaryAction = async () => {
     if (stage === 'select') {
       if (selectedSelectApps.length === 0) {
@@ -2090,14 +2127,10 @@ export default function ApplicationDrPage(props: {
         setDrSupportErrorDetail(blocked[0]);
         return;
       }
-      const names = selectedSelectApps.filter(name => {
-        const app = apps.find(item => item.name === name);
-        return !app || !isDRUnsupported(app);
-      });
-      if (!await moveAppsToStage(names, 'config')) return;
-      setSelectedSelectApps([]);
-      setSelectedConfigApps(names);
-      setStage('config');
+      setProtectWizardMode('prepare');
+      setGuidedProtectWizard(true);
+      setProtectWizardStep(1);
+      setProtectWizardOpen(true);
       return;
     }
 
@@ -2113,19 +2146,7 @@ export default function ApplicationDrPage(props: {
       // A create flow must never inherit a custom resource selection from the
       // application configured immediately before it. Custom will initialize
       // from the newly discovered namespace catalog (all namespace, no cluster).
-      setProtectConfig(prev => ({
-        ...prev,
-        scope: 'all',
-        targetCluster: '',
-        dataProtection: initialDataProtection(),
-        storageId: '',
-        policy: '',
-        includeAllResources: true,
-        includedResources: [],
-        excludedResources: [],
-        labelSelector: { matchLabels: {}, matchExpressions: [] },
-        resourceSelection: { mode: 'all', namespaceScoped: [], clusterScoped: [] },
-      }));
+      resetProtectionDraft();
       setProtectWizardMode('create');
       setProtectWizardStep(1);
       setProtectWizardOpen(true);
@@ -2806,8 +2827,8 @@ export default function ApplicationDrPage(props: {
     step: protectWizardStep,
     setStep: setProtectWizardStep,
     onClose: () => setProtectWizardOpen(false),
-    onFinish: finishProtectWizard,
-    submitting: protectSubmitting,
+    onFinish: protectWizardMode === 'prepare' ? completeBackupPreparation : finishProtectWizard,
+    submitting: protectSubmitting || stageMoving,
     targetSummary: wizardTargetSummary,
     targetCount: wizardTargetNames.length,
     targetNames: wizardTargetNames,
@@ -2882,7 +2903,7 @@ export default function ApplicationDrPage(props: {
                 title={selectedHasUnsupportedDR ? `${unsupportedDRSelectionMessage} Open View Details or check DR Support for details.` : undefined}
                 className="hbdr-dr-action-primary"
               >
-                <ChevronRight size={15} />{stageMoving ? 'Moving…' : 'Next'}
+                <ChevronRight size={15} />{stageMoving ? 'Moving…' : 'Prepare'}
               </button>
             )}
             {stage === 'config' && (
@@ -3286,8 +3307,8 @@ export default function ApplicationDrPage(props: {
         )}
       </AnimatePresence></DialogModuleFrame>}
 
-      {protectWizardOpen && <DialogModuleFrame module={guidedProtectWizard ? ProtectApplicationsWizard : DrConfigurationModal} title="Protect applications" onClose={() => setProtectWizardOpen(false)}>{guidedProtectWizard
-        ? <ProtectApplicationsWizard {...protectWizardProps} onResourcesChanged={refreshPlatformData} />
+      {protectWizardOpen && <DialogModuleFrame maxWidthClass={protectWizardMode === 'prepare' ? 'hbdr-prepare-loading-drawer' : undefined} module={guidedProtectWizard ? ProtectApplicationsWizard : DrConfigurationModal} title={protectWizardMode === 'prepare' ? 'Prepare backup' : 'Protect applications'} onClose={() => setProtectWizardOpen(false)}>{guidedProtectWizard
+        ? <ProtectApplicationsWizard {...protectWizardProps} sourceStorageClasses={currentCluster?.storageClasses} preparing={protectWizardMode === 'prepare'} onResourcesChanged={refreshPlatformData} />
         : <DrConfigurationModal {...protectWizardProps} />}</DialogModuleFrame>}
 
       <AnimatePresence>

@@ -11,7 +11,7 @@ export type SnapshotStorageResult = {
   completedAt: string;
   error?: string;
   cleanupError?: string;
-  stages: { name: string; durationMillis: number; error?: string }[];
+  stages: { name: string; startedAt?: string; durationMillis: number; error?: string }[];
 };
 
 export type SnapshotStorageTask = {
@@ -20,15 +20,17 @@ export type SnapshotStorageTask = {
   createdAt: string;
   errorMessage?: string;
   payload?: {
-    selection?: { namespace: string; pvc: string; snapshotClass: string };
+    selection?: { namespace: string; pvc: string; snapshotClass: string; temporaryParameters?: Record<string, string>; existingTemporaryClass?: string; newTemporaryClass?: string; deleteStorageClass?: string };
     storageClasses?: string[];
     snapshotStorageSavedAt?: string;
+    snapshotStorageClearedAt?: string;
     storageValidation?: { currentStage?: string; stages?: SnapshotStorageResult["stages"]; results?: SnapshotStorageResult[] };
   };
 };
 
 type Volume = { namespace: string; name: string; reason?: string; provisioner?: string };
-type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string>; temporary: Record<string, string>; parameters: string };
+type BackupClassDetails = { parameters: Record<string, string> | null; owned: boolean; createdAt?: string | null };
+type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string>; temporary: Record<string, string>; existing: Record<string, string>; supportsExisting: boolean; parameters: string; backupDetails: Record<string, BackupClassDetails> };
 
 export const storageValidationTerminal = new Set(['succeeded', 'failed', 'canceled', 'cancelled']);
 
@@ -47,6 +49,15 @@ function snapshotCandidates(value?: string): Record<string, string> {
   }
 }
 
+function readBackupDetails(value?: string): Record<string, BackupClassDetails> {
+  if (!value) return {};
+  try {
+    return JSON.parse(value) || {};
+  } catch {
+    return {};
+  }
+}
+
 export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: SnapshotStorageTask[]) {
   const groups = new Map<string, Group>();
   for (const check of checks) for (const volume of check.volumes) {
@@ -54,9 +65,11 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const driver = volume.driver || '';
     const key = JSON.stringify([storageClass, driver]);
     const candidates = snapshotCandidates(volume.fields?.snapshotStorageCandidates);
+    const existing = snapshotCandidates(volume.fields?.existingTemporaryClasses);
     const temporary = snapshotCandidates(volume.fields?.temporaryStorageCandidates);
-    const group = groups.get(key) || { key, storageClass, driver, candidates, temporary, parameters: volume.fields?.storageClassParameters || '{}', volumes: [] };
+    const group = groups.get(key) || { key, storageClass, driver, candidates, temporary, existing, supportsExisting: volume.fields?.existingTemporaryClasses !== undefined, parameters: volume.fields?.storageClassParameters || '{}', backupDetails: readBackupDetails(volume.fields?.backupStorageClassDetails), volumes: [] };
     group.temporary = Object.fromEntries(Object.entries(group.temporary).filter(([name, value]) => Object.hasOwn(temporary, name) && temporary[name] === value));
+    group.existing = Object.fromEntries(Object.entries(group.existing).filter(([name, value]) => existing[name] === value));
     group.candidates = Object.fromEntries(Object.entries(group.candidates).filter(([name, value]) => Object.hasOwn(candidates, name) && candidates[name] === value));
     group.volumes.push({ namespace: check.namespace, name: volume.name, reason: volume.fields?.snapshotStorageReason || volume.fields?.reason, provisioner: volume.fields?.provisioner });
     groups.set(key, group);
@@ -65,7 +78,7 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const matching = tasks.filter(task => {
       const result = task.payload?.storageValidation?.results?.[0];
       const selection = task.payload?.selection;
-      if (!selection) return false;
+      if (!selection || selection.newTemporaryClass || selection.deleteStorageClass) return false;
       if (result?.driver) return result.storageClass === group.storageClass && result.driver === group.driver;
       return task.payload?.storageClasses?.[0] === group.storageClass && group.volumes.some(volume => volume.namespace === selection.namespace && volume.name === selection.pvc);
     });
@@ -76,9 +89,9 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const matches = (proof?: SnapshotStorageResult) => !!proof?.fingerprint && Object.hasOwn(group.candidates, proof.snapshotClass) && group.candidates[proof.snapshotClass] === proof.fingerprint
       && (!proof.temporaryFingerprint || (!!proof.temporaryStorageClass && group.temporary[proof.temporaryStorageClass] === proof.temporaryFingerprint));
     return {
-      ...group, latest, savedResult, result,
+      ...group, latest, savedTaskId: saved?.id, savedResult, result, savedParameters: saved?.payload?.selection?.temporaryParameters, savedExisting: saved?.payload?.selection?.existingTemporaryClass,
       ready: saved?.status === 'succeeded' && savedResult?.status === 'passed' && matches(savedResult),
-      canSave: latest?.status === 'succeeded' && !latest.payload?.snapshotStorageSavedAt && result?.status === 'passed' && matches(result),
+      canSave: latest?.status === 'succeeded' && !latest.payload?.snapshotStorageSavedAt && !latest.payload?.snapshotStorageClearedAt && result?.status === 'passed' && matches(result),
       changed: !!saved && !matches(savedResult),
     };
   });
@@ -86,6 +99,7 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
 
 export function snapshotStorageConflicts(rows: ReturnType<typeof snapshotStorageRows>, combined: boolean) {
   const classes = new Map<string, { storage: string; snapshot: string }>();
+  const temporaryClasses = new Map<string, string>();
   for (const row of rows) {
     if (!row.ready || !row.savedResult) continue;
     for (const namespace of new Set(row.volumes.map(volume => volume.namespace))) {
@@ -95,7 +109,22 @@ export function snapshotStorageConflicts(rows: ReturnType<typeof snapshotStorage
         return `Storage classes ${previous.storage} and ${row.storageClass} select different snapshot classes for CSI driver ${row.driver}.`;
       }
       classes.set(key, { storage: row.storageClass, snapshot: row.savedResult.snapshotClass });
+      const storageKey = JSON.stringify([combined ? '' : namespace, row.storageClass]);
+      const temporary = row.savedResult.temporaryStorageClass || row.storageClass;
+      const priorTemporary = temporaryClasses.get(storageKey);
+      if (priorTemporary && priorTemporary !== temporary) {
+        return `Storage class ${row.storageClass} selects different backup StorageClasses.`;
+      }
+      temporaryClasses.set(storageKey, temporary);
     }
   }
   return '';
+}
+
+export function snapshotStorageSupport(checks: SnapshotNamespaceCheck[], tasks: SnapshotStorageTask[] | undefined, namespaces: string[]) {
+  const scope = checks.filter(check => namespaces.includes(check.namespace));
+  if (scope.some(check => check.volumes.some(volume => volume.fields?.reasonCode === 'non-csi-volume'))) return 'Unsupported';
+  if (!tasks || !namespaces.length || scope.length !== new Set(namespaces).size || scope.some(check => check.status === 'error')) return 'Not checked';
+  const rows = snapshotStorageRows(scope, tasks);
+  return rows.every(row => row.ready) && !snapshotStorageConflicts(rows, true) ? 'Supported' : 'Not checked';
 }

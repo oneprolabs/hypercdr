@@ -265,3 +265,27 @@ The installer can run on any node or management machine with sufficient Kubernet
 - If Velero is not ready, backup/restore tasks fail with `VELERO_NOT_READY`.
 - If Kubernetes API returns conflict, agent retries with bounded backoff.
 - If a Velero Backup or Restore enters Failed phase, agent reports `VELERO_BACKUP_FAILED` or `VELERO_RESTORE_FAILED`.
+
+### Backup StorageClass templates
+
+Agents advertising `snapshot-storage-template-v1` accept an optional
+`templateStorageClass` in a named backup StorageClass creation request. The
+Agent verifies template compatibility against the bound PV and keeps ownership
+linked to the business StorageClass. The new class uses the submitted parameter
+map and inherits provisioning settings from the template.
+
+The same capability supports deletion of an owned backup StorageClass using
+`deleteStorageClass`. The platform checks saved configuration and active
+cluster tasks. The Agent verifies ownership, rejects default classes, lists
+PVC and PV references, and sends the deletion with UID and resource-version
+preconditions. Existing installations can update the Agent role using
+`upgrade-cluster-csi-rbac.sh`.
+
+### Clearing saved CSI snapshot settings
+
+The platform accepts `clearTaskId` on the existing cluster storage validation
+endpoint. It verifies that no dependent CSI protection plan currently uses the
+business StorageClass and CSI driver, then clears saved validations for that
+pair within the source cluster. Check records remain available and the backup
+StorageClass remains in Kubernetes. A new check is required before saving the
+pair again.

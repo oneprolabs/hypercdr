@@ -25,6 +25,7 @@ import type { ApiProtectionPlan } from '../recovery/types';
 import { buildDRTopology, type DRRelationship } from './dr-topology';
 const ClusterCacheSettingsDrawer = lazyWithUpgradeRecovery(() => import('./cluster-cache-settings-drawer').then(module => ({ default: module.ClusterCacheSettingsDrawer })));
 const ClusterSyncSettingsDrawer = lazyWithUpgradeRecovery(() => import('./cluster-sync-settings-drawer').then(module => ({ default: module.ClusterSyncSettingsDrawer })));
+const BackupStorageClassesDrawer = lazyWithUpgradeRecovery(() => import('./backup-storage-classes-drawer').then(module => ({ default: module.BackupStorageClassesDrawer })));
 const ClusterStorageValidationDrawer = lazyWithUpgradeRecovery(() => import('./cluster-storage-validation-drawer').then(module => ({ default: module.ClusterStorageValidationDrawer })));
 const DRTopologyView = lazyWithUpgradeRecovery(() => import('./dr-topology-view'));
 const clusterDialogModules = [ClusterCacheSettingsDrawer, ClusterSyncSettingsDrawer, ClusterStorageValidationDrawer, DRTopologyView];
@@ -152,6 +153,7 @@ export default function ClusterPage(props: {
   const [unregisterTaskId, setUnregisterTaskId] = useState<string | null>(null);
   const [unregisterTask, setUnregisterTask] = useState<ApiTask | null>(null);
   const [unregisterEvents, setUnregisterEvents] = useState<ApiTaskEvent[]>([]);
+  const [backupStorageCluster, setBackupStorageCluster] = useState<{ cluster: Cluster; namespaces: string[] } | null>(null);
   const [clusterResourceDetail, setClusterResourceDetail] = useState<{ cluster: Cluster; type: 'overview' | 'namespaces' | 'nodes' | 'storageClasses' } | null>(null);
   const [nodeCacheReport, setNodeCacheReport] = useState<NodeCacheReport>();
   const [nodeCacheOffline, setNodeCacheOffline] = useState(false);
@@ -684,6 +686,9 @@ export default function ClusterPage(props: {
   return (
     <motion.div key="clusters" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hbdr-clusters-page">
       {syncCluster && <DialogModuleFrame module={ClusterSyncSettingsDrawer} title="Sync settings" onClose={() => setSyncCluster(null)}><ClusterSyncSettingsDrawer clusterId={syncCluster.id} name={syncCluster.name} onClose={() => setSyncCluster(null)} /></DialogModuleFrame>}
+      {backupStorageCluster && <DialogModuleFrame module={BackupStorageClassesDrawer} title="Backup StorageClasses" onClose={() => setBackupStorageCluster(null)}>
+        <BackupStorageClassesDrawer clusterId={backupStorageCluster.cluster.id} name={backupStorageCluster.cluster.name} namespaces={backupStorageCluster.namespaces} onClose={() => setBackupStorageCluster(null)} />
+      </DialogModuleFrame>}
       {validationCluster && <DialogModuleFrame module={ClusterStorageValidationDrawer} title="Storage validation" onClose={() => setValidationCluster(null)}><ClusterStorageValidationDrawer clusterId={validationCluster.id} name={validationCluster.name} onClose={() => setValidationCluster(null)} /></DialogModuleFrame>}
       {cacheCluster && <DialogModuleFrame module={ClusterCacheSettingsDrawer} title="Cache settings" onClose={() => setCacheCluster(null)}><ClusterCacheSettingsDrawer clusterId={cacheCluster.id} name={cacheCluster.name} onClose={() => setCacheCluster(null)} onSaved={() => { void onRefreshRegistration(); }} /></DialogModuleFrame>}
       <div className="hbdr-clusters-workspace">
@@ -1001,6 +1006,10 @@ export default function ClusterPage(props: {
                         <h4>Storage Classes</h4>
                         <p>{storageClassRows.length} total</p>
                       </div>
+                      {canUpgrade && <button type="button" className="hbdr-sv-refresh" onClick={() => {
+                        setBackupStorageCluster({ cluster, namespaces: [...new Set(namespaceRows.map(row => row.name))] });
+                        setClusterResourceDetail(null);
+                      }}>Manage backup StorageClasses</button>}
                       <span>kubectl get storageclass</span>
                     </div>
                     <HyperTable

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { snapshotScopeIncludesPVCs, snapshotStorageConflicts, snapshotStorageRows } from './snapshot-storage-model.ts';
+import { snapshotScopeIncludesPVCs, snapshotStorageConflicts, snapshotStorageRows, snapshotStorageSupport } from './snapshot-storage-model.ts';
 
 const driver = 'disk.csi.everest.io';
 const volume = (name, storageClass, candidates) => ({ name, driver, fields: { storageClass, snapshotStorageCandidates: JSON.stringify(candidates) } });
@@ -36,4 +36,24 @@ test('detects same-driver conflicts within merged backups and across rows in one
   const rows = snapshotStorageRows([check([volume('data', 'first', { daily: 'daily-proof' })]), check([volume('data2', 'second', { weekly: 'weekly-proof' })], 'other')], tasks);
   assert.equal(snapshotStorageConflicts(rows, false), '');
   assert.match(snapshotStorageConflicts(rows, true), /first and second/);
+});
+
+test('CSI support distinguishes incomplete and unsupported scopes from saved proof', () => {
+  const verified = check([volume('data', 'disk', { daily: 'daily-proof' })]);
+  const saved = task('saved', 'disk', 'daily', '2026-12-11T04:01:00Z');
+  assert.equal(snapshotStorageSupport([verified], [saved], ['app']), 'Supported');
+  assert.equal(snapshotStorageSupport([verified], [saved], ['app', 'another']), 'Not checked');
+  assert.equal(snapshotStorageSupport([verified], [], ['app']), 'Not checked');
+  const nonCSI = check([{ name: 'local-volume', fields: { reasonCode: 'non-csi-volume' } }]);
+  assert.equal(snapshotStorageSupport([nonCSI], [], ['app']), 'Unsupported');
+});
+
+test('a shared StorageClass with distinct bound drivers occupies separate rows', () => {
+  const source = volume('data', 'disk', { daily: 'daily-proof' });
+  const another = { ...volume('archive', 'disk', { weekly: 'weekly-proof' }), driver: 'archive.csi.example' };
+  const alsoSource = volume('logs', 'disk', { daily: 'daily-proof' });
+  const rows = snapshotStorageRows([check([source, another, alsoSource])], []);
+  assert.deepEqual(rows.map(row => [row.storageClass, row.driver, row.volumes.length]), [
+    ['disk', driver, 2], ['disk', 'archive.csi.example', 1],
+  ]);
 });

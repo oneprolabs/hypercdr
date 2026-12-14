@@ -37,7 +37,7 @@ func TestInstallerPreauthorizesOptionalManagedFeatures(t *testing.T) {
 	for _, required := range []struct {
 		group, resource, verbs string
 	}{
-		{"storage.k8s.io", "storageclasses", "get list watch create"},
+		{"storage.k8s.io", "storageclasses", "get list watch create delete"},
 		{"storage.k8s.io", "csidrivers", "get list watch"},
 		{"snapshot.storage.k8s.io", "volumesnapshotclasses", "get list watch"},
 		{"snapshot.storage.k8s.io", "volumesnapshots", "get list watch create update delete"},

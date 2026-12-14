@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -20,10 +21,14 @@ import (
 var snapshotValidationClasses = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}
 
 type SnapshotStorageSelection struct {
-	TemporaryParameters *map[string]string `json:"temporaryParameters,omitempty"`
-	Namespace           string             `json:"namespace"`
-	PVC                 string             `json:"pvc"`
-	SnapshotClass       string             `json:"snapshotClass"`
+	DeleteStorageClass     string             `json:"deleteStorageClass,omitempty"`
+	TemplateStorageClass   string             `json:"templateStorageClass,omitempty"`
+	NewTemporaryClass      string             `json:"newTemporaryClass,omitempty"`
+	ExistingTemporaryClass string             `json:"existingTemporaryClass,omitempty"`
+	TemporaryParameters    *map[string]string `json:"temporaryParameters,omitempty"`
+	Namespace              string             `json:"namespace"`
+	PVC                    string             `json:"pvc"`
+	SnapshotClass          string             `json:"snapshotClass"`
 }
 
 func (r *KubernetesClusterReader) boundSnapshotDriver(ctx context.Context, namespace, name, storageClass string) (string, error) {
@@ -76,16 +81,23 @@ func temporaryStorageFingerprint(class *storagev1.StorageClass) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorage(ctx context.Context, source *storagev1.StorageClass, parameters map[string]string) (*storagev1.StorageClass, error) {
+func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorage(ctx context.Context, source *storagev1.StorageClass, parameters map[string]string, name string) (*storagev1.StorageClass, error) {
+	return r.prepareSnapshotTemporaryStorageFrom(ctx, source, source, parameters, name)
+}
+
+func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorageFrom(ctx context.Context, source, template *storagev1.StorageClass, parameters map[string]string, name string) (*storagev1.StorageClass, error) {
 	if source.UID == "" {
 		return nil, fmt.Errorf("source storage class identity is missing")
 	}
-	candidate := source.DeepCopy()
+	candidate := template.DeepCopy()
 	policy := corev1.PersistentVolumeReclaimDelete
 	candidate.ReclaimPolicy = &policy
 	candidate.Parameters = parameters
-	key := temporaryStorageFingerprint(candidate)
-	candidate.ObjectMeta = metav1.ObjectMeta{Name: "hcdr-snapshot-temp-" + key[:24], Labels: map[string]string{temporarySnapshotSourceLabel: string(source.UID)}}
+	if name == "" {
+		key := temporaryStorageFingerprint(candidate)
+		name = "hcdr-snapshot-temp-" + key[:24]
+	}
+	candidate.ObjectMeta = metav1.ObjectMeta{Name: name, Labels: map[string]string{temporarySnapshotSourceLabel: string(source.UID)}}
 	classes := r.clientset.StorageV1().StorageClasses()
 	class, err := classes.Create(ctx, candidate, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
@@ -104,4 +116,97 @@ func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorage(ctx context.Co
 		return nil, fmt.Errorf("temporary storage class %s does not match the requested configuration", candidate.Name)
 	}
 	return class, nil
+}
+
+func eligibleExistingSnapshotClass(class *storagev1.StorageClass, source, driver string) bool {
+	return class.Name != source && class.UID != "" && class.DeletionTimestamp == nil && class.Provisioner == driver &&
+		(class.ReclaimPolicy == nil || *class.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete)
+}
+
+func (r *KubernetesClusterReader) CreateSnapshotBackupStorage(ctx context.Context, source string, selection SnapshotStorageSelection) (StorageValidationResult, error) {
+	result := StorageValidationResult{StorageClass: source, SourceOnly: true, StartedAt: time.Now().UTC()}
+	if selection.NewTemporaryClass == "" || selection.NewTemporaryClass == source || selection.TemporaryParameters == nil || selection.ExistingTemporaryClass != "" {
+		return result, fmt.Errorf("provide a distinct backup StorageClass name and parameters")
+	}
+	driver, err := r.boundSnapshotDriver(ctx, selection.Namespace, selection.PVC, source)
+	if err != nil {
+		return result, err
+	}
+	class, err := r.clientset.StorageV1().StorageClasses().Get(ctx, source, metav1.GetOptions{})
+	if err != nil {
+		return result, err
+	}
+	if class.DeletionTimestamp != nil {
+		return result, fmt.Errorf("source StorageClass %s is being deleted", source)
+	}
+	template := class
+	if name := selection.TemplateStorageClass; name != "" && name != source {
+		template, err = r.clientset.StorageV1().StorageClasses().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return result, err
+		}
+		if !eligibleExistingSnapshotClass(template, source, driver) && !ownedSnapshotBackupClass(template, class) {
+			return result, fmt.Errorf("StorageClass %s is not compatible with CSI driver %s", name, driver)
+		}
+	}
+	created, err := r.prepareSnapshotTemporaryStorageFrom(ctx, class, template, *selection.TemporaryParameters, selection.NewTemporaryClass)
+	if err != nil {
+		return result, err
+	}
+	result.Driver = driver
+	result.TemporaryStorageClass = created.Name
+	result.TemporaryFingerprint = temporaryStorageFingerprint(created)
+	result.Status = "created"
+	result.CompletedAt = time.Now().UTC()
+	return result, nil
+}
+
+func ownedSnapshotBackupClass(class, source *storagev1.StorageClass) bool {
+	return class.Name != source.Name && source.UID != "" && class.UID != "" &&
+		class.DeletionTimestamp == nil && class.Labels[temporarySnapshotSourceLabel] == string(source.UID) &&
+		class.Provisioner == source.Provisioner && class.ReclaimPolicy != nil && *class.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete
+}
+
+func (r *KubernetesClusterReader) DeleteSnapshotBackupStorage(ctx context.Context, source string, selection SnapshotStorageSelection) (StorageValidationResult, error) {
+	result := StorageValidationResult{StorageClass: source, SourceOnly: true, StartedAt: time.Now().UTC()}
+	driver, err := r.boundSnapshotDriver(ctx, selection.Namespace, selection.PVC, source)
+	if err != nil {
+		return result, err
+	}
+	classes := r.clientset.StorageV1().StorageClasses()
+	business, err := classes.Get(ctx, source, metav1.GetOptions{})
+	if err != nil {
+		return result, err
+	}
+	name := selection.DeleteStorageClass
+	class, err := classes.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return result, err
+	}
+	if !ownedSnapshotBackupClass(class, business) || class.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" || class.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
+		return result, fmt.Errorf("StorageClass %s is not an eligible HyperCDR managed backup class", name)
+	}
+	claims, err := r.clientset.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return result, err
+	}
+	for _, claim := range claims.Items {
+		if claim.Spec.StorageClassName != nil && *claim.Spec.StorageClassName == name {
+			return result, fmt.Errorf("StorageClass %s is referenced by PVC %s/%s", name, claim.Namespace, claim.Name)
+		}
+	}
+	volumes, err := r.clientset.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return result, err
+	}
+	for _, volume := range volumes.Items {
+		if volume.Spec.StorageClassName == name {
+			return result, fmt.Errorf("StorageClass %s is referenced by PV %s", name, volume.Name)
+		}
+	}
+	if err := classes.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &class.UID, ResourceVersion: &class.ResourceVersion}}); err != nil {
+		return result, err
+	}
+	result.Driver, result.TemporaryStorageClass, result.Status, result.CompletedAt = driver, name, "deleted", time.Now().UTC()
+	return result, nil
 }

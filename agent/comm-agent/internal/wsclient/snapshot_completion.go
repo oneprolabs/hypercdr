@@ -20,7 +20,7 @@ func (c *Client) agentCapabilities() []string {
 	if provider, ok := c.collector.(interface {
 		StorageValidationReader() *kube.KubernetesClusterReader
 	}); ok && provider.StorageValidationReader() != nil {
-		capabilities = append(capabilities, "source-storage-validation-v1", "snapshot-storage-selection-v1")
+		capabilities = append(capabilities, "source-storage-validation-v1", "snapshot-storage-selection-v1", "snapshot-existing-storage-v2", "snapshot-storage-template-v1")
 	}
 	_, completion := c.applier.(interface {
 		ReadSnapshotBackupCompletion(context.Context, string, string) (map[string]any, error)

@@ -823,20 +823,22 @@ func backupInventoryVolumeProgressPayload(progress VolumeProgress) map[string]an
 	items := make([]map[string]any, 0, len(progress.Items))
 	for _, item := range progress.Items {
 		items = append(items, map[string]any{
-			"kind":             item.Kind,
-			"volume":           item.Volume,
-			"pod":              item.Pod,
-			"namespace":        item.Namespace,
-			"startedAt":        item.StartedAt,
-			"name":             item.Name,
-			"phase":            item.Phase,
-			"bytesDone":        item.BytesDone,
-			"totalBytes":       item.TotalBytes,
-			"incrementalBytes": item.IncrementalBytes,
-			"incrementalKnown": item.IncrementalKnown,
-			"cacheStats":       item.CacheStats,
-			"knownTotal":       item.KnownTotal,
-			"message":          item.Message,
+			"kind":               item.Kind,
+			"snapshotClass":      item.SnapshotClass,
+			"backupStorageClass": item.BackupStorageClass,
+			"volume":             item.Volume,
+			"pod":                item.Pod,
+			"namespace":          item.Namespace,
+			"startedAt":          item.StartedAt,
+			"name":               item.Name,
+			"phase":              item.Phase,
+			"bytesDone":          item.BytesDone,
+			"totalBytes":         item.TotalBytes,
+			"incrementalBytes":   item.IncrementalBytes,
+			"incrementalKnown":   item.IncrementalKnown,
+			"cacheStats":         item.CacheStats,
+			"knownTotal":         item.KnownTotal,
+			"message":            item.Message,
 		})
 	}
 	return map[string]any{
