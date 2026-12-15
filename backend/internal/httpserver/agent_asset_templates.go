@@ -211,7 +211,6 @@ AGENT_POD_SECURITY_CONTEXT_BLOCK=$'      securityContext:\n        fsGroup: 6553
 AGENT_CONTAINER_SECURITY_CONTEXT_BLOCK=""
 AGENT_PLATFORM_RBAC_RULES=""
 RESET_AGENT_CREDENTIAL="true"
-SKIP_IMAGE_PREFLIGHT="false"
 IMAGE_PULL_PREFLIGHT="true"
 WAIT_READY="true"
 WAIT_TIMEOUT=""
@@ -362,7 +361,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --skip-image-preflight)
-      SKIP_IMAGE_PREFLIGHT="${2:-}"
+      # Legacy option for the removed installer-host DNS check.
       shift 2
       ;;
     --image-pull-preflight)
@@ -652,39 +651,6 @@ image_registry_host() {
   if [[ "$first" == *.* || "$first" == *:* || "$first" == "localhost" ]]; then
     echo "${first%%:*}"
   fi
-}
-
-is_ipv4_address() {
-  local host="$1"
-  [[ "$host" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
-}
-
-check_registry_host() {
-  local image="$1"
-  local host
-  host="$(image_registry_host "$image")"
-  if [[ -z "$host" ]]; then
-    return 0
-  fi
-  if is_ipv4_address "$host"; then
-    return 0
-  fi
-  if command -v getent >/dev/null 2>&1; then
-    if getent hosts "$host" >/dev/null 2>&1; then
-      return 0
-    fi
-  elif command -v nslookup >/dev/null 2>&1; then
-    if nslookup "$host" >/dev/null 2>&1; then
-      return 0
-    fi
-  else
-    log_warn "Cannot verify registry host ${host}; getent/nslookup is unavailable"
-    return 0
-  fi
-  log_error "Image registry host '${host}' from image '${image}' is not resolvable on this machine."
-  log_error "The component images in the active HyperCDR release manifest must be reachable from every managed cluster node."
-  log_error "Use --skip-image-preflight true only when cluster nodes already have these images cached or resolve the registry through node-local configuration."
-  exit 1
 }
 
 download_registry_ca() {
@@ -1057,13 +1023,35 @@ kubectl_apply_retry() {
 }
 
 preflight_image_pull() {
-  local name="$1"
-  local image="$2"
-  local command_yaml="$3"
+  local name="$1" image="$2" command_yaml="$3"
   local target_namespace="${PREFLIGHT_NAMESPACE:-$NAMESPACE}"
-  log_info "Checking whether cluster nodes can pull image ${image}"
-  kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
-  cat <<YAML | kubectl_apply_retry >/dev/null
+  local attempt pod status
+  for attempt in 1 2 3; do
+    pod="${name}-${attempt}"
+    log_info "Checking image ${image} on a cluster node (attempt ${attempt}/3)"
+    if preflight_image_pull_attempt "$pod" "$image" "$command_yaml" "$target_namespace"; then
+      kubectl -n "$target_namespace" delete pod "$pod" --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+      log_ok "Image available on the preflight node for ${image}"
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$status" != "2" || "$attempt" == "3" ]]; then
+      log_error "Image preflight failed for ${image} on attempt ${attempt}/3"
+      kubectl -n "$target_namespace" describe pod "$pod" --request-timeout=10s >&2 || true
+    fi
+    kubectl -n "$target_namespace" delete pod "$pod" --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+    if [[ "$status" != "2" || "$attempt" == "3" ]]; then
+      return 1
+    fi
+    log_warn "Retrying image preflight in 3 seconds"
+    sleep 3
+  done
+}
+
+preflight_image_pull_attempt() {
+  local name="$1" image="$2" command_yaml="$3" target_namespace="$4"
+  cat <<YAML | kubectl_apply_retry >/dev/null || return 1
 apiVersion: v1
 kind: Pod
 metadata:
@@ -1096,50 +1084,33 @@ ${IMAGE_PULL_SECRETS_BLOCK}
         runAsUser: 1000
 ${command_yaml}
 YAML
-  local deadline=$((SECONDS + HCDR_INSTALL_TIMEOUT_SECONDS))
-  local pull_retry_logged="false"
+  # Keep a stalled probe from consuming the entire installation deadline.
+  local deadline=$((SECONDS + 120))
+  local state node phase waiting terminated message
   while [[ $SECONDS -lt $deadline ]]; do
-    local phase waiting terminated
-    phase="$(kubectl -n "$target_namespace" get pod "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-    waiting="$(kubectl -n "$target_namespace" get pod "$name" -o jsonpath='{.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)"
-    terminated="$(kubectl -n "$target_namespace" get pod "$name" -o jsonpath='{.status.containerStatuses[0].state.terminated.reason}' 2>/dev/null || true)"
+    state="$(kubectl -n "$target_namespace" get pod "$name" --request-timeout=10s -o jsonpath='{.spec.nodeName}{"|"}{.status.phase}{"|"}{.status.containerStatuses[0].state.waiting.reason}{"|"}{.status.containerStatuses[0].state.terminated.reason}{"|"}{.status.containerStatuses[0].state.waiting.message}' 2>/dev/null || true)"
+    IFS='|' read -r node phase waiting terminated message <<< "$state"
     case "$waiting" in
       ErrImagePull|ImagePullBackOff)
-        if [[ "$pull_retry_logged" != "true" ]]; then
-          log_info "Image pull is being retried (${waiting}); waiting within the installation time limit."
-          pull_retry_logged="true"
-        fi
+        log_warn "Image pull failed on node ${node:-unknown}: ${waiting}: ${message}"
+        return 2
         ;;
-      InvalidImageName)
-        log_error "Image pull preflight failed for ${image}: ${waiting}"
-        log_error "The image reference is invalid. Check the managed release manifest."
-        kubectl -n "$target_namespace" describe pod "$name" >&2 || true
-        kubectl -n "$target_namespace" get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
-        kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-        return 1
-        ;;
-      CreateContainerConfigError|CreateContainerError)
-        log_error "Image preflight container could not start for ${image}: ${waiting}"
-        log_error "Check the image entrypoint and Kubernetes security-context compatibility. The image itself may already be present on the node."
-        kubectl -n "$target_namespace" describe pod "$name" >&2 || true
-        kubectl -n "$target_namespace" get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
-        kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+      InvalidImageName|CreateContainerConfigError|CreateContainerError)
+        log_error "Image preflight could not start on node ${node:-unknown}: ${waiting}: ${message}"
         return 1
         ;;
     esac
-    if [[ "$phase" == "Running" || "$phase" == "Succeeded" || "$terminated" != "" ]]; then
-      kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-      log_ok "Image pull preflight passed for ${image}"
+    if [[ "$phase" == "Running" || "$phase" == "Succeeded" || -n "$terminated" ]]; then
       return 0
+    fi
+    if [[ "$phase" == "Failed" ]]; then
+      log_error "Image preflight pod failed on node ${node:-unknown}"
+      return 1
     fi
     sleep 3
   done
-  log_error "Image pull preflight timed out for ${image}"
-  log_error "The cluster did not start the preflight pod within the installation time limit. Check node scheduling, image pull, and registry connectivity."
-  kubectl -n "$target_namespace" describe pod "$name" >&2 || true
-  kubectl -n "$target_namespace" get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
-  kubectl -n "$target_namespace" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  return 1
+  log_warn "Image preflight timed out on node ${node:-not scheduled}; check scheduling and image pull events."
+  return 2
 }
 
 check_existing_velero_installation() {
@@ -1191,15 +1162,6 @@ check_existing_velero_installation() {
     exit 1
   fi
 }
-
-if [[ "$SKIP_IMAGE_PREFLIGHT" != "true" ]]; then
-  log_info "Checking registry host resolution"
-  check_registry_host "$AGENT_IMAGE"
-  if [[ "$INSTALL_VELERO" == "true" ]]; then
-    check_registry_host "$VELERO_IMAGE"
-  fi
-  log_ok "Registry host resolution check passed"
-fi
 
 AGENT_DEPLOYMENT_EXISTS="false"
 check_existing_velero_installation
