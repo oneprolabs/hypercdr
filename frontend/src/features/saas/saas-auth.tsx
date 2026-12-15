@@ -16,10 +16,10 @@ export async function publicRequest<T>(path: string, body?: unknown): Promise<T>
   if (!response.ok) throw new PublicAuthError(data.message || 'The request could not be completed. Please try again.', data.error, Number(data.retryAfterSeconds || response.headers.get('Retry-After')));
   return data as T;
 }
-function useAuthConfig() {
+function useAuthConfig(enabled = true) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { let active = true; void publicRequest<AuthConfig>('/config').then(v => { if (active) setConfig(v); }).catch(e => { if (active) setError(e.message); }); return () => { active = false; }; }, []);
+  useEffect(() => { if (!enabled) return; let active = true; void publicRequest<AuthConfig>('/config').then(v => { if (active) setConfig(v); }).catch(e => { if (active) setError(e.message); }); return () => { active = false; }; }, [enabled]);
   return { config, error };
 }
 function finishLogin(value: ApiLoginResponse) {
@@ -75,7 +75,7 @@ export function PublicAuthPage() {
   const exchanging = window.location.pathname === '/auth/complete';
   const google = params.get('provider') === 'google';
   const token = params.get('token') || '';
-  const { config, error: configError } = useAuthConfig();
+  const { config, error: configError } = useAuthConfig(!exchanging && (!joining || Boolean(token)));
   const [email, setEmail] = useState('');
   const [organization, setOrganization] = useState('');
   const [displayName, setDisplayName] = useState('');
