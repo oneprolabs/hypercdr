@@ -3,13 +3,12 @@ import { useBusinessPermission } from '../../auth/business-access';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, ChevronDown, Plus, Clock, Edit2, Eye, History, Layers, MoreVertical, RefreshCw, Search, ShieldCheck, Sun, Trash2, X, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { apiDelete, apiGet, apiPatch, apiPost } from '../../api/client';
+import { apiDelete, apiPatch, apiPost } from '../../api/client';
 import ListToolbarControls, { listToolbarQueryFields, matchesColumnFilterToken, parseColumnFilterToken } from '../../components/list-toolbar-controls';
 import { ModalFrame } from '../../components/modal-frame';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
 import { getUserTimeZone, userTimeZoneLabel } from '../../lib/date-time';
 import { scheduleUTCToDisplay } from '../../lib/policy-schedule';
-import { listItems, type ApiList } from '../recovery/types';
 import { PolicyFormFields } from './policy-form-fields';
 import { retentionRuleSummary, type RetentionRule } from './retention-model';
 import { ResourceCreateDrawer } from '../../components/resource-create-drawer';
@@ -26,7 +25,12 @@ const formatPolicySchedule=(policy:Pick<PolicyItem,'composition'|'type'|'interva
 const mapPolicy=(policy:ApiPolicy):PolicyItem=>{const display=scheduleUTCToDisplay(policy);return{id:policy.id,name:policy.name,composition:['manual','combined','schedule','retention'].includes(policy.composition)?policy.composition as PolicyComposition:'combined',type:['daily','weekly','monthly'].includes(policy.scheduleType)?policy.scheduleType as PolicyScheduleType:'interval',intervalValue:policy.intervalValue||1,intervalUnit:policy.intervalUnit==='minute'||policy.intervalUnit==='minutes'?'minutes':'hours',...display,retention:policy.retentionCount||0,status:policy.status==='disabled'?'Disabled':'Active',bound:policy.boundCount||0,retentionRules:policy.retentionRules || [],retentionTimezone:policy.retentionTimezone}};
 function Info({label,value}:{label:string;value:string}){return <div className="rounded bg-slate-50 p-3"><p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{label}</p><p className="mt-1 truncate text-xs font-bold text-slate-700">{value}</p></div>}
 
-export default function PolicyPage({ policies, setPolicies }: { policies: PolicyItem[]; setPolicies: React.Dispatch<React.SetStateAction<PolicyItem[]>> }) {
+export default function PolicyPage({ policies, setPolicies, loadState, refreshPolicies }: {
+  policies: PolicyItem[];
+  setPolicies: React.Dispatch<React.SetStateAction<PolicyItem[]>>;
+  loadState: 'loading' | 'ready' | 'error';
+  refreshPolicies: () => Promise<void>;
+}) {
   const canManage = useBusinessPermission('policy.manage');
   const [query, setQuery] = useState('');
   const [queryField, setQueryField] = useState('name');
@@ -251,11 +255,9 @@ export default function PolicyPage({ policies, setPolicies }: { policies: Policy
 				? await apiPatch<ApiPolicy>(`/api/v1/policies/${editingPolicyId}`, input)
 				: await createPolicy<ApiPolicy>(policyForm);
       const mapped = mapPolicy(created);
-      if (editingPolicyId) setPolicies(prev => prev.some(p => p.id === mapped.id) ? prev.map(p => p.id === mapped.id ? mapped : p) : [mapped, ...prev]);
-      else {
-        const current = await apiGet<ApiList<ApiPolicy>>('/api/v1/policies');
-        setPolicies(listItems(current).map(mapPolicy));
-      }
+      setPolicies(previous => previous.some(policy => policy.id === mapped.id)
+        ? previous.map(policy => policy.id === mapped.id ? mapped : policy)
+        : [mapped, ...previous]);
       closePolicyModal();
     } catch (error) {
 			setPolicyError(error instanceof Error ? error.message : 'Failed to save policy');
@@ -331,6 +333,7 @@ export default function PolicyPage({ policies, setPolicies }: { policies: Policy
                 queryField={queryField}
                 setQueryField={setQueryField}
                 queryFields={policyQueryFields}
+                tagPlacement={{ filterLabel: 'Policy composition' }}
                 tags={[
                   { value: 'manual', label: 'Manual', count: policies.filter(policy => policy.composition === 'manual').length },
                   { value: 'combined', label: 'Schedule + Retention', count: policies.filter(policy => policy.composition === 'combined').length },
@@ -351,12 +354,18 @@ export default function PolicyPage({ policies, setPolicies }: { policies: Policy
                 visibleColumns={visibleColumns}
                 setVisibleColumns={setVisibleColumns}
                 onRefresh={() => {
-                  setPolicies(prev => [...prev]);
+                  void refreshPolicies();
                   setSelectedPolicyIds([]);
                 }}
               />
             </div>
           </div>
+          {loadState === 'error' && (
+            <div className="flex items-center gap-3 px-4 py-3" role="alert">
+              <span>Unable to load protection policies.</span>
+              <button type="button" className="hbdr-btn-secondary" onClick={() => void refreshPolicies()}>Retry</button>
+            </div>
+          )}
           <HyperTable
             variant="page"
             density="comfortable"
@@ -366,7 +375,7 @@ export default function PolicyPage({ policies, setPolicies }: { policies: Policy
             onRowClick={row => toggleSelectedPolicy(row.id)}
             getRowClassName={row => selectedPolicyIds.includes(row.id) ? 'hbdr-dr-row-selected' : ''}
             selectedCount={selectedPolicyIds.length}
-            emptyMessage={policies.length === 0 ? 'No DR policies yet' : 'No policies match the current filters'}
+            emptyMessage={loadState === 'loading' ? 'Loading protection policies…' : loadState === 'error' ? 'Protection policies unavailable' : policies.length === 0 ? 'No DR policies yet' : 'No policies match the current filters'}
             className="hbdr-policy-hyper-table"
           />
         </div>

@@ -20,12 +20,18 @@ export default function TagManagementPage<T extends TagCluster>({
   setTags,
   clusters,
   setClusters,
+  tagListState,
+  tagAttachmentsState,
+  retry,
   toast,
 }: {
   tags: TagItem[];
   setTags: React.Dispatch<React.SetStateAction<TagItem[]>>;
   clusters: T[];
   setClusters: React.Dispatch<React.SetStateAction<T[]>>;
+  tagListState: 'loading' | 'ready' | 'error';
+  tagAttachmentsState: 'loading' | 'ready' | 'error';
+  retry: () => void;
   toast: (msg: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -37,11 +43,20 @@ export default function TagManagementPage<T extends TagCluster>({
   const [tagBulkMenuOpen, setTagBulkMenuOpen] = useState(false);
   const timeZone = getUserTimeZone();
 
-  const tagResources = (tagId: string) => clusters.flatMap(cluster =>
-    cluster.apps
-      .filter(app => (app.tags || []).includes(tagId))
-      .map(app => `${cluster.name} / ${app.name}`)
-  );
+  const resourcesByTag = useMemo(() => {
+    const entries = new Map<string, string[]>();
+    for (const cluster of clusters) {
+      for (const app of cluster.apps) {
+        for (const id of new Set(app.tags || [])) {
+          const names = entries.get(id) || [];
+          names.push(`${cluster.name} / ${app.name}`);
+          entries.set(id, names);
+        }
+      }
+    }
+    return entries;
+  }, [clusters]);
+  const tagResources = (tagId: string) => resourcesByTag.get(tagId) || [];
   const filteredTags = tags.filter(tag => {
     const keyword = query.trim().toLowerCase();
     if (!keyword) return true;
@@ -108,14 +123,14 @@ export default function TagManagementPage<T extends TagCluster>({
         const resources = tagResources(info.row.original.id);
         return (
           <span className="hbdr-tag-resources">
-            {resources.length > 0 ? resources.slice(0, 2).join(', ') : 'Not attached'}
+            {resources.length > 0 ? resources.slice(0, 2).join(', ') : tagAttachmentsState === 'ready' ? 'Not attached' : '—'}
             {resources.length > 2 ? ` +${resources.length - 2}` : ''}
           </span>
         );
       },
       meta: { title: tag => {
         const resources = tagResources(tag.id);
-        return resources.length > 0 ? resources.join(', ') : 'Not attached';
+        return resources.length > 0 ? resources.join(', ') : tagAttachmentsState === 'ready' ? 'Not attached' : '—';
       } },
     },
     {
@@ -128,7 +143,7 @@ export default function TagManagementPage<T extends TagCluster>({
       cell: info => formatLocalDateTime(info.row.original.createdAt) || '-',
       meta: { title: tag => formatLocalDateTime(tag.createdAt) || '-' },
     },
-  ], [allVisibleTagsSelected, selectedTagIds, clusters, timeZone]);
+  ], [allVisibleTagsSelected, selectedTagIds, resourcesByTag, tagAttachmentsState, timeZone]);
   const openCreateTag = () => {
     setEditingTag(null);
     setDraftName('');
@@ -217,7 +232,16 @@ export default function TagManagementPage<T extends TagCluster>({
             <label className="hbdr-dr-search hbdr-tag-quick-search"><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Quick search" /></label>
           </div>
         </div>
-        <HyperTable
+        {tagListState === 'error' || tagAttachmentsState === 'error' ? (
+          <div className="flex items-center gap-3 px-4 py-3" role="alert">
+            <span>{tagListState === 'error' ? 'Tags could not be loaded.' : 'Tag attachments could not be loaded.'}</span>
+            <button type="button" className="hbdr-dr-more" onClick={retry}>Retry</button>
+          </div>
+        ) : null}
+        {tagListState === 'loading' || (tags.length > 0 && tagAttachmentsState === 'loading') ? (
+          <p className="px-4 py-3" role="status">{tagListState === 'loading' ? 'Loading tags…' : 'Loading tag attachments…'}</p>
+        ) : null}
+        {(tagListState === 'ready' || tags.length > 0) && <HyperTable
           variant="page"
           density="comfortable"
           columns={tagTableColumns}
@@ -228,7 +252,7 @@ export default function TagManagementPage<T extends TagCluster>({
           selectedCount={selectedTagIds.length}
           emptyMessage={query ? 'No tags match the current search.' : 'No tags have been created.'}
           className="hbdr-tag-hyper-table"
-        />
+        />}
       </div>
 
       <AnimatePresence>

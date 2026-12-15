@@ -11,8 +11,8 @@ import type { ApiCluster } from '../features/recovery/platform-types.ts';
 type CurrentScope = () => boolean;
 const activityTypes = ['backup', 'restore', 'drill', 'takeover', 'storage-sync', 'schedule-sync', 'protection-cleanup', 'retention-cleanup', 'task-abort'];
 // Dashboard totals need the complete summary history, not the first 500 global tasks.
-// Other views keep their bounded activity feed. Full payloads are never fetched.
-const readActivityTasks = (completeHistory = false) => listTasks({ view: 'summary', types: activityTypes, ...(completeHistory ? {} : { limit: 500 }) });
+// Other views keep their bounded activity feed and richer summaries.
+const readActivityTasks = (completeHistory = false) => listTasks({ view: completeHistory ? 'dashboard' : 'summary', types: activityTypes, ...(completeHistory ? {} : { limit: 500 }) });
 
 async function completePlanTasks(tasks: ApiTask[], plans: ApiProtectionPlan[], isCurrent: CurrentScope) {
   if (!isCurrent()) return null;
@@ -45,7 +45,7 @@ export function loadApplicationCatalog(signal: AbortSignal) {
   ]);
 }
 
-export async function loadPlatformSnapshot(isCurrent: CurrentScope, onClusters?: (clusters: ApiCluster[]) => void, completeHistory = false, onInventory?: (inventory: { clusters: ApiCluster[]; applications: ApiApplication[]; plans: ApiProtectionPlan[] }) => void, planActivity = false) {
+export async function loadPlatformSnapshot(isCurrent: CurrentScope, onClusters?: (clusters: ApiCluster[]) => void, completeHistory = false, onInventory?: (inventory: { clusters: ApiCluster[]; applications: ApiApplication[]; plans: ApiProtectionPlan[] }) => void, planActivity = false, includeTags = true) {
   if (!isCurrent()) return null;
   const clusterRequest = listClusters();
   void clusterRequest.then(response => { if (isCurrent()) onClusters?.(listItems(response)); }).catch(() => undefined);
@@ -56,7 +56,7 @@ export async function loadPlatformSnapshot(isCurrent: CurrentScope, onClusters?:
   });
   void inventoryRequest.catch(() => undefined);
   const [clusterRes, appRes, storageRes, policyRes, planRes, taskRes, tagRes, pointRes] = await Promise.all([
-    clusterRequest, appRequest, listStorageRepositories(), listPolicies(), planRequest, planActivity ? Promise.resolve({ items: [] }) : readActivityTasks(completeHistory), listTags(), planActivity ? Promise.resolve({ items: [] }) : listRestorePoints(true, completeHistory ? 0 : 500),
+    clusterRequest, appRequest, listStorageRepositories(), listPolicies(), planRequest, planActivity ? Promise.resolve({ items: [] }) : readActivityTasks(completeHistory), includeTags ? listTags().then(listItems) : Promise.resolve(null), planActivity ? Promise.resolve({ items: [] }) : listRestorePoints(true, completeHistory ? 0 : 500),
   ]);
   await inventoryRequest;
   if (!isCurrent()) return null;
@@ -65,7 +65,7 @@ export async function loadPlatformSnapshot(isCurrent: CurrentScope, onClusters?:
   if (tasks === null) return null;
   return {
     clusters: listItems(clusterRes), applications: listItems(appRes), storage: listItems(storageRes), policies: listItems(policyRes),
-    plans, tasks, tags: listItems(tagRes), restorePoints: listItems(pointRes),
+    plans, tasks, tags: tagRes, restorePoints: listItems(pointRes),
   };
 }
 
@@ -92,9 +92,16 @@ export async function loadTopologySnapshot(isCurrent: CurrentScope) {
 
 // Cluster cards need persisted DR relationships even on a fresh page load.
 // Inventory and activity remain on demand; roles require only the plan list.
-export async function loadClusterSummarySnapshot(isCurrent: CurrentScope) {
+export async function loadClusterSummarySnapshot(isCurrent: CurrentScope, onClusters?: (clusters: ApiCluster[]) => void) {
   if (!isCurrent()) return null;
-  const [clusterRes, planRes] = await Promise.all([listClusters(), listProtectionPlans()]);
+  const clustersRequest = listClusters().then(response => {
+    const clusters = listItems(response);
+    if (isCurrent()) onClusters?.(clusters);
+    return clusters;
+  });
+  const [clusters, plans] = await Promise.allSettled([clustersRequest, listProtectionPlans()]);
   if (!isCurrent()) return null;
-  return { clusters: listItems(clusterRes), plans: listItems(planRes) };
+  if (clusters.status === 'rejected') throw clusters.reason;
+  if (plans.status === 'rejected') throw plans.reason;
+  return { clusters: clusters.value, plans: listItems(plans.value) };
 }

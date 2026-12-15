@@ -368,6 +368,14 @@ body {
   background: linear-gradient(180deg, #68a5d7, #4685bf) !important;
 }
 
+.premium-login button.bg-blue-600.hbdr-login-submit {
+  background: linear-gradient(180deg, #68a5d7, #4685bf) !important;
+}
+
+.premium-login button.bg-blue-600.hbdr-login-submit:hover {
+  background: #bebdff !important;
+}
+
 .premium-app {
   background: #f3f3f3;
 }
@@ -4469,6 +4477,16 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   display: grid;
   grid-template-columns: 170px minmax(220px, 1fr) 28px;
   align-items: center;
+}
+
+.hbdr-list-filter-drawer {
+  max-width: 100vw;
+}
+
+@media (max-width: 600px) {
+  .hbdr-list-filter-drawer .hbdr-advanced-filter-row {
+    grid-template-columns: clamp(84px, 24vw, 170px) minmax(0, 1fr) 28px;
+  }
 }
 
 .hbdr-advanced-filter-row label,
@@ -14913,7 +14931,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   max-width: 440px !important;
   justify-self: end !important;
   border-radius: 4px !important;
-  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
   background: rgba(46, 39, 49, 0.78) !important;
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.38) !important;
   backdrop-filter: blur(10px);
@@ -15028,6 +15046,32 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 .premium-login .hbdr-login-password-field .hbdr-login-eye:focus-visible,
 .premium-login .hbdr-login-password-field .hbdr-login-eye:active {
   transform: none !important;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field {
+  --login-field-background: #171f28;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field input,
+#root .premium-login .premium-login-card .hbdr-login-password-field {
+  background: var(--login-field-background) !important;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field input::placeholder {
+  color: #929eac !important;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field input {
+  color: #ffffff !important;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field input:autofill {
+  -webkit-text-fill-color: #ffffff;
+  box-shadow: 0 0 0 100px var(--login-field-background) inset !important;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-field input:autofill:focus-visible {
+  box-shadow: 0 0 0 100px var(--login-field-background) inset, 0 0 0 3px rgba(79, 142, 194, 0.22) !important;
 }
 
 .hbdr-login-captcha-code {
@@ -30511,7 +30555,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-snapshot-editor-footer small { color: var(--hc-text-2); }
 .hbdr-snapshot-editor-footer .hbdr-snapshot-storage-actions { margin-left: auto; }
 #root .premium-app .hbdr-storage-validation .hbdr-snapshot-editor-apply { background: var(--hc-accent); color: white; border-color: var(--hc-accent); }
-
 .hbdr-snapshot-storage-table :is(td, th) { vertical-align: middle; }
 .hbdr-snapshot-storage-table td:last-child { white-space: nowrap; }
 .hbdr-snapshot-class-controls { display: flex; align-items: center; gap: 6px; }
@@ -30584,7 +30627,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   outline: 2px solid var(--hc-accent);
   outline-offset: -1px;
 }
-
 .hbdr-snapshot-managed-label {
   display: inline-block;
   margin-top: 3px;
@@ -30654,7 +30696,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   vertical-align: middle;
 }
 .hbdr-snapshot-row-status > svg { flex: none; }
-
 .hbdr-sv-steps {
   width: min(100%, 500px);
   margin-block: 6px;
@@ -30685,7 +30726,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   white-space: nowrap;
 }
 .hbdr-sv-steps li > small { grid-column: 2 / -1; }
-
 .hbdr-protect-wizard-backdrop.is-preparing-backup {
   justify-items: end;
   align-items: stretch;
@@ -30742,7 +30782,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-snapshot-storage-table tr.is-selected > :is(th, td) {
   background: color-mix(in srgb, var(--hc-accent) 7%, var(--hc-surface));
 }
-
 .hbdr-snapshot-configuration {
   display: grid;
   gap: 8px;
@@ -30754,7 +30793,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   padding-top: 10px;
   border-top: 1px solid var(--hc-border);
 }
-
 .hbdr-snapshot-config-header { padding-block: 6px 10px; }
 .hbdr-snapshot-config-header h3 { margin: 0 0 12px; font-size: 17px; }
 .hbdr-snapshot-config-header dl { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
@@ -30802,7 +30840,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   padding: 18px;
 }
 .hbdr-snapshot-config-close { float: inline-end; margin-inline-start: 8px; }
-
 .is-preparing-backup .hbdr-snapshot-config-dialog {
   transform: translateX(max(0px, (100vw - 1120px) / 2));
 }
@@ -30850,7 +30887,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
   .hbdr-snapshot-config-single { grid-template-rows: auto auto minmax(110px, 1fr) auto; }
   .hbdr-snapshot-config-single > footer { position: sticky; }
 }
-
 .hbdr-prepare-storage-steps {
   display: grid;
   gap: 12px;
@@ -30904,7 +30940,6 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 
 .hbdr-prepare-csi-scroll:has(.hbdr-prepare-storage-steps) > :is(h3, p, .hbdr-prepare-backup-notes) { display: none; }
 .hbdr-prepare-storage-active-class { display: block; color: var(--hc-text-2); }
-
 #root .premium-app .hbdr-prepare-storage-sharing {
   margin: 0;
   padding: 6px 9px;

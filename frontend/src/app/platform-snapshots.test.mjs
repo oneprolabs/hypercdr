@@ -264,6 +264,34 @@ test('fresh cluster summary restores source and target roles without visiting DR
   assert.deepEqual(paths.sort(), ['/api/v1/clusters', '/api/v1/protection-plans']);
 });
 
+test('cluster summary publishes inventory before a slow protection plan request', async t => {
+  setup(t);
+  const plans = deferred();
+  const published = deferred();
+  globalThis.fetch.mock.mockImplementation(async path => {
+    if (path === '/api/v1/protection-plans') return plans.promise;
+    return response({ items: [{ id: 'cluster' }] });
+  });
+  const result = loadClusterSummarySnapshot(() => true, published.resolve);
+  assert.deepEqual(await published.promise, [{ id: 'cluster' }]);
+  plans.resolve(response({ items: [{ id: 'plan' }] }));
+  assert.deepEqual((await result).plans, [{ id: 'plan' }]);
+});
+
+test('cluster summary still publishes inventory when plans fail first', async t => {
+  setup(t);
+  const clusters = deferred();
+  const seen = [];
+  globalThis.fetch.mock.mockImplementation(async path => {
+    if (path === '/api/v1/protection-plans') throw new Error('Plans unavailable');
+    return clusters.promise;
+  });
+  const result = loadClusterSummarySnapshot(() => true, items => seen.push(...items));
+  clusters.resolve(response({ items: [{ id: 'cluster' }] }));
+  await assert.rejects(result, /Plans unavailable/);
+  assert.deepEqual(seen, [{ id: 'cluster' }]);
+});
+
 test('cluster summary discards relationships when the session changes during loading', async t => {
   setup(t);
   const started = deferred();
@@ -284,9 +312,11 @@ test('dashboard snapshots read complete lightweight history; other views stay bo
   setup(t);
   const paths = [];
   globalThis.fetch.mock.mockImplementation(async path => { paths.push(path); return response({ items: [] }); });
-  await loadPlatformSnapshot(() => true, undefined, true);
+  const snapshot = await loadPlatformSnapshot(() => true, undefined, true, undefined, false, false);
+  assert.equal(snapshot.tags, null);
+  assert.ok(!paths.includes('/api/v1/tags'));
   await loadApplicationActivitySnapshot(() => true, true);
-  assert.ok(paths.filter(path => path.startsWith('/api/v1/tasks?')).every(path => path.includes('view=summary') && !path.includes('limit=')));
+  assert.ok(paths.filter(path => path.startsWith('/api/v1/tasks?')).every(path => path.includes('view=dashboard') && !path.includes('limit=')));
   paths.length = 0;
   await loadApplicationActivitySnapshot(() => true);
   assert.ok(paths.some(path => path.includes('limit=500')));

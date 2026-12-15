@@ -306,6 +306,7 @@ type TaskFilter struct {
 	Statuses              []string
 	Limit                 int
 	Summary               bool
+	DashboardSummary      bool
 }
 
 type PlatformSettings struct {

@@ -6,7 +6,7 @@ export interface TaskQuery {
   protectionPlanId?: string;
   protectionPlanIds?: string[];
   latestPerPlanType?: boolean;
-  view?: 'summary';
+  view?: 'summary' | 'dashboard';
   types?: string[];
   statuses?: string[];
   limit?: number;

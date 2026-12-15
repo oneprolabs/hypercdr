@@ -488,6 +488,7 @@ export default function StoragePage({
               queryField={queryField}
               setQueryField={setQueryField}
               queryFields={storageQueryFields}
+              tagPlacement={{ filterLabel: 'Storage type' }}
               tags={storageTypeOptions.map(option => ({ value: option.type, label: option.title, count: repos.filter(repo => repo.type === option.type).length }))}
               activeTags={activeTags}
               setActiveTags={setActiveTags}

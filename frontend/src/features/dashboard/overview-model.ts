@@ -103,18 +103,17 @@ export function buildOverviewModel(input: {
   const plans = cluster ? protectionPlans.filter(plan => planSourceId(plan, applications) === cluster.id) : [];
   const planIds = new Set(plans.map(plan => plan.id));
   const points = cluster ? restorePoints.filter(point => point.sourceClusterId === cluster.id && availablePoint(point, now)) : [];
+  const plansById = new Set(protectionPlans.map(plan => plan.id));
+  const pointsById = new Map(restorePoints.map(point => [point.id, point]));
   const scopedTasks = cluster ? tasks.filter(task => {
     if (!liveTask(task)) return false;
     const id = planIdOf(task);
     // Recovery executes on a target cluster. Plan/restore-point source identity
     // owns its dashboard scope; clusterId alone would credit the wrong cluster.
-    if (id) {
-      const plan = protectionPlans.find(item => item.id === id);
-      if (plan) return planIds.has(id);
-    }
+    if (id && plansById.has(id)) return planIds.has(id);
     const pointId = task.restorePointId || String(task.payload?.restorePointId || '');
     if (pointId) {
-      const point = restorePoints.find(item => item.id === pointId);
+      const point = pointsById.get(pointId);
       if (point) return point.sourceClusterId === cluster.id;
     }
     return task.clusterId === cluster.id;

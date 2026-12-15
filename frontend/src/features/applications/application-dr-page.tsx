@@ -3037,6 +3037,7 @@ export default function ApplicationDrPage(props: {
               queryField={queryField}
               setQueryField={setQueryField}
               queryFields={appQueryFields}
+              tagPlacement="toolbar"
               tags={[
                 ...tags.map(tag => ({ value: tag.id, label: tag.name, count: currentRows.filter(app => appHasTag(app, tag.id)).length })),
               ]}

@@ -252,3 +252,28 @@ func TestListTaskPageBreaksCreatedAtTiesByDescendingID(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardTaskProjectionKeepsHistoryIdentity(t *testing.T) {
+	repo := newTestStore(t)
+	payload := map[string]any{
+		"protectionPlanId": "legacy-plan", "restorePointId": "legacy-point",
+		"archivedClusterId": "old-cluster", "archivedAppId": "old-app",
+		"archivedProtectionPlanId": "old-plan", "recoveryStages": []string{"large-stage"},
+	}
+	task, err := repo.CreateTask(TaskInput{TenantID: DefaultTenantID, Type: "backup", Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := repo.ListTasksFiltered(TaskFilter{TenantID: DefaultTenantID, DashboardSummary: true})
+	if err != nil || len(items) != 1 || items[0].ID != task.ID {
+		t.Fatalf("dashboard tasks = %#v, err = %v", items, err)
+	}
+	for _, key := range []string{"protectionPlanId", "restorePointId", "archivedClusterId", "archivedAppId", "archivedProtectionPlanId"} {
+		if items[0].Payload[key] != payload[key] {
+			t.Errorf("%s lost in dashboard summary: %#v", key, items[0].Payload)
+		}
+	}
+	if _, ok := items[0].Payload["recoveryStages"]; ok {
+		t.Fatal("dashboard summary exposed unused stage payload")
+	}
+}

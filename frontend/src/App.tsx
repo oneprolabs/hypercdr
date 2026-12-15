@@ -962,12 +962,16 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     storageLoading,
     storageLoadError,
     refreshStorage,
+    refreshPolicies,
+    policyLoadState,
     policies,
     setPolicies,
     livePolicies,
     setLivePolicies,
     tags,
     setTags,
+    tagListState,
+    tagAttachmentsState,
     restorePointCount,
     setRestorePointCount,
     liveRestorePoints,
@@ -976,6 +980,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     setLiveApiClusters,
     liveApiStorageRepos,
     setLiveApiStorageRepos,
+    dashboardTasks,
     liveApiTasks,
     setLiveApiTasks,
     liveApiRestorePointViews,
@@ -1200,11 +1205,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     return token;
   }, [prefetchAgentToken, requestAgentToken, takePrefetchedAgentToken]);
 
-  useEffect(() => {
-    if (!authSession || view !== 'clusters' || !clusterRegistrationAllowed) return;
-    void prefetchAgentToken();
-  }, [authSession, clusterRegistrationAllowed, prefetchAgentToken, view]);
-
   const refreshLoginCaptcha = useCallback(async (clearError = true) => {
     if (authConfig.challengeMode !== 'image') return;
     try {
@@ -1381,6 +1381,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     resourceSessionOwnerRef.current = owner;
     clearTenantResourceState();
     setRegistrationRequested(false);
+    setTaskOperationFocus([]);
     setSavingTheme(false);
     setSavingTimeZone(false);
     setTimeZoneDrawerOpen(false);
@@ -1559,10 +1560,9 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
   ]);
 
 
-  const secondaryNav = useMemo(() => {
-    if (view === 'profile' && !modules.some(module => module.id === 'platform-users')) return null;
-    if (activeModule === 'overview') return null;
-    if (activeModule === 'dr') {
+  const getSecondaryNav = useCallback((module: TopModule) => {
+    if (module === 'overview') return null;
+    if (module === 'dr') {
       return {
         title: 'DR',
         items: [
@@ -1575,7 +1575,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
         ],
       };
     }
-    if (activeModule === 'ops') {
+    if (module === 'ops') {
       return {
         title: 'Operations',
         items: [
@@ -1600,7 +1600,12 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
             ...(authSession?.user.systemAdmin ? [{ label: 'Platform Version', desc: 'View the installed platform version and available updates', view: 'upgrades' as View, icon: ArrowUpCircle }, { label: 'Email Service', desc: 'Configure SMTP and test email delivery', view: 'email_settings' as View, icon: Mail }] : []),
           ],
     };
-  }, [activeModule, authSession?.user.systemAdmin, canReadDiagnostics, hasEnterpriseAuditModule, productCapabilities.advancedAudit?.enabled, productCapabilities.advancedIdentity?.enabled, visibleExtensionModules, view, modules]);
+  }, [authSession?.user.systemAdmin, canReadDiagnostics, hasEnterpriseAuditModule, productCapabilities.advancedAudit?.enabled, productCapabilities.advancedIdentity?.enabled, visibleExtensionModules, modules]);
+
+  const secondaryNav = useMemo(
+    () => view === 'profile' && !modules.some(module => module.id === 'platform-users') ? null : getSecondaryNav(activeModule),
+    [activeModule, getSecondaryNav, modules, view],
+  );
 
   useEffect(() => {
     if (!authSession || !secondaryNav || (activeModule !== 'settings' && activeModule !== 'ops')) return;
@@ -1626,7 +1631,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     }
     writeStoredView(nextView);
     // Display the target shell while the page module and data load.
-    if (nextView === 'storage' || nextView === 'applications') setView(nextView);
+    if (nextView === 'storage' || nextView === 'applications' || nextView === 'dr_tasks') setView(nextView);
     else React.startTransition(() => setView(nextView));
     setDiagnosticTaskId(nextView === 'logs' ? options.diagnosticTaskId || '' : '');
     if (nextView === 'applications') {
@@ -1835,7 +1840,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
               {loginError && <div className="hbdr-login-error">{loginError}</div>}
               {authMessage && <div className="hbdr-auth-success">{authMessage}</div>}
               <button
-                className="w-full bg-blue-600 text-white"
+                className={`w-full bg-blue-600 text-white${authFlow === 'login' ? ' hbdr-login-submit' : ''}`}
                 disabled={loginSubmitting || (authFlow === 'login' && !authConfig.challengeMode)}
                 onClick={() => void (authFlow === 'login' ? submitLogin() : authFlow === 'forgot' ? submitForgotPassword() : submitPasswordReset())}
               >
@@ -1904,8 +1909,8 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
           </div>
           <nav>
             {topNav.filter(item => item.key !== 'settings' || authSession?.user.role === 'admin' || visibleExtensionModules.some(module => module.navigation.group === 'settings')).map(item => {
-              const targetView = item.key === 'ops' && (hasEnterpriseAuditModule || productCapabilities.advancedAudit?.enabled)
-                ? (visibleExtensionModules.find(module => module.navigation.group === 'operations')?.view as View | undefined) || 'operations'
+              const targetView = item.key === 'ops' || item.key === 'settings'
+                ? getSecondaryNav(item.key)?.items[0]?.view ?? item.view
                 : item.view;
               const requiresOnboarding = ['dr', 'ops', 'config'].includes(item.key) && onboarding !== 'ready';
               const isDr = item.key === 'dr';
@@ -1916,13 +1921,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                   key={item.key}
                   onMouseEnter={() => prefetchView(targetView)}
                   onFocus={() => prefetchView(targetView)}
-                  onClick={() => openView(item.key === 'settings'
-                    ? (authSession?.user.systemAdmin
-                      ? (productCapabilities.advancedIdentity?.enabled
-                        ? (visibleExtensionModules.find(module => module.navigation.group === 'settings')?.view as View | undefined) || 'users'
-                        : 'users')
-                      : (visibleExtensionModules.find(module => module.navigation.group === 'settings')?.view as View | undefined) || 'profile')
-                    : targetView)}
+                  onClick={() => openView(targetView)}
                   disabled={false}
                   className={activeModule === item.key ? 'bg-blue-50 text-blue-700' : ''}
                 >
@@ -2134,7 +2133,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                   cluster={dashboardCluster}
                   clusters={clusters}
                   storage={storage}
-                  tasks={liveApiTasks}
+                  tasks={dashboardTasks}
                   restorePoints={liveApiRestorePointViews}
                   policies={liveApiPolicies}
                   protectionPlans={liveApiPlans}
@@ -2219,7 +2218,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 toast={setToast}
               /></React.Suspense>
             )}
-            {view === 'policies' && (onboarding !== 'ready' && onboarding !== 'register' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyPolicyPage policies={policies} setPolicies={setPolicies} /></React.Suspense>)}
+            {view === 'policies' && (onboarding !== 'ready' && onboarding !== 'register' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyPolicyPage policies={policies} setPolicies={setPolicies} loadState={policyLoadState} refreshPolicies={refreshPolicies} /></React.Suspense>)}
             {view === 'restore_points' && (onboarding !== 'ready' ? onboardingGate : (
               <React.Suspense fallback={<PageLoadFallback />}><LazyRestorePointPage
                 openDr={() => openView('applications')}
@@ -2233,25 +2232,33 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 namespaceFilter={restorePointNamespaceFilter}
               /></React.Suspense>
             ))}
-            {view === 'dr_tasks' && (onboarding !== 'ready' ? onboardingGate : (
-              <React.Suspense fallback={<PageLoadFallback />}><LazyBackupRecoveryTaskPage
-                focusedTaskIds={taskOperationFocus}
-                onClearTaskFocus={() => setTaskOperationFocus([])}
-                toast={setToast}
-                workspaceCluster={drWorkspaceCluster}
-                initialTasks={liveApiTasks}
-                initialRestorePoints={liveApiRestorePoints}
-                initialClusters={liveApiClusters}
-                initialApps={liveApiApps}
-                initialStorageRepos={liveApiStorageRepos}
-              /></React.Suspense>
-            ))}
+            {view === 'dr_tasks' && (
+              <div className="hbdr-app-page" key={authSession?.session.token}>
+                <PageTitleBar>
+                  <div className="min-w-0">
+                    <h3 className="hbdr-app-workspace-title">Backup &amp; Recovery Tasks</h3>
+                    <p className="hbdr-app-workspace-desc">Audit backup, drill, takeover, and restore tasks across outcomes. Default view shows recent tasks.</p>
+                  </div>
+                </PageTitleBar>
+                {onboarding !== 'ready' ? onboardingGate : (
+                  <PageModule pageName="Backup &amp; Recovery Tasks">
+                    <LazyBackupRecoveryTaskPage
+                      focusedTaskIds={taskOperationFocus}
+                      onClearTaskFocus={() => setTaskOperationFocus([])}
+                      clusters={liveApiClusters}
+                      clusterLoadError={resourceLoadError}
+                      refreshClusters={() => { void refreshPlatformData("dr_tasks").catch(() => undefined); }}
+                    />
+                  </PageModule>
+                )}
+              </div>
+            )}
             {view === 'operations' && authSession && <React.Suspense fallback={<PageLoadFallback />}><LazyOperationsCenterPage key={`${authSession.user.id}:${authSession.user.tenantId}`} currentUser={authSession.user} openTasks={() => openView('dr_tasks')} openResource={(type,id,clusterId) => {if(type==='task'){const cluster=clusters.find(c=>c.id===clusterId);if(cluster)setSelectedCluster(cluster);openView('dr_tasks',{preserveSelectedCluster:true});setTaskOperationFocus([id]);}else openView(type==='storage'?'storage':'clusters');}} /></React.Suspense>}
             {view === 'activity' && !hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled && <React.Suspense fallback={<PageLoadFallback />}><LazyActivityLogPage key={`${authSession?.user.id}:${authSession?.user.tenantId}`} currentUser={authSession!.user} onOpenTask={id=>{void apiGet<{clusterId:string}>(`/api/v1/tasks/${id}`).then(task=>{const cluster=clusters.find(c=>c.id===task.clusterId);if(cluster)setSelectedCluster(cluster);openView('dr_tasks',{preserveSelectedCluster:true});setTaskOperationFocus([id]);}).catch(()=>setToast('The associated task is no longer available.'));}} /></React.Suspense>}
             {(view === 'logs'||view==='support_bundle') && !canReadDiagnostics && <div className="ee-settings-panel" role="status"><h3>Administrator access required</h3><p>Diagnostic logs are available to administrators. Task errors remain available in task details.</p></div>}
             {(view === 'logs'||view==='support_bundle') && canReadDiagnostics && authSession && <React.Suspense fallback={<PageLoadFallback />}><LazyDiagnosticLogsPage key={`${authSession.user.id}:${authSession.user.tenantId}`} initialTool={view==='support_bundle'?'bundles':'logs'} currentUser={authSession.user} toast={setToast} advancedTenancy={productCapabilities.advancedTenancy?.enabled === true} initialTaskId={diagnosticTaskId} /></React.Suspense>}
 
-            {view === 'tags' && (onboarding !== 'ready' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyTagManagementPage tags={tags} setTags={setTags} clusters={clusters} setClusters={setClusters} toast={setToast} /></React.Suspense>)}
+            {view === 'tags' && (onboarding !== 'ready' ? onboardingGate : <React.Suspense fallback={<PageLoadFallback />}><LazyTagManagementPage tags={tags} setTags={setTags} clusters={clusters} setClusters={setClusters} tagListState={tagListState} tagAttachmentsState={tagAttachmentsState} retry={() => void refreshPlatformData('tags')} toast={setToast} /></React.Suspense>)}
             {view === 'email_settings' && authSession?.user.systemAdmin && <React.Suspense fallback={<PageLoadFallback />}><LazyEmailSettingsPage currentUser={authSession.user} toast={setToast} /></React.Suspense>}
             {view === 'upgrades' && authSession?.user.systemAdmin && <React.Suspense fallback={<PageLoadFallback />}><LazyUpgradeManagementPage isAdmin={authSession.user.systemAdmin} toast={setToast} refreshPlatformData={() => refreshPlatformData()} /></React.Suspense>}
             {view === 'users' && authSession?.user.systemAdmin && !productCapabilities.advancedIdentity?.enabled && <React.Suspense fallback={<PageLoadFallback />}><LazyCommunityUserManagementPage currentUser={authSession.user} toast={setToast} /></React.Suspense>}

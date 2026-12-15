@@ -8,8 +8,43 @@ import { OperationsScope, scopeParams, type OperationsUser } from './operations-
 type Issue={id:string;severity:string;title:string;resource:string;resourceType:string;resourceId:string;tenantId:string;clusterId?:string;taskId?:string;message:string;checkedAt?:string};
 type Health={status:string;checkedAt:string;issues:Issue[];runningTasks:number;notes:string[]};
 export default function OperationsCenterPage({ currentUser, openResource, openTasks }: {currentUser:OperationsUser;openResource:(type:string,id:string,clusterId?:string)=>void;openTasks:()=>void}) {
- const [scope,setScope]=useState(currentUser.systemAdmin?'system':currentUser.tenantId);const [data,setData]=useState<Health|null>(null);const [error,setError]=useState('');const [loading,setLoading]=useState(false);const [refresh,setRefresh]=useState(0);const [selected,setSelected]=useState<Issue|null>(null);
- useEffect(()=>{let active=true;const load=async()=>{setLoading(true);try{const response=await apiGet<Health>(`/api/v1/operations/health?${scopeParams(scope)}`);if(active){setData(response);setError('')}}catch(e){if(active)setError(e instanceof Error?e.message:'Health check failed')}finally{if(active)setLoading(false)}};void load();const timer=setInterval(()=>void load(),30000);return()=>{active=false;clearInterval(timer)}},[scope,refresh]);
+ const [scope,setScope]=useState(currentUser.systemAdmin?'system':currentUser.tenantId);const [data,setData]=useState<Health|null>(null);const [error,setError]=useState('');const [loading,setLoading]=useState(true);const [refresh,setRefresh]=useState(0);const [selected,setSelected]=useState<Issue|null>(null);
+ useEffect(() => {
+   const scopeLifetime = new AbortController();
+   let checking = false;
+   let lastCheckStarted = 0;
+
+   const load = async () => {
+     if (document.hidden || checking) return;
+     checking = true;
+     lastCheckStarted = Date.now();
+     setLoading(true);
+     try {
+       const signal = AbortSignal.any([scopeLifetime.signal, AbortSignal.timeout(15000)]);
+       const response = await apiGet<Health>(`/api/v1/operations/health?${scopeParams(scope)}`, signal);
+       if (scopeLifetime.signal.aborted) return;
+       setData(response);
+       setError('');
+     } catch (error) {
+       if (!scopeLifetime.signal.aborted) setError(error instanceof Error ? error.message : 'Health check failed');
+     } finally {
+       checking = false;
+       if (!scopeLifetime.signal.aborted) setLoading(false);
+     }
+   };
+
+   const refreshIfStale = () => {
+     if (Date.now() - lastCheckStarted >= 30000) void load();
+   };
+   void load();
+   const timer = window.setInterval(refreshIfStale, 30000);
+   document.addEventListener('visibilitychange', refreshIfStale);
+   return () => {
+     scopeLifetime.abort();
+     window.clearInterval(timer);
+     document.removeEventListener('visibilitychange', refreshIfStale);
+   };
+ }, [scope, refresh]);
  const columns:HyperTableColumn<Issue>[]=[
  {id:'severity',header:'State',accessorFn:i=>i.severity,size:110,cell:info=><span className={info.row.original.severity==='critical'?'text-rose-700':info.row.original.severity==='unknown'?'text-slate-500':'text-amber-700'}>{info.row.original.severity}</span>},
  {id:'title',header:'Current issue',accessorFn:i=>i.title,size:260},
@@ -17,7 +52,7 @@ export default function OperationsCenterPage({ currentUser, openResource, openTa
  {id:'message',header:'Impact / next step',accessorFn:i=>i.message,size:400},
  {id:'checkedAt',header:'Observed at',accessorFn:i=>i.checkedAt||'',size:180,cell:info=>formatLocalDateTime(info.row.original.checkedAt)||'Not observed'},
  ];
- const changeScope=(value:string)=>{setScope(value);setData(null);setSelected(null);setError('')};
+ const changeScope=(value:string)=>{setScope(value);setData(null);setSelected(null);setError('');setLoading(true)};
  return <div className="operations-center-page space-y-4"><PageTitleBar><div className="flex items-center justify-between gap-4"><div><h3 className="text-sm font-bold">System Health</h3><p className="mt-1 text-xs text-slate-500">Current availability and issues that still need attention.</p></div><button className="hbdr-dr-action-secondary" disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={14}/>{loading?'Checking…':'Refresh'}</button></div></PageTitleBar><OperationsScope user={currentUser} value={scope} onChange={changeScope} allowSystem/>
  {error&&<div role="alert" className="hbdr-management-notice is-error">Health check failed. {error} {data?'Previous observations are shown; current health is unknown.':''}<button onClick={()=>setRefresh(v=>v+1)}>Retry</button></div>}
  <div className="hbdr-dr-table-card flex flex-wrap items-center gap-6 px-4 py-3 text-xs"><span>Observed health: <strong>{error?'Unknown':data?.status||'Checking'}</strong></span><span>Current issues: <strong>{data?.issues.length??'—'}</strong></span><span>Running operations: <strong>{data?.runningTasks??'—'}</strong></span><span className="text-slate-500">Checked: {formatLocalDateTime(data?.checkedAt)||'Not checked'}</span>{scope===currentUser.tenantId&&<button className="text-blue-600" onClick={openTasks}>View tasks</button>}</div>

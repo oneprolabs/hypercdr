@@ -1,31 +1,28 @@
-import PageTitleBar from '../../components/page-title-bar';
 import { RecoveryTaskContext } from '../recovery/recovery-task-context';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, Archive, ArrowDown, CheckCircle2, ChevronDown, Clock, DatabaseBackup, Eye, Filter, HardDrive, History, MoreVertical, Play, RefreshCw, Search, Server, ShieldCheck, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowDown, CheckCircle2, Clock, DatabaseBackup, History, Play, RefreshCw, ShieldCheck, X, Zap } from 'lucide-react';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
-import { SearchBar } from '../../components/search-bar';
 import ListToolbarControls from '../../components/list-toolbar-controls';
 import { apiGet } from '../../api/client';
+import { listApplications } from '../../api/applications';
 import { getTask, listTaskEvents } from '../../api/tasks';
 import { createTaskDetailLoader } from '../recovery/task-detail-loader';
 import { preferTaskSnapshot } from '../recovery/progress-snapshot';
-import { formatLocalDateTime } from '../../lib/date-time';
-import type { Cluster } from '../clusters/types';
+import { formatLocalDateTime, getUserTimeZone } from '../../lib/date-time';
 import type { ApiCluster, ApiStorageRepo } from '../recovery/platform-types';
 import { listItems, type ApiApplication, type ApiList, type ApiRestorePoint, type ApiTask, type ApiTaskEvent } from '../recovery/types';
-import { isActiveTaskStatus, isFailedStatus, isSucceededStatus, taskAbortPending, taskHasWarning } from '../recovery/task-status';
+import { isActiveTaskStatus, isFailedStatus, isSucceededStatus, taskAbortPending } from '../recovery/task-status';
 import { takeoverPresentation } from '../recovery/takeover-lifecycle-model';
 import {
-  TaskErrorDetailBlock, TaskErrorStatus, TaskFinalResult, TaskProcessTimeline,
-  eventRestoreResultErrors, formatBytes, formatPercent, taskDetailLabel,
+  TaskErrorDetailBlock, TaskFinalResult, TaskProcessTimeline,
+  eventRestoreResultErrors, formatPercent,
   taskFailureDetails, taskFailureSummary,
 } from '../recovery/task-ui';
 import {
-  ErrorDetailModalFrame, listToolbarQueryFields, matchesColumnFilterToken,
-  namespacesFromPayload, parseColumnFilterToken, restorePointDisplayLabel,
+  listToolbarQueryFields, matchesColumnFilterToken, parseColumnFilterToken, restorePointDisplayLabel,
 } from '../applications/application-support';
-import { restorePointListStatus, restorePointNamespaces, taskStatusLabel } from '../restore-points/restore-point-support';
+import { restorePointListStatus, taskStatusLabel } from '../restore-points/restore-point-support';
 
 function Info({ label, value }: { label: string; value: string }) {
   return (
@@ -36,28 +33,53 @@ function Info({ label, value }: { label: string; value: string }) {
   );
 }
 
+const taskSummaryPath = "/api/v1/tasks?view=summary&limit=500";
+const restorePointSummaryPath = "/api/v1/restore-points?view=summary&pageSize=500";
+const taskTypes = new Set(["backup", "restore", "drill", "takeover", "failover", "failback", "task-abort", "protection-cleanup"]);
+const loadTasks = (signal: AbortSignal) => apiGet<ApiList<ApiTask>>(taskSummaryPath, signal).then(listItems);
+const loadPoints = (signal: AbortSignal) => apiGet<ApiList<ApiRestorePoint>>(restorePointSummaryPath, signal).then(listItems);
+const loadApps = (signal: AbortSignal) => listApplications(true, "", signal).then(listItems);
+const loadRepositories = (signal: AbortSignal) => apiGet<ApiList<ApiStorageRepo>>("/api/v1/storage-repositories", signal).then(listItems);
+
+function useLedgerList<T>(load: (signal: AbortSignal) => Promise<T[]>, enabled = true) {
+  const [items, setItems] = useState<T[]>();
+  const [revision, setRevision] = useState(0);
+  const [settledRevision, setSettledRevision] = useState(-1);
+  const [failed, setFailed] = useState(false);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const loading = enabled && settledRevision !== revision;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const request = new AbortController();
+    void load(AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])).then(result => {
+      if (request.signal.aborted) return;
+      setItems(result);
+      setFailed(false);
+      setSettledRevision(revision);
+    }).catch(() => {
+      if (request.signal.aborted) return;
+      setFailed(true);
+      setSettledRevision(revision);
+    });
+    return () => request.abort();
+  }, [enabled, load, revision]);
+
+  return { items, setItems, loading, failed: enabled && !loading && failed, refresh };
+}
+
 export default function BackupRecoveryTaskPage({
-  toast,
-  workspaceCluster,
-  clusterContext,
-  initialTasks = [],
-  initialRestorePoints = [],
-  initialClusters = [],
-  initialApps = [],
-  initialStorageRepos = [],
-  focusedTaskIds = [],
+  clusters,
+  clusterLoadError,
+  refreshClusters,
+  focusedTaskIds,
   onClearTaskFocus,
 }: {
-  toast: (msg: string) => void;
-  workspaceCluster?: Cluster | ApiCluster | null;
-  clusterContext?: React.ReactNode;
-  initialTasks?: ApiTask[];
-  initialRestorePoints?: ApiRestorePoint[];
-  initialClusters?: ApiCluster[];
-  initialApps?: ApiApplication[];
-  initialStorageRepos?: ApiStorageRepo[];
-  focusedTaskIds?: string[];
-  onClearTaskFocus?: () => void;
+  clusters: ApiCluster[];
+  clusterLoadError: string;
+  refreshClusters: () => void;
+  focusedTaskIds: string[];
+  onClearTaskFocus: () => void;
 }) {
   type Row = {
     id: string;
@@ -68,7 +90,7 @@ export default function BackupRecoveryTaskPage({
     repository: string;
     status: string;
     progress: number;
-    restorePointState: 'available' | 'cleared' | 'not_created' | 'failed' | 'pending';
+    restorePointState: 'available' | 'cleared' | 'not_created' | 'failed' | 'pending' | 'unresolved';
     restorePointLabel: string;
     restorePointName: string;
     createdAt: string;
@@ -77,11 +99,37 @@ export default function BackupRecoveryTaskPage({
     point?: ApiRestorePoint;
   };
 
-  const [tasks, setTasks] = useState<ApiTask[]>(initialTasks);
-  const [restorePoints, setRestorePoints] = useState<ApiRestorePoint[]>(initialRestorePoints);
-  const [clusters, setClusters] = useState<ApiCluster[]>(initialClusters);
-  const [apps, setApps] = useState<ApiApplication[]>(initialApps);
-  const [storageRepos, setStorageRepos] = useState<ApiStorageRepo[]>(initialStorageRepos);
+  const ledger = useLedgerList(loadTasks);
+  const points = useLedgerList(loadPoints);
+  const repositories = useLedgerList(loadRepositories);
+  const { items: summaryTasks, setItems: setSummaryTasks } = ledger;
+  const { items: restorePoints, refresh: refreshPoints } = points;
+  const missingFocusKey = JSON.stringify(focusedTaskIds.filter(id => !summaryTasks?.some(task => task.id === id)));
+  const [focus, setFocus] = useState<{ key: string; tasks: ApiTask[]; failed: boolean }>();
+  const [focusRetry, setFocusRetry] = useState(0);
+
+  useEffect(() => {
+    if (ledger.loading || missingFocusKey === "[]") return;
+    const request = new AbortController();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
+    const ids: string[] = JSON.parse(missingFocusKey);
+    void Promise.allSettled(ids.map(id => apiGet<ApiTask>(`/api/v1/tasks/${encodeURIComponent(id)}`, signal))).then(results => {
+      if (request.signal.aborted) return;
+      setFocus({
+        key: missingFocusKey,
+        tasks: results.flatMap(result => result.status === "fulfilled" ? [result.value] : []),
+        failed: results.some(result => result.status === "rejected"),
+      });
+    });
+    return () => request.abort();
+  }, [ledger.loading, missingFocusKey, focusRetry]);
+
+  const currentFocus = focus?.key === missingFocusKey ? focus : undefined;
+  const tasks = useMemo(() => [...(summaryTasks || []), ...(currentFocus?.tasks || [])], [summaryTasks, currentFocus]);
+  const updateTasks = useCallback((update: (items: ApiTask[]) => ApiTask[]) => {
+    setSummaryTasks(items => items && update(items));
+    setFocus(value => value && { ...value, tasks: update(value.tasks) });
+  }, [setSummaryTasks]);
   const [query, setQuery] = useState('');
   const [queryField, setQueryField] = useState('namespace');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
@@ -92,68 +140,37 @@ export default function BackupRecoveryTaskPage({
   const [selectedTaskEvents, setSelectedTaskEvents] = useState<ApiTaskEvent[]>([]);
   const [timeWindow, setTimeWindow] = useState<'24h' | '7d' | '30d' | 'all'>('7d');
 
-  const load = async () => {
-    const [taskRes, pointRes, clusterRes, appRes, storageRes] = await Promise.all([
-      apiGet<ApiList<ApiTask>>('/api/v1/tasks?view=summary&limit=500'),
-      apiGet<ApiList<ApiRestorePoint>>('/api/v1/restore-points?view=summary&pageSize=500'),
-      apiGet<ApiList<ApiCluster>>('/api/v1/clusters'),
-      apiGet<ApiList<ApiApplication>>('/api/v1/applications'),
-      apiGet<ApiList<ApiStorageRepo>>('/api/v1/storage-repositories'),
-    ]);
-    const focusedTasks = await Promise.all(focusedTaskIds.map(id => getTask(id).catch(() => undefined)));
-    setTasks([...new Map([...listItems(taskRes), ...focusedTasks.filter((task): task is ApiTask => Boolean(task))].map(task => [task.id, task])).values()]);
-    setRestorePoints(listItems(pointRes));
-    setClusters(listItems(clusterRes));
-    setApps(listItems(appRes));
-    setStorageRepos(listItems(storageRes));
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        if (!cancelled) await load();
-      } catch {
-        if (!cancelled) toast('Failed to refresh backup and recovery tasks');
+  const taskPoint = useMemo(() => {
+    const pointsById = new Map<string, ApiRestorePoint>();
+    const pointsByBackupTaskId = new Map<string, ApiRestorePoint>();
+    const pointsByName = new Map<string, ApiRestorePoint>();
+    for (const point of restorePoints || []) {
+      pointsById.set(point.id, point);
+      const taskId = String(point.metadata?.backupTaskId || (point as ApiRestorePoint & { backupTaskId?: string }).backupTaskId || "");
+      if (taskId) pointsByBackupTaskId.set(taskId, point);
+      if (point.veleroBackupName && !pointsByName.has(point.veleroBackupName)) pointsByName.set(point.veleroBackupName, point);
+    }
+    return (task: ApiTask): ApiRestorePoint | undefined => {
+      const pointByTask = pointsByBackupTaskId.get(task.id);
+      if (pointByTask) return pointByTask;
+      const ids = [task.restorePointId, task.payload?.restorePointId, task.payload?.archivedRestorePointId, task.payload?.pointId];
+      for (const id of ids) {
+        const point = id && pointsById.get(String(id));
+        if (point) return point;
       }
+      return pointsByName.get(String(task.payload?.veleroBackupName || task.payload?.backupName || ""));
     };
-    refresh();
-    return () => {
-      cancelled = true;
-    };
-  }, [toast]);
+  }, [restorePoints]);
 
-  const pointsById = new Map(restorePoints.map(point => [point.id, point]));
-  const pointsByBackupTaskId = new Map<string, ApiRestorePoint>();
-  restorePoints.forEach(point => {
-    const taskId = String(point.metadata?.backupTaskId || (point as any).backupTaskId || '');
-    if (taskId) pointsByBackupTaskId.set(taskId, point);
-  });
-  const clustersById = new Map(clusters.map(cluster => [cluster.id, cluster]));
-  const appsById = new Map(apps.map(app => [app.id, app]));
-  const storageById = new Map(storageRepos.map(repo => [repo.id, repo]));
-  const taskTypes = new Set(['backup', 'restore', 'drill', 'takeover', 'failover', 'failback', 'task-abort', 'protection-cleanup']);
-
-  const taskPoint = (task: ApiTask): ApiRestorePoint | undefined => {
-    const pointByTask = pointsByBackupTaskId.get(task.id);
-    if (pointByTask) return pointByTask;
-    const ids = [
-      task.restorePointId,
-      String(task.payload?.restorePointId || ''),
-      String(task.payload?.archivedRestorePointId || ''),
-      String(task.payload?.pointId || ''),
-    ].filter(Boolean);
-    for (const id of ids) {
-      const point = pointsById.get(id);
-      if (point) return point;
-    }
-    const backupName = String(task.payload?.veleroBackupName || task.payload?.backupName || '');
-    if (backupName) {
-      const point = restorePoints.find(item => item.veleroBackupName === backupName);
-      if (point) return point;
-    }
-    return undefined;
-  };
+  const needsApplications = useMemo(() => Boolean(restorePoints || points.failed) && tasks.some(task =>
+    taskTypes.has(task.type) && task.appId && !task.payload?.sourceNamespace &&
+    !(task.payload?.cleanupMode === "drill" && Array.isArray(task.payload.drillNamespaces)) &&
+    !taskPoint(task)?.sourceNamespace,
+  ), [tasks, taskPoint, restorePoints, points.failed]);
+  const applications = useLedgerList(loadApps, needsApplications);
+  const clustersById = useMemo(() => new Map(clusters.map(cluster => [cluster.id, cluster])), [clusters]);
+  const appsById = useMemo(() => new Map(applications.items?.map(app => [app.id, app])), [applications.items]);
+  const storageById = useMemo(() => new Map(repositories.items?.map(repo => [repo.id, repo])), [repositories.items]);
 
   const namespaceForTask = (task: ApiTask, point?: ApiRestorePoint) => {
     if (task.payload?.cleanupMode === 'drill' && Array.isArray(task.payload.drillNamespaces)) return task.payload.drillNamespaces.join(', ');
@@ -169,7 +186,7 @@ export default function BackupRecoveryTaskPage({
       || String(point?.metadata?.backupStorageName || '')
       || String(task.payload?.storageRepo || task.payload?.backupStorageName || task.payload?.storageLocation || task.payload?.repository || task.payload?.name || '')
       || veleroStorage
-      || 'Unknown';
+      || (repoId && !repositories.items ? repositories.failed ? 'Unavailable' : 'Loading…' : 'Unknown');
   };
 
   const restorePointStateForTask = (task: ApiTask, point?: ApiRestorePoint): Row['restorePointState'] => {
@@ -177,6 +194,7 @@ export default function BackupRecoveryTaskPage({
     if (point) return restorePointListStatus(point) === 'available' ? 'available' : 'cleared';
     if (isFailedStatus(task.status)) return 'failed';
     if (isActiveTaskStatus(task.status)) return 'pending';
+    if (!restorePoints) return 'unresolved';
     if (isSucceededStatus(task.status) && task.type === 'backup') return 'cleared';
     if (isSucceededStatus(task.status) && ['restore', 'drill', 'takeover', 'failover', 'failback'].includes(task.type)) return task.restorePointId || task.payload?.restorePointId ? 'cleared' : 'not_created';
     return 'not_created';
@@ -192,7 +210,8 @@ export default function BackupRecoveryTaskPage({
     return 'Restore';
   };
 
-  const rows: Row[] = tasks
+  const timeZone = getUserTimeZone();
+  const rows = useMemo<Row[]>(() => tasks
     .filter(task => taskTypes.has(task.type))
     .map(task => {
       const point = taskPoint(task);
@@ -210,7 +229,7 @@ export default function BackupRecoveryTaskPage({
         restorePointState: pointState,
         restorePointLabel: point
           ? restorePointDisplayLabel(point)
-          : pointState === 'cleared' ? 'Cleared' : pointState === 'failed' ? 'Not created' : pointState === 'pending' ? 'Pending' : '-',
+          : pointState === 'cleared' ? 'Cleared' : pointState === 'failed' ? 'Not created' : pointState === 'pending' ? 'Pending' : pointState === 'unresolved' ? points.failed ? 'Unavailable' : 'Loading…' : '-',
         restorePointName: point?.veleroBackupName || String(task.payload?.veleroBackupName || task.payload?.backupName || '') || '-',
         createdAt: formatLocalDateTime(task.createdAt),
         completedAt: formatLocalDateTime(task.completedAt),
@@ -218,41 +237,63 @@ export default function BackupRecoveryTaskPage({
         point,
       };
     })
-    .sort((a, b) => (b.task.createdAt || '').localeCompare(a.task.createdAt || ''));
+    .sort((a, b) => (b.task.createdAt || '').localeCompare(a.task.createdAt || '')), [tasks, clustersById, appsById, storageById, taskPoint, restorePoints, points.failed, repositories.items, repositories.failed, timeZone]);
   const activeLedgerTaskIds = rows.filter(row => isActiveTaskStatus(row.status)).map(row => row.id);
   const activeLedgerTaskKey = activeLedgerTaskIds.sort().join('|');
 
   useEffect(() => {
-    const ids = activeLedgerTaskKey ? activeLedgerTaskKey.split('|').filter(Boolean) : [];
-    if (ids.length === 0) return;
-    let cancelled = false;
-    const idSet = new Set(ids);
-    const pollActiveTasks = async () => {
-      if (document.visibilityState === 'hidden') return;
+    if (!activeLedgerTaskKey || ledger.loading) return;
+    const request = new AbortController();
+    let polling = false;
+    const ids = new Set(activeLedgerTaskKey.split("|"));
+    const poll = async () => {
+      if (polling || document.visibilityState === "hidden") return;
+      polling = true;
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
       try {
-        const [taskRes, pointRes] = await Promise.all([
-          apiGet<ApiList<ApiTask>>('/api/v1/tasks?view=summary&types=backup,restore,drill,takeover&statuses=queued,dispatched,accepted,running,syncing,finalizing,canceling&limit=100'),
-          apiGet<ApiList<ApiRestorePoint>>('/api/v1/restore-points?view=summary&pageSize=500'),
-        ]);
-        if (cancelled) return;
-        const latestTasks = new Map(listItems(taskRes).map(task => [task.id, task]));
-        setTasks(prev => prev.map(task => {
-          if (!idSet.has(task.id)) return task;
-          const next = latestTasks.get(task.id);
-          return next ? { ...task, ...next, payload: { ...task.payload, ...next.payload } } : task;
+        const result = await apiGet<ApiList<ApiTask>>(
+          `/api/v1/tasks?view=summary&types=${[...taskTypes].join(",")}&statuses=queued,dispatched,accepted,running,syncing,finalizing,canceling&limit=100`, signal,
+        );
+        const latest = new Map(listItems(result).map(task => [task.id, task]));
+        if (request.signal.aborted) return;
+        updateTasks(items => items.map(task => {
+          const next = latest.get(task.id);
+          return next && ids.has(task.id)
+            ? preferTaskSnapshot(task, { ...task, ...next, payload: { ...task.payload, ...next.payload } })
+            : task;
         }));
-        setRestorePoints(listItems(pointRes));
+        // Active-only summaries omit rows that reached a terminal state.
+        await Promise.allSettled([...ids].filter(id => !latest.has(id)).map(async id => {
+          const detail = await apiGet<ApiTask>(`/api/v1/tasks/${encodeURIComponent(id)}`, signal);
+          if (!request.signal.aborted) updateTasks(items => items.map(task => task.id === id ? preferTaskSnapshot(task, detail) : task));
+        }));
       } catch {
         // Keep the current list stable if a status poll fails.
+      } finally {
+        polling = false;
       }
     };
-    pollActiveTasks();
-    const timer = window.setInterval(pollActiveTasks, 3000);
+    const timer = window.setInterval(poll, 3000);
     return () => {
-      cancelled = true;
+      request.abort();
       window.clearInterval(timer);
     };
-  }, [activeLedgerTaskKey]);
+  }, [activeLedgerTaskKey, ledger.loading, updateTasks]);
+
+  useEffect(() => {
+    if (!activeLedgerTaskKey || points.loading) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState !== "hidden") refreshPoints();
+    }, 3000);
+    const resume = () => {
+      if (document.visibilityState === "visible") refreshPoints();
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [activeLedgerTaskKey, points.loading, refreshPoints]);
 
   const timeWindowOptions = [
     { value: '24h', label: 'Last 24 hours' },
@@ -262,7 +303,7 @@ export default function BackupRecoveryTaskPage({
   ] as const;
 
   const timeWindowLabel = timeWindowOptions.find(option => option.value === timeWindow)?.label || 'Last 7 days';
-  const rowsInTimeWindow = rows.filter(row => {
+  const rowsInTimeWindow = useMemo(() => rows.filter(row => {
     if (focusedTaskIds.length) return focusedTaskIds.includes(row.id);
     if (timeWindow === 'all') return true;
     if (isActiveTaskStatus(row.status) && !row.task.createdAt) return true;
@@ -270,16 +311,17 @@ export default function BackupRecoveryTaskPage({
     if (!created || Number.isNaN(created)) return false;
     const spanMs = timeWindow === '24h' ? 24 * 60 * 60 * 1000 : timeWindow === '7d' ? 7 * 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
     return created >= Date.now() - spanMs;
-  });
+  }), [rows, focusedTaskIds, timeWindow]);
 
-  const filteredRows = rowsInTimeWindow.filter(row => {
-    const q = query.trim().toLowerCase();
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredRows = useMemo(() => rowsInTimeWindow.filter(row => {
+    const q = normalizedQuery;
     const searchableValues: Record<string, string> = {
       operation: row.operation,
       namespace: row.namespace,
       cluster: row.cluster,
-      repository: row.repository,
-      restorePoint: row.restorePointLabel,
+      repository: ['Loading…', 'Unavailable'].includes(row.repository) ? '' : row.repository,
+      restorePoint: row.restorePointState === 'unresolved' ? '' : row.restorePointLabel,
       restorePointName: row.restorePointName,
       createdAt: row.createdAt,
       completedAt: row.completedAt,
@@ -297,7 +339,7 @@ export default function BackupRecoveryTaskPage({
       return true;
     });
     return matchesQuery && matchesFilters;
-  });
+  }), [rowsInTimeWindow, normalizedQuery, queryField, activeFilters]);
 
   const selectedRow = selectedTaskId ? rows.find(row => row.id === selectedTaskId) || null : null;
   useEffect(() => {
@@ -310,7 +352,7 @@ export default function BackupRecoveryTaskPage({
     setSelectedTaskEvents(cachedEvents ? listItems(cachedEvents) : []);
     const refresh = () => {
       void taskDetailLoader.task(selectedTaskId)
-        .then(task => { if (!cancelled) setTasks(items => items.map(item => item.id === task.id ? preferTaskSnapshot(item, task) : item)); })
+        .then(task => { if (!cancelled) updateTasks(items => items.map(item => item.id === task.id ? preferTaskSnapshot(item, task) : item)); })
         .catch(() => undefined);
       void taskDetailLoader.events(selectedTaskId)
         .then(result => { if (!cancelled) setSelectedTaskEvents(listItems(result)); })
@@ -322,7 +364,7 @@ export default function BackupRecoveryTaskPage({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [selectedTaskId]);
+  }, [selectedTaskId, taskDetailLoader, updateTasks]);
 
   const summary = {
     total: rowsInTimeWindow.length,
@@ -364,7 +406,7 @@ export default function BackupRecoveryTaskPage({
       : row.restorePointState === 'cleared' ? 'Cleared'
         : row.restorePointState === 'failed' ? 'Not created'
           : row.restorePointState === 'pending' ? 'Pending'
-            : '-';
+            : row.restorePointLabel;
     const primary = row.point ? row.restorePointLabel : label;
     const secondary = row.point ? label : row.restorePointLabel;
     return <span className={`hbdr-task-ledger-point is-${row.restorePointState}`}><strong>{primary}</strong>{secondary && secondary !== primary && <em>{secondary}</em>}</span>;
@@ -409,15 +451,18 @@ export default function BackupRecoveryTaskPage({
     ...(visibleColumns.includes('completedAt') ? [{ id: 'completedAt', header: 'Completed', accessorFn: (row: Row) => row.completedAt, size: 170, minSize: 140, maxSize: 230, cell: (info: any) => <span>{info.row.original.completedAt || '-'}</span>, meta: { kind: 'secondary', title: (row: Row) => row.completedAt } }] : []),
   ], [visibleColumns, selectedTaskIds, filteredRows]);
 
+  const filterUses = (field: string) => (Boolean(normalizedQuery) && queryField === field) ||
+    activeFilters.some(filter => parseColumnFilterToken(filter)?.field === field);
+  const waitingForFilterData = rowsInTimeWindow.length > 0 && (
+    (!restorePoints && (activeFilters.includes("cleared") || filterUses("restorePoint"))) ||
+    (!repositories.items && filterUses("repository")) ||
+    (needsApplications && !applications.items && filterUses("namespace"))
+  );
+  const canShowEmpty = summaryTasks && !ledger.failed && !currentFocus?.failed &&
+    (missingFocusKey === "[]" || currentFocus) && !waitingForFilterData;
+
   return (
-    <motion.div key="dr-tasks" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hbdr-app-page">
-      <PageTitleBar>
-        <div className="min-w-0">
-          <h3 className="hbdr-app-workspace-title">Backup & Recovery Tasks</h3>
-          <p className="hbdr-app-workspace-desc">Audit backup, drill, takeover, and restore tasks across outcomes. Default view shows recent tasks.</p>
-        </div>
-        {clusterContext && <div className="hbdr-dashboard-design-cluster">{clusterContext}</div>}
-      </PageTitleBar>
+    <>
       <div className="hbdr-task-ledger-range">
         {focusedTaskIds.length > 0 && <div className="text-xs text-slate-500">Showing tasks from this operation <button type="button" className="ml-3 underline" onClick={onClearTaskFocus}>Show all tasks</button></div>}
         <div className="hbdr-task-ledger-range-options">
@@ -429,12 +474,12 @@ export default function BackupRecoveryTaskPage({
         </div>
       </div>
       <div className="hbdr-task-ledger-summary">
-        <section><strong>{summary.total}</strong><span>Total</span></section>
-        <section><strong>{summary.backup}</strong><span>Backups</span></section>
-        <section><strong>{summary.recovery}</strong><span>Recovery</span></section>
-        <section><strong>{summary.running}</strong><span>Running</span></section>
-        <section><strong>{summary.succeeded}</strong><span>Succeeded</span></section>
-        <section><strong>{summary.failed}</strong><span>Failed</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.total : '—'}</strong><span>Total</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.backup : '—'}</strong><span>Backups</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.recovery : '—'}</strong><span>Recovery</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.running : '—'}</strong><span>Running</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.succeeded : '—'}</strong><span>Succeeded</span></section>
+        <section><strong>{summaryTasks || currentFocus?.tasks.length ? summary.failed : '—'}</strong><span>Failed</span></section>
       </div>
       <div className="hbdr-dr-table-card hbdr-task-ledger-table hbdr-task-ledger-table-clean">
         <div className="hbdr-dr-table-head">
@@ -454,25 +499,32 @@ export default function BackupRecoveryTaskPage({
                 { value: 'running', label: 'Running', count: rowsInTimeWindow.filter(row => isActiveTaskStatus(row.status)).length },
                 { value: 'succeeded', label: 'Succeeded', count: rowsInTimeWindow.filter(row => isSucceededStatus(row.status)).length },
                 { value: 'failed', label: 'Failed', count: rowsInTimeWindow.filter(row => isFailedStatus(row.status)).length },
-                { value: 'cleared', label: 'Restore Point Cleared', count: rowsInTimeWindow.filter(row => row.restorePointState === 'cleared').length },
+                { value: 'cleared', label: 'Restore Point Cleared', count: restorePoints ? rowsInTimeWindow.filter(row => row.restorePointState === 'cleared').length : undefined },
               ]}
               activeFilters={activeFilters}
               setActiveFilters={setActiveFilters}
               columns={taskToolbarColumns}
               visibleColumns={visibleColumns}
               setVisibleColumns={setVisibleColumns}
-              onRefresh={async () => {
-                try {
-                  await load();
-                  toast('Backup and recovery tasks refreshed');
-                } catch {
-                  toast('Failed to refresh backup and recovery tasks');
-                }
+              onRefresh={() => {
+                ledger.refresh();
+                refreshClusters();
+                refreshPoints();
+                repositories.refresh();
+                if (needsApplications) applications.refresh();
               }}
             />
           </div>
         </div>
-        <HyperTable
+        {ledger.failed && <div className="px-4 py-3" role="alert">Backup and recovery tasks could not be loaded. <button type="button" className="hbdr-dr-more" onClick={ledger.refresh}>Retry</button></div>}
+        {currentFocus?.failed && <div className="px-4 py-3" role="alert">Some tasks from this operation could not be loaded. <button type="button" className="hbdr-dr-more" onClick={() => setFocusRetry(value => value + 1)}>Retry</button></div>}
+        {clusterLoadError && <div className="px-4 py-3" role="alert">{clusterLoadError} <button type="button" className="hbdr-dr-more" onClick={refreshClusters}>Retry</button></div>}
+        {points.failed && <div className="px-4 py-3" role="alert">Restore points could not be loaded. <button type="button" className="hbdr-dr-more" onClick={refreshPoints}>Retry</button></div>}
+        {repositories.failed && <div className="px-4 py-3" role="alert">Storage repositories could not be loaded. <button type="button" className="hbdr-dr-more" onClick={repositories.refresh}>Retry</button></div>}
+        {applications.failed && <div className="px-4 py-3" role="alert">Application namespaces could not be loaded. <button type="button" className="hbdr-dr-more" onClick={applications.refresh}>Retry</button></div>}
+        {((ledger.loading && !summaryTasks) || (missingFocusKey !== "[]" && !currentFocus)) && <div className="px-4 py-3" role="status">Loading backup and recovery tasks…</div>}
+        {points.loading && !restorePoints && tasks.length > 0 && <div className="px-4 py-3" role="status">Loading restore point relationships…</div>}
+        {(filteredRows.length > 0 || canShowEmpty) && <HyperTable
           variant="page"
           density="comfortable"
           columns={columns}
@@ -484,7 +536,7 @@ export default function BackupRecoveryTaskPage({
           resetPageOnDataChange={false}
           emptyMessage={query || activeFilters.length ? 'No tasks match the current search.' : `No backup or recovery tasks in ${timeWindowLabel.toLowerCase()}.`}
           className="hbdr-dr-main-table"
-        />
+        />}
       </div>
       <AnimatePresence>
         {selectedRow && (
@@ -531,7 +583,7 @@ export default function BackupRecoveryTaskPage({
               </div>
 
               <RecoveryTaskContext task={selectedRow.task} point={selectedRow.point} clusters={clusters} events={selectedTaskEvents} />
-			  {selectedRow.task.type === 'takeover' && <><TaskProcessTimeline task={selectedRow.task} events={selectedTaskEvents} onTaskChange={latest => setTasks(previous => previous.map(task => task.id === latest.id ? preferTaskSnapshot(task, latest) : task))} /><TaskFinalResult task={selectedRow.task} events={selectedTaskEvents} /></>}
+			  {selectedRow.task.type === 'takeover' && <><TaskProcessTimeline task={selectedRow.task} events={selectedTaskEvents} onTaskChange={latest => updateTasks(previous => previous.map(task => task.id === latest.id ? preferTaskSnapshot(task, latest) : task))} /><TaskFinalResult task={selectedRow.task} events={selectedTaskEvents} /></>}
               <div className="hbdr-task-detail-grid">
                 <Info label="Cluster" value={selectedRow.cluster} />
                 <Info label="Repository" value={selectedRow.repository} />
@@ -557,10 +609,10 @@ export default function BackupRecoveryTaskPage({
               <div className="hbdr-task-detail-section">
                 <div className="hbdr-task-detail-section-title">
                   <strong>Restore point relationship</strong>
-                  <span>{selectedRow.restorePointState === 'available' ? 'Usable recovery artifact' : selectedRow.restorePointState === 'cleared' ? 'Task record retained after artifact cleanup' : selectedRow.restorePointState === 'pending' ? 'Waiting for task completion' : 'No recovery artifact was created'}</span>
+                  <span>{selectedRow.restorePointState === 'available' ? 'Usable recovery artifact' : selectedRow.restorePointState === 'cleared' ? 'Task record retained after artifact cleanup' : selectedRow.restorePointState === 'pending' ? 'Waiting for task completion' : selectedRow.restorePointState === 'unresolved' ? selectedRow.restorePointLabel : 'No recovery artifact was created'}</span>
                 </div>
                 <div className="hbdr-task-detail-list">
-                  <span>Restore point</span><strong>{selectedRow.point ? selectedRow.restorePointLabel : selectedRow.restorePointState}</strong>
+                  <span>Restore point</span><strong>{selectedRow.point || selectedRow.restorePointState === 'unresolved' ? selectedRow.restorePointLabel : selectedRow.restorePointState}</strong>
                   <span>Velero backup</span><strong>{selectedRow.restorePointName}</strong>
                   <span>Point type</span><strong>{selectedRow.point?.pointType || '-'}</strong>
                   <span>Point completed</span><strong>{formatLocalDateTime(selectedRow.point?.completedAt) || '-'}</strong>
@@ -608,6 +660,6 @@ export default function BackupRecoveryTaskPage({
           </div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </>
   );
 }

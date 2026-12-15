@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import PageTitleBar from '../../components/page-title-bar';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
@@ -7,9 +7,34 @@ import { formatLocalDateTime, getUserTimeZone } from '../../lib/date-time';
 import { OperationsScope, scopeParams, type OperationsUser } from './operations-scope';
 type Audit={id:string;actor:string;action:string;resourceName?:string;resourceType:string;resourceId?:string;result:string;message?:string;createdAt:string;taskId?:string;category:string;tenantId:string};
 export default function ActivityLogPage({currentUser,onOpenTask}:{currentUser:OperationsUser;onOpenTask:(id:string)=>void}) {
- const [scope,setScope]=useState(currentUser.tenantId);const [category,setCategory]=useState('');const [query,setQuery]=useState('');const [result,setResult]=useState('');const [range,setRange]=useState('7');const [offset,setOffset]=useState(0);const [refresh,setRefresh]=useState(0);const [items,setItems]=useState<Audit[]>([]);const [more,setMore]=useState(false);const [loading,setLoading]=useState(false);const [exporting,setExporting]=useState(false);const [error,setError]=useState('');const [selected,setSelected]=useState<Audit|null>(null);
+ const [scope,setScope]=useState(currentUser.tenantId);const [category,setCategory]=useState('');const [query,setQuery]=useState('');const [result,setResult]=useState('');const [range,setRange]=useState('7');const [offset,setOffset]=useState(0);const [refresh,setRefresh]=useState(0);const [items,setItems]=useState<Audit[]>([]);const [more,setMore]=useState(false);const [loading,setLoading]=useState(true);const [exporting,setExporting]=useState(false);const [error,setError]=useState('');const [selected,setSelected]=useState<Audit|null>(null);
  const params=useMemo(()=>{const p=scopeParams(scope);p.set('limit','50');p.set('offset',String(offset));if(category)p.set('category',category);if(query)p.set('q',query);if(result)p.set('result',result);if(range)p.set('from',new Date(Date.now()-Number(range)*86400000).toISOString());return p},[scope,category,query,result,range,offset]);
- useEffect(()=>{let active=true;setLoading(true);const timer=setTimeout(()=>{void apiGet<{items:Audit[];hasMore:boolean}>(`/api/v1/audit-logs?${params}`).then(r=>{if(active){setItems(r.items);setMore(r.hasMore);setError('')}}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Operation history unavailable')}).finally(()=>{if(active)setLoading(false)})},200);return()=>{active=false;clearTimeout(timer)}},[params,refresh]);
+ const lastRequestedQuery = useRef(query);
+ useEffect(() => {
+   const request = new AbortController();
+   setLoading(true);
+   const load = async () => {
+     lastRequestedQuery.current = query;
+     try {
+       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
+       const response = await apiGet<{ items: Audit[]; hasMore: boolean }>(`/api/v1/audit-logs?${params}`, signal);
+       if (request.signal.aborted) return;
+       setItems(response.items);
+       setMore(response.hasMore);
+       setError('');
+     } catch (error) {
+       if (!request.signal.aborted) setError(error instanceof Error ? error.message : 'Operation history unavailable');
+     } finally {
+       if (!request.signal.aborted) setLoading(false);
+     }
+   };
+   const timer = query !== lastRequestedQuery.current ? window.setTimeout(() => void load(), 200) : undefined;
+   if (timer === undefined) void load();
+   return () => {
+     window.clearTimeout(timer);
+     request.abort();
+   };
+ }, [params, query, refresh]);
  const change=(setter:(v:string)=>void,value:string)=>{setter(value);setOffset(0);setItems([]);setSelected(null);setError('')};
  const download=async()=>{setExporting(true);try{const p=new URLSearchParams(params);p.delete('offset');p.set('timezone',getUserTimeZone());const blob=await apiDownload(`/api/v1/audit-logs/export?${p}`);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='hypercdr-activity.csv';a.click();URL.revokeObjectURL(url)}catch(e){setError(e instanceof Error?e.message:'Export failed')}finally{setExporting(false)}};
  const columns:HyperTableColumn<Audit>[]=[{id:'action',header:'Operation',accessorFn:i=>i.action,size:210},{id:'resource',header:'Resource',accessorFn:i=>i.resourceName||i.resourceType,size:220},{id:'category',header:'Category',accessorFn:i=>i.category,size:110},{id:'result',header:'Operation result',accessorFn:i=>i.result,size:150},{id:'actor',header:'User',accessorFn:i=>i.actor,size:180},{id:'time',header:'Time',accessorFn:i=>i.createdAt,size:190,cell:info=>formatLocalDateTime(info.row.original.createdAt)}];

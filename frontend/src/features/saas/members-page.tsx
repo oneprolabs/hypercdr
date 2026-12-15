@@ -21,6 +21,9 @@ export function MembersPage({ currentUser, toast, organization }: FrontendModule
   const [tab, setTab] = useState<'members' | 'invitations'>('members');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [invitationsLoading, setInvitationsLoading] = useState(false);
+  const [invitationsError, setInvitationsError] = useState('');
+  const [rolesError, setRolesError] = useState('');
   const [formError, setFormError] = useState('');
   const [show, setShow] = useState(false);
   const [editing, setEditing] = useState<Member | null>(null);
@@ -36,30 +39,47 @@ export function MembersPage({ currentUser, toast, organization }: FrontendModule
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
+    const isCurrent = () => version === loadVersion.current;
     setLoading(true);
     setError('');
-    try {
-      const [memberResponse, invitationResponse, roleResponse] = await Promise.all([
-        apiGet<{ items: Member[] }>(`${base}/members`),
-        canEdit ? apiGet<{ items: Invitation[]; emailConfigured: boolean }>(`${base}/invitations`) : Promise.resolve(null),
-        canEdit ? apiGet<{ items: OrganizationRole[] }>(`${base}/roles`) : Promise.resolve(null),
-      ]);
-      if (version !== loadVersion.current) return;
-      setMembers(memberResponse.items);
-      setInvitations(invitationResponse?.items || []);
-      setMail(invitationResponse?.emailConfigured || false);
-      setRoles(roleResponse?.items || []);
-    } catch (failure) {
-      if (version === loadVersion.current) setError(failure instanceof Error ? failure.message : 'Organization members could not be loaded.');
-    } finally {
-      if (version === loadVersion.current) setLoading(false);
-    }
+    setInvitationsError('');
+    setRolesError('');
+    setInvitationsLoading(canEdit);
+    const loadMembers = apiGet<{ items: Member[] }>(`${base}/members`).then(response => {
+      if (isCurrent()) setMembers(response.items);
+    }).catch(failure => {
+      if (isCurrent()) setError(failure instanceof Error ? failure.message : 'Organization members could not be loaded.');
+    }).finally(() => {
+      if (isCurrent()) setLoading(false);
+    });
+    if (!canEdit) return loadMembers;
+
+    const loadInvitations = apiGet<{ items: Invitation[]; emailConfigured: boolean }>(`${base}/invitations`).then(response => {
+      if (!isCurrent()) return;
+      setInvitations(response.items);
+      setMail(response.emailConfigured);
+    }).catch(() => {
+      if (!isCurrent()) return;
+      setInvitationsError('Invitations could not be loaded.');
+      setMail(false);
+    }).finally(() => {
+      if (isCurrent()) setInvitationsLoading(false);
+    });
+    const loadRoles = apiGet<{ items: OrganizationRole[] }>(`${base}/roles`).then(response => {
+      if (isCurrent()) setRoles(response.items);
+    }).catch(() => {
+      if (!isCurrent()) return;
+      setRolesError('Organization roles could not be loaded.');
+      setRoles([]);
+    });
+    await Promise.all([loadMembers, loadInvitations, loadRoles]);
   }, [base, canEdit]);
 
   useEffect(() => {
     setMembers([]);
     setInvitations([]);
     setRoles([]);
+    setMail(false);
     void load();
     return () => { ++loadVersion.current; };
   }, [load]);
@@ -121,10 +141,10 @@ export function MembersPage({ currentUser, toast, organization }: FrontendModule
   return <section className="space-y-5 ee-organization-access">
     <SettingsHeader title="Members" description={`Members of ${organization?.name || currentUser.tenantName || 'your organization'}. Each account belongs to one organization and has one role.`} icon={<Users size={18} />} />
     <div className="ee-members-tabs" role="tablist" aria-label="Organization membership"><button role="tab" aria-selected={tab === 'members'} onClick={() => setTab('members')}>Members</button>{canEdit && <button role="tab" aria-selected={tab === 'invitations'} onClick={() => setTab('invitations')}>Invitations</button>}</div>
-    <div className="ee-settings-panel"><div className="hbdr-dr-toolbar hc-access-toolbar"><button className="hbdr-dr-action-secondary" disabled={loading || busy} onClick={() => void load()}><RefreshCw size={14} />Refresh</button>{canEdit && <button className="hbdr-dr-action-primary" disabled={loading || busy || !mail || roles.length === 0} title={!mail ? 'Configure system SMTP to send invitations.' : undefined} onClick={() => { setEditing(null); setEmail(''); setRole(members.filter(member => !member.systemAdmin).length === 0 ? 'admin' : 'operator'); setFormError(''); setShow(true); }}><MailPlus size={14} />Invite member</button>}</div>
-      {canEdit && !loading && !mail && <p className="ee-invite-description">System SMTP must be configured to send invitations.</p>}
-      {error && <p role="alert" className="ee-settings-error">{error} Use Refresh to retry.</p>}
-      {tab === 'members' ? <HyperTable columns={memberColumns} data={members} emptyMessage={loading ? 'Loading members…' : error ? 'Members could not be loaded.' : 'No members.'} getRowId={member => member.id} /> : <HyperTable columns={invitationColumns} data={invitations} emptyMessage={loading ? 'Loading invitations…' : 'No invitations yet.'} getRowId={invitation => invitation.id} />}
+    <div className="ee-settings-panel"><div className="hbdr-dr-toolbar hc-access-toolbar"><button className="hbdr-dr-action-secondary" disabled={loading || busy} onClick={() => void load()}><RefreshCw size={14} />Refresh</button>{canEdit && <button className="hbdr-dr-action-primary" disabled={loading || invitationsLoading || busy || !mail || roles.length === 0} title={!invitationsLoading && !invitationsError && !mail ? 'Configure system SMTP to send invitations.' : undefined} onClick={() => { setEditing(null); setEmail(''); setRole(members.filter(member => !member.systemAdmin).length === 0 ? 'admin' : 'operator'); setFormError(''); setShow(true); }}><MailPlus size={14} />Invite member</button>}</div>
+      {canEdit && !loading && !invitationsLoading && !invitationsError && !mail && <p className="ee-invite-description">System SMTP must be configured to send invitations.</p>}
+      {[error, invitationsError, rolesError].filter(Boolean).map(message => <p key={message} role="alert" className="ee-settings-error">{message} Use Refresh to retry.</p>)}
+      {tab === 'members' ? <HyperTable columns={memberColumns} data={members} emptyMessage={loading ? 'Loading members…' : error ? 'Members could not be loaded.' : 'No members.'} getRowId={member => member.id} /> : <HyperTable columns={invitationColumns} data={invitations} emptyMessage={invitationsLoading ? 'Loading invitations…' : invitationsError || 'No invitations yet.'} getRowId={invitation => invitation.id} />}
     </div>
     {show && <ModalFrame title={editing ? 'Edit member' : 'Invite member'} subtitle={editing ? 'Role changes apply to new requests. Tasks already running are not interrupted.' : 'The recipient joins this organization after verifying their email.'} onClose={() => { if (!busy) setShow(false); }}><form className="ee-invite-form" onSubmit={event => void submit(event)}>
       {editing ? <><label>Login account<input readOnly value={editing.username} /></label><label>Bound email<input readOnly value={editing.email} placeholder="Not bound" /></label></> : <label>Email<input type="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}

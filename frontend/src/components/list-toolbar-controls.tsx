@@ -18,6 +18,7 @@ export default function ListToolbarControls(props: {
   setQueryField: (value: string) => void;
   queryFields: ListToolbarChoice[];
   tags: ListToolbarChoice[];
+  tagPlacement?: 'toolbar' | { filterLabel: string };
   activeTags: string[];
   setActiveTags: React.Dispatch<React.SetStateAction<string[]>>;
   filters: ListToolbarChoice[];
@@ -35,6 +36,7 @@ export default function ListToolbarControls(props: {
     setQueryField,
     queryFields,
     tags,
+    tagPlacement,
     activeTags,
     setActiveTags,
     activeFilters,
@@ -59,6 +61,8 @@ export default function ListToolbarControls(props: {
     queryTrigger.current?.focus();
   };
   const [draftColumnFilters, setDraftColumnFilters] = useState<Record<string, string>>({});
+  const [draftTagFilters, setDraftTagFilters] = useState<string[]>([]);
+  const tagFilterLabel = typeof tagPlacement === 'object' ? tagPlacement.filterLabel : undefined;
   const activeBadgeCount = activeTags.length + activeFilters.length;
   const resetListTools = () => {
     setQuery('');
@@ -72,8 +76,11 @@ export default function ListToolbarControls(props: {
     }
   }, [queryField, queryFields, setQueryField]);
 
-  useEffect(() => {
-    if (openPanel !== 'filters') return;
+  const toggleFilterPanel = () => {
+    if (openPanel === 'filters') {
+      setOpenPanel(null);
+      return;
+    }
     const nextColumnFilters: Record<string, string> = {};
     activeFilters.forEach(filter => {
       const parsed = parseColumnFilterToken(filter);
@@ -82,10 +89,12 @@ export default function ListToolbarControls(props: {
       }
     });
     setDraftColumnFilters(nextColumnFilters);
-  }, [activeFilters, openPanel]);
+    setDraftTagFilters(activeTags);
+    setOpenPanel('filters');
+  };
 
   const drawerFields = queryFields;
-  const activeDraftCount = Object.values(draftColumnFilters).filter(value => value.trim()).length;
+  const activeDraftCount = Object.values(draftColumnFilters).filter(value => value.trim()).length + (tagFilterLabel ? draftTagFilters.length : 0);
   const updateDraftColumnFilter = (field: string, value: string) => setDraftColumnFilters(prev => ({ ...prev, [field]: value }));
   const clearDraftColumnFilter = (field: string) => {
     setDraftColumnFilters(prev => {
@@ -100,11 +109,16 @@ export default function ListToolbarControls(props: {
       return value ? [makeColumnFilterToken(field.value, value)] : [];
     });
     setActiveFilters(columnTokens);
+    if (tagFilterLabel) setActiveTags(draftTagFilters);
     setOpenPanel(null);
   };
   const resetAdvancedFilters = () => {
     setDraftColumnFilters({});
     setActiveFilters([]);
+    if (tagFilterLabel) {
+      setDraftTagFilters([]);
+      setActiveTags([]);
+    }
   };
 
   return (
@@ -146,7 +160,7 @@ export default function ListToolbarControls(props: {
       >
         <RefreshCw size={18} />
       </button>
-      <div className="hbdr-list-tool">
+      {tagPlacement === 'toolbar' && <div className="hbdr-list-tool">
         <button type="button" title="Tags" className={activeTags.length ? 'is-active' : ''} onClick={() => setOpenPanel(openPanel === 'tags' ? null : 'tags')}>
           <Archive size={18} />
         </button>
@@ -171,9 +185,9 @@ export default function ListToolbarControls(props: {
             </>
           )}
         </AnimatePresence>
-      </div>
+      </div>}
       <div className="hbdr-list-tool">
-        <button type="button" title="Filter" className={activeFilters.length ? 'is-active' : ''} onClick={() => setOpenPanel(openPanel === 'filters' ? null : 'filters')}>
+        <button type="button" title="Filter" className={activeFilters.length || (tagFilterLabel && activeTags.length) ? 'is-active' : ''} onClick={toggleFilterPanel}>
           <Filter size={18} />
         </button>
         <AnimatePresence>
@@ -184,12 +198,34 @@ export default function ListToolbarControls(props: {
                 initial={{ opacity: 0, x: 24 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 24 }}
-                className="hbdr-filter-drawer"
+                className="hbdr-filter-drawer hbdr-list-filter-drawer"
               >
                 <div className="hbdr-filter-drawer-head">
                   <strong>Advanced Filter</strong>
                 </div>
                 <div className="hbdr-filter-drawer-body">
+                  {tagFilterLabel && tags.length > 0 && (
+                    <section className="hbdr-advanced-filter-section">
+                      <h4>{tagFilterLabel}</h4>
+                      <div className="hbdr-advanced-filter-box hbdr-list-tool-options" role="group" aria-label={tagFilterLabel}>
+                        {tags.map(tag => {
+                          const selected = draftTagFilters.includes(tag.value);
+                          return (
+                            <button
+                              key={tag.value}
+                              type="button"
+                              aria-pressed={selected}
+                              className={selected ? 'is-selected' : ''}
+                              onClick={() => setDraftTagFilters(previous => toggleListValue(previous, tag.value))}
+                            >
+                              <span>{tag.label}</span>
+                              {typeof tag.count === 'number' && <em>{tag.count}</em>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
                   <section className="hbdr-advanced-filter-section">
                     <h4><Filter size={15} />Filter Criteria</h4>
                     <div className="hbdr-advanced-filter-box">

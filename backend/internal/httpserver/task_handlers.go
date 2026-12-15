@@ -19,6 +19,7 @@ func (r *Router) listTasks(w http.ResponseWriter, req *http.Request) {
 	query := req.URL.Query()
 	filter := store.TaskFilter{ClusterID: query.Get("clusterId"), ProtectionPlanID: query.Get("protectionPlanId")}
 	filter.Summary = query.Get("view") == "summary"
+	filter.DashboardSummary = query.Get("view") == "dashboard"
 	if query.Has("protectionPlanIds") {
 		seen := map[string]bool{}
 		for _, value := range strings.Split(query.Get("protectionPlanIds"), ",") {
@@ -101,7 +102,9 @@ func (r *Router) listTasks(w http.ResponseWriter, req *http.Request) {
 		}
 		items = visible
 	}
-	items = r.enrichCleanupTaskRestorePointTimes(items)
+	if !filter.DashboardSummary {
+		items = r.enrichCleanupTaskRestorePointTimes(items)
+	}
 	writeJSON(w, http.StatusOK, taskListResponse{Items: nonNilSlice(items), Total: total})
 }
 

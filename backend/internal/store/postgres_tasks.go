@@ -490,7 +490,12 @@ func (s *PostgresStore) ListTaskPage(ctx context.Context, filter TaskFilter, off
 
 func (s *PostgresStore) listTasks(ctx context.Context, filter TaskFilter, tx *sql.Tx, offset int) ([]Task, int, error) {
 	payloadExpr := "payload"
-	if filter.Summary {
+	if filter.DashboardSummary {
+		payloadExpr = `jsonb_strip_nulls(jsonb_build_object(
+			'protectionPlanId',payload->'protectionPlanId','restorePointId',payload->'restorePointId',
+			'archivedClusterId',payload->'archivedClusterId','archivedAppId',payload->'archivedAppId',
+			'archivedProtectionPlanId',payload->'archivedProtectionPlanId'))`
+	} else if filter.Summary {
 		payloadExpr = `jsonb_strip_nulls(jsonb_build_object(
 			'namespaceOwnership',payload->'namespaceOwnership','recoveryTaskId',payload->'recoveryTaskId',
 			'namespace',payload->'namespace','sourceNamespace',payload->'sourceNamespace',
@@ -509,7 +514,9 @@ func (s *PostgresStore) listTasks(ctx context.Context, filter TaskFilter, tx *sq
 			'storageLocation',payload->'storageLocation','repository',payload->'repository','name',payload->'name',
 			'sizeMetricsV2',payload->'sizeMetricsV2','restorePointChanges',payload->'restorePointChanges'))`
 	}
-	payloadExpr = `case when type='takeover' then coalesce((` + payloadExpr + `),'{}'::jsonb) || jsonb_build_object('takeoverLifecycle',takeover_lifecycle(id)) else (` + payloadExpr + `) end`
+	if !filter.DashboardSummary {
+		payloadExpr = `case when type='takeover' then coalesce((` + payloadExpr + `),'{}'::jsonb) || jsonb_build_object('takeoverLifecycle',takeover_lifecycle(id)) else (` + payloadExpr + `) end`
+	}
 	query := `
 		select id, tenant_id, coalesce(cluster_id::text, ''), coalesce(app_id::text, ''), coalesce(protection_plan_id::text, '') as protection_plan_id,
 		       coalesce(restore_point_id::text, ''), type, status, progress, coalesce(command_id::text, ''),

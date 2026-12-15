@@ -8,14 +8,47 @@ import { OperationsScope, scopeParams, type OperationsUser } from './operations-
 import SupportBundlePage from './support-bundle-page';
 type Log={id:string;eventAt:string;level:string;component:string;message:string;taskId?:string;requestId?:string;details?:Record<string,unknown>};
 export default function DiagnosticLogsPage({currentUser,toast,initialTaskId='',initialTool='logs'}:{currentUser:OperationsUser;toast:(message:string)=>void;advancedTenancy?:boolean;initialTaskId?:string;initialTool?:'logs'|'bundles'}) {
- const [tool,setTool]=useState(initialTool);const [source,setSource]=useState(currentUser.systemAdmin?'platform':'cluster');const [scope,setScope]=useState(currentUser.systemAdmin?'system':currentUser.tenantId);const [clusters,setClusters]=useState<{id:string;name:string}[]>([]);const [cluster,setCluster]=useState('');const [component,setComponent]=useState('');const [level,setLevel]=useState('');const [query,setQuery]=useState(initialTaskId);const [hours,setHours]=useState('1');const [offset,setOffset]=useState(0);const [logs,setLogs]=useState<Log[]>([]);const [loading,setLoading]=useState(false);const [collecting,setCollecting]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [refresh,setRefresh]=useState(0);const [selected,setSelected]=useState<Log|null>(null);
+ const [tool,setTool]=useState(initialTool);const [source,setSource]=useState(currentUser.systemAdmin?'platform':'cluster');const [scope,setScope]=useState(currentUser.systemAdmin?'system':currentUser.tenantId);const [clusters,setClusters]=useState<{id:string;name:string}[]>([]);const [cluster,setCluster]=useState('');const [component,setComponent]=useState('');const [level,setLevel]=useState('');const [query,setQuery]=useState(initialTaskId);const [hours,setHours]=useState('1');const [offset,setOffset]=useState(0);const [logs,setLogs]=useState<Log[]>([]);const [loading,setLoading]=useState(initialTool === 'logs');const [collecting,setCollecting]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [refresh,setRefresh]=useState(0);const [selected,setSelected]=useState<Log|null>(null);
  const collectionGeneration=useRef(0);
  useEffect(()=>{collectionGeneration.current+=1;setCollecting(false);setNotice('');return()=>{collectionGeneration.current+=1}},[scope,source,cluster,component,tool]);
  useEffect(()=>{setQuery(initialTaskId);setOffset(0)},[initialTaskId]);
  const from=useMemo(()=>new Date(Date.now()-Number(hours)*3600000).toISOString(),[hours,refresh]);
  const params=useMemo(()=>{const p=scopeParams(scope);p.set('source',source);p.set('from',from);p.set('limit','200');p.set('offset',String(offset));if(cluster&&source==='cluster')p.set('clusterId',cluster);if(component)p.set('component',component);if(level)p.set('level',level);if(query)p.set('q',query);return p},[scope,source,from,offset,cluster,component,level,query]);
- useEffect(()=>{let active=true;if(source==='cluster'&&scope!=='system')void apiGet<{items:{id:string;name:string}[]}>(`/api/v1/diagnostic-log-sources?${scopeParams(scope)}`).then(r=>{if(active)setClusters(r.items)}).catch(()=>{if(active)setError('Cluster sources could not be loaded')});return()=>{active=false}},[scope,source]);
- useEffect(()=>{if(tool!=='logs')return;let active=true;setLoading(true);const timer=setTimeout(()=>{void apiGet<{items:Log[]}>(`/api/v1/diagnostic-logs?${params}`).then(r=>{if(active){setLogs(r.items);setError('')}}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Log search failed')}).finally(()=>{if(active)setLoading(false)})},200);return()=>{active=false;clearTimeout(timer)}},[params,tool,refresh]);
+ useEffect(() => {
+   if (tool !== 'logs' || source !== 'cluster' || scope === 'system') return;
+   const request = new AbortController();
+   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
+   void apiGet<{ items: { id: string; name: string }[] }>(`/api/v1/diagnostic-log-sources?${scopeParams(scope)}`, signal)
+     .then(response => { if (!request.signal.aborted) setClusters(response.items); })
+     .catch(() => { if (!request.signal.aborted) setError('Cluster sources could not be loaded'); });
+   return () => request.abort();
+ }, [scope, source, tool]);
+ const lastRequestedQuery = useRef(query);
+ useEffect(() => {
+   if (tool !== 'logs') return;
+   const request = new AbortController();
+   setLoading(true);
+   const load = async () => {
+     lastRequestedQuery.current = query;
+     try {
+       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
+       const response = await apiGet<{ items: Log[] }>(`/api/v1/diagnostic-logs?${params}`, signal);
+       if (request.signal.aborted) return;
+       setLogs(response.items);
+       setError('');
+     } catch (error) {
+       if (!request.signal.aborted) setError(error instanceof Error ? error.message : 'Log search failed');
+     } finally {
+       if (!request.signal.aborted) setLoading(false);
+     }
+   };
+   const timer = query !== lastRequestedQuery.current ? window.setTimeout(() => void load(), 200) : undefined;
+   if (timer === undefined) void load();
+   return () => {
+     window.clearTimeout(timer);
+     request.abort();
+   };
+ }, [params, query, tool]);
  const reset=()=>{setOffset(0);setLogs([]);setSelected(null);setNotice('');setError('')};
  const switchSource=(value:string)=>{setSource(value);setScope(value==='platform'?'system':currentUser.tenantId);setCluster('');setComponent('');setClusters([]);reset()};
  const collect=async()=>{if(!cluster||!component)return;const generation=collectionGeneration.current;setCollecting(true);setNotice('Collecting component logs. Retained history remains available.');try{const response=await apiPost<{coverageComplete:boolean;message?:string}>(`/api/v1/clusters/${cluster}/logs/search`,{component,from,to:new Date().toISOString()});if(generation!==collectionGeneration.current)return;setNotice(response.coverageComplete?'Requested interval is covered.':response.message||'Only part of the interval is still retained by the cluster.');setRefresh(v=>v+1)}catch(e){if(generation!==collectionGeneration.current)return;setNotice('Collection failed; retained logs can still be searched.');setError(e instanceof Error?e.message:'Collection failed')}finally{if(generation===collectionGeneration.current)setCollecting(false)}};
