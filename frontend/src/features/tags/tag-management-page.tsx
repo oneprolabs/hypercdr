@@ -262,7 +262,7 @@ export default function TagManagementPage<T extends TagCluster>({
               <EditField label="Name" value={draftName} placeholder="critical" onChange={setDraftName} />
               <div className="flex justify-end gap-3">
                 <button type="button" onClick={closeTagModal} className="rounded-xl px-5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50">Cancel</button>
-                <button type="button" onClick={saveTag} className="rounded-xl bg-blue-600 px-6 py-2 text-sm font-bold text-white shadow-lg shadow-blue-100 transition-all hover:bg-blue-700">Save Tag</button>
+                <button type="button" onClick={saveTag} className="hbdr-dialog-primary rounded-xl bg-blue-600 px-6 py-2 text-sm font-bold text-white shadow-lg shadow-blue-100 transition-all hover:bg-blue-700">Save Tag</button>
               </div>
             </div>
           </ModalFrame>

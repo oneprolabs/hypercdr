@@ -16,6 +16,18 @@ function agentReadiness(cluster: Cluster) {
   return { label: 'Degraded', className: 'text-amber-600' };
 }
 
+export function ClusterScopeLabel({ cluster }: { cluster: Cluster }) {
+  const { label } = agentReadiness(cluster);
+  return (
+    <span className="hbdr-dr-cluster-scope" title={`${cluster.name} · ${label}`}>
+      <span className="hbdr-workspace-cluster-state" data-state={label.toLowerCase()} role="img" aria-label={label}>
+        <i aria-hidden="true" />
+      </span>
+      {cluster.name}
+    </span>
+  );
+}
+
 function DashboardClusterIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -41,6 +53,7 @@ export default function ClusterContextCard(props: {
 }) {
   const { cluster, clusters, defaultClusterId, pickerOpen, compact, sidebar, setPickerOpen, setSelectedCluster, setDefaultCluster, openClusters } = props;
   const isClusterOffline = Boolean(cluster && cluster.connectionStatus !== 'online');
+  const readiness = cluster ? agentReadiness(cluster) : undefined;
   const clusterMeta = cluster
     ? isClusterOffline
       ? `Agent offline. Reconnecting... · ${cluster.version}`
@@ -51,7 +64,7 @@ export default function ClusterContextCard(props: {
       <button
         type="button"
         aria-expanded={pickerOpen}
-        aria-label={sidebar ? `Current cluster: ${cluster?.name || 'Select a cluster'}` : undefined}
+        aria-label={sidebar ? `Switch cluster. Current cluster: ${cluster?.name || 'None'}` : undefined}
         title={sidebar ? `Switch cluster · ${cluster?.name || 'Select a cluster'} · ${clusterMeta}` : undefined}
         onClick={() => setPickerOpen(!pickerOpen)}
         className={`hbdr-cluster-context ${compact ? 'hbdr-cluster-context-compact' : ''} ${cluster ? 'hbdr-cluster-context-active' : 'hbdr-cluster-context-empty'} ${isClusterOffline ? 'hbdr-cluster-context-offline' : ''}`}
@@ -61,12 +74,13 @@ export default function ClusterContextCard(props: {
           <p className="hbdr-cluster-context-kicker">DR Workspace</p>
           <h4 className="hbdr-cluster-context-title">{cluster ? cluster.name : sidebar ? 'No cluster' : 'No default cluster selected'}</h4>
           <p className="hbdr-cluster-context-meta">
-            {sidebar && cluster ? `${agentReadiness(cluster).label} · ${cluster.version}` : clusterMeta}
+            {sidebar && cluster && readiness ? <><span className="hbdr-workspace-cluster-state" data-state={readiness.label.toLowerCase()}>
+              <i aria-hidden="true" />{readiness.label}</span><span> · {cluster.version}</span></> : clusterMeta}
           </p>
         </div>
         {isClusterOffline && <span className="hbdr-cluster-offline-pill">Offline</span>}
         {cluster?.id === defaultClusterId && <span className="hbdr-cluster-default-pill">Default</span>}
-        {sidebar ? <span className="hbdr-cluster-switch-action"><span>Switch</span><ChevronDown size={16} className={`hbdr-cluster-context-chevron ${pickerOpen ? 'rotate-180' : ''}`} /></span> : <ChevronDown size={14} className={`hbdr-cluster-context-chevron ${pickerOpen ? 'rotate-180' : ''}`} />}
+        <ChevronDown size={14} className={`hbdr-cluster-context-chevron ${pickerOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       <AnimatePresence>
         {pickerOpen && (

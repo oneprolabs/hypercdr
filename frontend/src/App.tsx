@@ -10,7 +10,7 @@ import { usePlatformResources } from './app/use-platform-resources';
 import { lazyWithUpgradeRecovery } from './app/lazy-page';
 import { warmPageModules } from './app/module-loader';
 
-import ClusterContextCard from './components/cluster-context-card';
+import ClusterContextCard, { ClusterScopeLabel } from './components/cluster-context-card';
 import ClusterRegistrationDrawer from './features/clusters/cluster-registration-drawer';
 import { ClusterRegistrationEmptyState } from './features/clusters/cluster-registration-empty-state';
 import { RequiredPasswordChange, PasswordChangeSuccess, PasswordRecoveryPage } from './auth/password-pages';
@@ -18,6 +18,7 @@ import PageTitleBar from './components/page-title-bar';
 import { PageModule } from './components/page-module';
 import { StorageWorkspace } from './features/storage/storage-workspace';
 import './features/management/management-surfaces.css';
+import './components/workspace-sidebar.css';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DrConfigurationModal } from './dr-configuration-modal';
 import { RecoveryWizardModal, type RecoveryWizardConfig } from './recovery-wizard-modal';
@@ -40,6 +41,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Cloud,
@@ -51,7 +53,7 @@ import {
   FileCode,
   FileCog,
   Filter,
-  Gauge,
+  HeartPulse,
   Grid3X3,
   HardDrive,
   History,
@@ -698,6 +700,17 @@ function moduleForView(view: View): TopModule {
   return 'settings';
 }
 
+function workspaceNavigationGroup(module: TopModule, view: View) {
+  if (module === 'dr') {
+    if (view === 'clusters' || view === 'storage') return 'DR Resources';
+    return 'Protection';
+  }
+  if (module === 'ops') return view === 'operations' ? 'Monitoring' : 'Activity & diagnostics';
+  if (view === 'profile' || view === 'extension:signin-security') return 'Personal settings';
+  if (['extension:organization', 'extension:members', 'extension:groups', 'extension:roles', 'extension:license'].includes(view)) return 'Organization management';
+  return 'Platform management';
+}
+
 function statusText(status: ClusterStatus) {
   if (status === 'healthy') return 'Healthy';
   if (status === 'syncing') return 'Syncing';
@@ -1033,7 +1046,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', refreshIdentity); };
   }, [authSession?.session.token]);
   const [restorePointNamespaceFilter, setRestorePointNamespaceFilter] = useState<string[]>([]);
-  const [secondaryCollapsed, setSecondaryCollapsed] = useState(false);
+  const [secondaryCollapsed, setSecondaryCollapsed] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [clusterPickerOpen, setClusterPickerOpen] = useState(false);
   const [clusterMenuId, setClusterMenuId] = useState<string | null>(null);
   const [diagnosticTaskId, setDiagnosticTaskId] = useState('');
@@ -1568,10 +1581,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
         items: [
           { label: 'Application DR', desc: 'Select applications, configure policies, and start DR', view: 'applications' as View, icon: Layers },
           { label: 'Backup & Recovery Tasks', desc: 'Audit backup, drill, takeover, and restore task records', view: 'dr_tasks' as View, icon: ListChecks },
-          { label: 'Clusters', desc: 'Registration, default cluster, and agent status', view: 'clusters' as View, icon: Server },
-          { label: 'Object Storage', desc: 'Maintain shared restore-point repositories across clusters', view: 'storage' as View, icon: HardDrive },
           { label: 'Protection Policies', desc: 'Maintain application protection plans and recovery targets', view: 'policies' as View, icon: ShieldCheck },
           { label: 'Tags', desc: 'Create tags and reuse them in DR lists', view: 'tags' as View, icon: Tags },
+          { label: 'Clusters', desc: 'Registration, default cluster, and agent status', view: 'clusters' as View, icon: Server },
+          { label: 'Object Storage', desc: 'Maintain shared restore-point repositories across clusters', view: 'storage' as View, icon: HardDrive },
         ],
       };
     }
@@ -1579,7 +1592,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       return {
         title: 'Operations',
         items: [
-          { label: 'System Health', desc: 'Current availability and issues that need attention', view: 'operations' as View, icon: Gauge },
+          { label: 'System Health', desc: 'Current availability and issues that need attention', view: 'operations' as View, icon: HeartPulse },
           ...(!hasEnterpriseAuditModule && !productCapabilities.advancedAudit?.enabled ? [{ label: 'Activity Log', desc: 'Review authorized operations and results', view: 'activity' as View, icon: History }] : []),
           ...visibleExtensionModules.filter(module => module.navigation.group === 'operations').map(module => ({ label: module.navigation.label, desc: module.navigation.description, view: module.view as View, icon: module.navigation.icon })),
           ...(canReadDiagnostics ? [{ label: 'Diagnostic Logs', desc: 'Search platform and managed-cluster logs', view: 'logs' as View, icon: FileSearch }] : []),
@@ -1999,50 +2012,44 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
       <main className="flex flex-1 overflow-hidden">
         {secondaryNav && (
-          <aside className={`hbdr-secondary-sidebar ${activeModule === 'dr' ? 'hbdr-dr-sidebar' : ''} ${secondaryCollapsed ? 'is-collapsed' : ''}`}>
-            <div className="hbdr-secondary-title">
-              <span>{activeModule === 'dr' ? 'Disaster Recovery' : language.secondaryTitles[activeModule]}</span>
-              <button
-                type="button"
-                className="hbdr-secondary-toggle"
-                onClick={() => setSecondaryCollapsed(prev => !prev)}
-                title={secondaryCollapsed ? 'Expand menu' : 'Collapse menu'}
-                aria-label={secondaryCollapsed ? 'Expand secondary menu' : 'Collapse secondary menu'}
-              >
-                <ChevronDown size={14} />
-              </button>
-            </div>
-            {activeModule === 'dr' && <div className="hbdr-sidebar-cluster">
-              <div className="hbdr-sidebar-cluster-heading"><span>Current Cluster</span>{clusterRegistrationAllowed && <button type="button" disabled={view === 'applications' && liveClusters === null} aria-label="Register cluster" title="Register cluster" onClick={() => { setClusterPickerOpen(false); setRegistrationRequested(true); }}><Plus size={16} /></button>}</div>
-              <ClusterContextCard sidebar cluster={drWorkspaceCluster} clusters={clusters} defaultClusterId={defaultClusterId} pickerOpen={clusterPickerOpen} setPickerOpen={setClusterPickerOpen} setSelectedCluster={setSelectedCluster} setDefaultCluster={setDefaultCluster} openClusters={() => openView('clusters')} />
+          <aside className="hbdr-workspace-sidebar" data-collapsed={secondaryCollapsed}>
+            {activeModule === 'dr' && <div className="hbdr-workspace-sidebar-cluster">
+              <div className="hbdr-workspace-sidebar-cluster-card">
+                <div className="hbdr-workspace-sidebar-cluster-heading"><span>Current Cluster</span>{clusterRegistrationAllowed && <button type="button" disabled={view === 'applications' && liveClusters === null} aria-label="Register cluster" title="Register cluster" onClick={() => { setClusterPickerOpen(false); setRegistrationRequested(true); }}><Plus size={15} /></button>}</div>
+                <ClusterContextCard sidebar cluster={drWorkspaceCluster} clusters={clusters} defaultClusterId={defaultClusterId} pickerOpen={clusterPickerOpen} setPickerOpen={setClusterPickerOpen} setSelectedCluster={setSelectedCluster} setDefaultCluster={setDefaultCluster} openClusters={() => openView('clusters')} />
+              </div>
             </div>}
-            <div className="hbdr-secondary-menu">
+            <nav id="workspace-secondary-navigation" className="hbdr-workspace-sidebar-menu" aria-label={`${secondaryNav.title} navigation`}>
               {secondaryNav.items.map((item, index) => {
-                const sectionFor=(v:string)=>v==='profile'||v==='extension:signin-security'?'Personal settings':['extension:organization','extension:members','extension:roles','extension:license'].includes(v)?'Organization management':'Platform management';
-                const drSectionFor=(v:string)=>v==='clusters'?'Source':v==='storage'?'Target':v==='policies'||v==='tags'?'Policy':'DR';
-                const section=activeModule==='dr'?drSectionFor(item.view):sectionFor(item.view);
-                const showSection=activeModule==='dr'?(index===0||drSectionFor(secondaryNav.items[index-1].view)!==section):activeModule==='settings'&&modules.some(m=>m.id==='platform-users')&&(index===0||sectionFor(secondaryNav.items[index-1].view)!==section);
+                const group = workspaceNavigationGroup(activeModule, item.view);
+                const previous = secondaryNav.items[index - 1];
+                const showGroup = !previous || workspaceNavigationGroup(activeModule, previous.view) !== group;
                 const availableBeforeClusterRegistration = onboarding === 'register' && (item.view === 'storage' || item.view === 'policies');
-                const blocked = navBlockedViews.has(item.view) && onboarding !== 'ready' && item.view !== 'clusters' && item.view !== 'applications' && !availableBeforeClusterRegistration;
-                const disabled = blocked;
-                return (
-                  <React.Fragment key={item.view}>{showSection&&<div className={activeModule==='dr'?'hbdr-dr-nav-group':'hc-settings-nav-group'}>{section}</div>}<button
-                    data-view={item.view}
+                const disabled = navBlockedViews.has(item.view) && onboarding !== 'ready' && item.view !== 'clusters' && item.view !== 'applications' && !availableBeforeClusterRegistration;
+                return <React.Fragment key={item.view}>
+                  {showGroup && <div className="hbdr-workspace-sidebar-group">{group}</div>}
+                  <button type="button" data-view={item.view} className="hbdr-workspace-sidebar-item"
+                    aria-current={view === item.view ? 'page' : undefined}
+                    aria-label={item.label}
+                    title={disabled ? onboardingMessage : item.label}
+                    disabled={disabled}
                     onMouseEnter={() => prefetchView(item.view)}
                     onFocus={() => prefetchView(item.view)}
-                    onClick={() => { if (disabled) { setToast(onboardingMessage); openView('clusters'); return; } openView(item.view); }}
-                    disabled={disabled}
-                    title={disabled ? onboardingMessage : item.label}
-                    className={`${view === item.view ? 'hbdr-secondary-active' : ''} ${disabled ? 'cursor-not-allowed opacity-50 hover:bg-transparent' : ''}`}
-                  >
-                    <span className="hbdr-secondary-icon" aria-hidden="true"><item.icon size={16} strokeWidth={1.8} /></span>
-                    <span>
-                      <strong>{item.label}</strong>
-                      <small>{item.desc}</small>
-                    </span>
-                  </button></React.Fragment>
-                );
+                    onClick={() => openView(item.view)}>
+                    <item.icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                </React.Fragment>;
               })}
+            </nav>
+            <div className="hbdr-workspace-sidebar-footer">
+              <button type="button" className="hbdr-workspace-sidebar-toggle"
+                onClick={() => setSecondaryCollapsed(previous => !previous)}
+                aria-controls="workspace-secondary-navigation" aria-expanded={!secondaryCollapsed}
+                title={secondaryCollapsed ? 'Expand menu' : 'Collapse menu'}
+                aria-label={secondaryCollapsed ? 'Expand secondary menu' : 'Collapse secondary menu'}>
+                {secondaryCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+              </button>
             </div>
           </aside>
         )}
@@ -2079,7 +2086,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
               <PageTitleBar>
                 <div className="min-w-0">
                   <h3 className="hbdr-app-workspace-title">Application DR</h3>
-                  <p className="hbdr-app-workspace-desc">Select applications, configure policies, and start DR.</p>
+                  <p className="hbdr-app-workspace-desc">
+                    {drWorkspaceCluster && <ClusterScopeLabel cluster={drWorkspaceCluster} />}
+                    <span>Select applications, configure policies, and start DR.</span>
+                  </p>
                 </div>
               </PageTitleBar>
               {!applicationInventoryLoaded || onboarding !== 'ready' ? applicationOnboarding : (

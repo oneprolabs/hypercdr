@@ -590,7 +590,7 @@ export default function StoragePage({
       </div>
 
       <AnimatePresence>
-        {storageTypeOpen && editingRepo && <ResourceCreateDrawer title="New Storage Repository" kind="storage" onClose={closeStorageWizard} actions={<><button type="button" onClick={() => void saveStorage()} disabled={!storageReady(editingRepo) || savingStorage}>{savingStorage ? 'Saving...' : 'Save Storage'}</button><button type="button" onClick={closeStorageWizard}>Cancel</button></>}><StorageCreateFields draft={editingRepo} setDraft={setEditingRepo} testResult={storageTestMessage} testing={syncingStorage} onTest={() => void handleStorageConnectionTest()} />{storageError && <p role="alert">{storageError}</p>}</ResourceCreateDrawer>}
+        {storageTypeOpen && editingRepo && <ResourceCreateDrawer title="New Storage Repository" kind="storage" onClose={closeStorageWizard} actions={<><button type="button" className="is-primary" onClick={() => void saveStorage()} disabled={!storageReady(editingRepo) || savingStorage}>{savingStorage ? 'Saving...' : 'Save Storage'}</button><button type="button" onClick={closeStorageWizard}>Cancel</button></>}><StorageCreateFields draft={editingRepo} setDraft={setEditingRepo} testResult={storageTestMessage} testing={syncingStorage} onTest={() => void handleStorageConnectionTest()} />{storageError && <p role="alert">{storageError}</p>}</ResourceCreateDrawer>}
 
         {detailRepo && (
           <ModalFrame title="Storage Repository Details" onClose={() => setDetailRepo(null)}>

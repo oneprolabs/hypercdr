@@ -343,7 +343,7 @@
 }
 
 #root .premium-app.hbdr-workspace .premium-content.hbdr-management-surface .hbdr-dr-action-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--hc-accent) 88%, var(--hc-text)) !important;
+  background: var(--hc-primary-hover) !important;
 }
 
 #root .premium-app.hbdr-workspace .premium-content.hbdr-management-surface :is(.hbdr-dr-action-primary, .hbdr-dr-action-secondary) {

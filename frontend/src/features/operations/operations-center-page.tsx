@@ -53,7 +53,21 @@ export default function OperationsCenterPage({ currentUser, openResource, openTa
  {id:'checkedAt',header:'Observed at',accessorFn:i=>i.checkedAt||'',size:180,cell:info=>formatLocalDateTime(info.row.original.checkedAt)||'Not observed'},
  ];
  const changeScope=(value:string)=>{setScope(value);setData(null);setSelected(null);setError('');setLoading(true)};
- return <div className="operations-center-page space-y-4"><PageTitleBar><div className="flex items-center justify-between gap-4"><div><h3 className="text-sm font-bold">System Health</h3><p className="mt-1 text-xs text-slate-500">Current availability and issues that still need attention.</p></div><button className="hbdr-dr-action-secondary" disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={14}/>{loading?'Checking…':'Refresh'}</button></div></PageTitleBar><OperationsScope user={currentUser} value={scope} onChange={changeScope} allowSystem/>
+ return <div className="operations-center-page space-y-4">
+   <PageTitleBar>
+     <div>
+       <h3 className="text-sm font-bold">System Health</h3>
+       <p className="mt-1 text-xs text-slate-500">Current availability and issues that still need attention.</p>
+     </div>
+   </PageTitleBar>
+   <div className="flex items-center justify-between gap-3">
+     <OperationsScope user={currentUser} value={scope} onChange={changeScope} allowSystem />
+     <div className="hbdr-list-tool shrink-0">
+       <button type="button" aria-label="Refresh health" title={loading ? 'Checking health…' : 'Refresh health'} disabled={loading} onClick={() => setRefresh(v => v + 1)}>
+         <RefreshCw size={14} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : undefined} />
+       </button>
+     </div>
+   </div>
  {error&&<div role="alert" className="hbdr-management-notice is-error">Health check failed. {error} {data?'Previous observations are shown; current health is unknown.':''}<button onClick={()=>setRefresh(v=>v+1)}>Retry</button></div>}
  <div className="hbdr-dr-table-card flex flex-wrap items-center gap-6 px-4 py-3 text-xs"><span>Observed health: <strong>{error?'Unknown':data?.status||'Checking'}</strong></span><span>Current issues: <strong>{data?.issues.length??'—'}</strong></span><span>Running operations: <strong>{data?.runningTasks??'—'}</strong></span><span className="text-slate-500">Checked: {formatLocalDateTime(data?.checkedAt)||'Not checked'}</span>{scope===currentUser.tenantId&&<button className="text-blue-600" onClick={openTasks}>View tasks</button>}</div>
  <div className="hbdr-dr-table-card"><HyperTable variant="page" density="comfortable" columns={columns} data={data?.issues||[]} getRowId={i=>i.id} onRowClick={row=>setSelected(row)} emptyMessage={loading&&!data?'Checking current health…':error?'Current health could not be determined.':'No current issues were found in the available observations.'}/></div>

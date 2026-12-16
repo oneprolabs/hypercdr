@@ -18,6 +18,8 @@
 :root {
   color-scheme: light;
   --hc-bg: #f5f6f9;
+  --hc-control-radius: 7px;
+  --hc-top-nav-indicator: #ad6d1e;
   --hc-surface: #ffffff;
   --hc-sunken: #f0f2f6;
   --hc-border: #e1e4eb;
@@ -27,7 +29,16 @@
   --hc-text: #171b24;
   --hc-text-2: #565e70;
   --hc-text-3: #858c9c;
-  --hc-accent: #2f5bd7;
+  --hc-primary-solid: #4f46c8;
+  --hc-accent: var(--hc-primary-solid);
+  --hc-primary-awaiting-selection: #6b63d9;
+  --hc-primary-hover: #5c52ce;
+  --hc-workspace-hover-bg: #f5faff;
+  --hc-workspace-hover-ink: var(--hc-primary-solid);
+  --hc-workspace-hover-border: #4b8dcc;
+  --hc-legacy-text: #333;
+  --hc-legacy-text-secondary: #666;
+  --hc-legacy-text-muted: #888;
   --hc-ok: #15794a;
   --hc-warn: #c39110;
   --hc-crit: #b92f2f;
@@ -45,7 +56,14 @@
   --hc-text: #e7ebf1;
   --hc-text-2: #99a3b3;
   --hc-text-3: #6b7586;
-  --hc-accent: #4d8df5;
+  --hc-accent: #aaa3f8;
+  --hc-workspace-hover-bg: color-mix(in srgb, var(--hc-accent) 12%, var(--hc-surface));
+  --hc-workspace-hover-ink: var(--hc-text);
+  --hc-workspace-hover-border: var(--hc-border-strong);
+  --hc-legacy-text: var(--hc-text);
+  --hc-legacy-text-secondary: var(--hc-text-2);
+  --hc-legacy-text-muted: var(--hc-text-3);
+  --hc-top-nav-indicator: #e6ad55;
   --hc-ok: #35c68b;
   --hc-warn: #e0a63c;
   --hc-crit: #f0635b;
@@ -3686,12 +3704,6 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 .premium-app.hbdr-workspace .hbdr-dr-sidebar .hbdr-secondary-menu button strong { font-size:12.5px !important; font-weight:500 !important; }
 .premium-app.hbdr-workspace .hbdr-dr-sidebar .hbdr-secondary-menu button small { color:var(--hc-text-3) !important; font-size:10.5px !important; }
 .premium-app.hbdr-workspace .hbdr-dr-sidebar .hbdr-secondary-menu button.hbdr-secondary-active { background:color-mix(in srgb,var(--hc-accent) 9%,var(--hc-surface)) !important; box-shadow:inset 2px 0 0 var(--hc-accent) !important; color:var(--hc-accent-ink,var(--hc-accent)) !important; }
-.premium-app.hbdr-workspace .hbdr-application-stages {
-  min-height:154px !important;
-  align-items:stretch !important;
-  padding:4px 0 !important;
-}
-.premium-app.hbdr-workspace .hbdr-application-stage { min-height:146px !important; padding:16px 18px !important; }
 .premium-app.hbdr-workspace .hbdr-app-workspace-bar { align-items:center !important; min-height:58px !important; margin-bottom:18px !important; }
 .premium-app.hbdr-workspace .hbdr-app-workspace-bar .hbdr-dashboard-design-cluster { align-self:center !important; }
 .premium-app.hbdr-workspace .hbdr-dr-table-card { margin-top:2px !important; }
@@ -4684,8 +4696,8 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .hbdr-filter-drawer-actions button:first-child {
-  border-color: #2f72ad;
-  background: #3e7fb9;
+  border-color: var(--hc-primary-solid);
+  background: var(--hc-primary-solid);
   color: #fff;
 }
 
@@ -6791,7 +6803,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 .hbdr-dr-row-selected {
   position: relative;
   background: linear-gradient(90deg, #eef7ff 0%, #ffffff 52%) !important;
-  box-shadow: inset 3px 0 0 #457fb8;
+  box-shadow: inset 3px 0 0 var(--hc-primary-solid);
 }
 
 .hbdr-dr-table-row:not(.hbdr-dr-table-header) {
@@ -8287,10 +8299,9 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   color: inherit;
   text-align: left;
 }
-.hbdr-dr-pair-route { display: flex; min-width: 0; align-items: center; gap: 5px; color: #334a5f; }
+.hbdr-dr-pair-route { display: flex; min-width: 0; align-items: center; gap: 5px; }
 .hbdr-dr-pair-route strong { overflow: hidden; max-width: 94px; font-size: 12px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
-.hbdr-dr-pair-route svg { flex: 0 0 auto; color: #7f9bb3; }
-.hbdr-dr-pair-empty .hbdr-dr-pair-route { color: #94a3b8; }
+.hbdr-dr-pair-route svg { flex: 0 0 auto; }
 
 .premium-app.hbdr-workspace .premium-content .hbdr-dr-scope {
   justify-self: start !important;
@@ -8984,7 +8995,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   box-shadow: 0 0 0 2px rgba(75, 141, 204, 0.12) !important;
 }
 
-.premium-app.hbdr-workspace .premium-content button:not(.hbdr-stage-card):not(.hbdr-subnav button):not(.hbdr-primary-nav button):not(.hbdr-secondary-menu button):not(.hbdr-overview-summary button):not(.hbdr-cluster-picker-default):not(.cluster-default-button):not(.hbdr-protect-primary) {
+.premium-app.hbdr-workspace .premium-content button:not(.hbdr-stage-card):not(.hbdr-application-stage):not(.hbdr-subnav button):not(.hbdr-primary-nav button):not(.hbdr-secondary-menu button):not(.hbdr-overview-summary button):not(.hbdr-cluster-picker-default):not(.cluster-default-button):not(.hbdr-protect-primary) {
   border-radius: 2px !important;
   box-shadow: none !important;
   font-size: 13px !important;
@@ -9005,10 +9016,10 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   color: #d9534f !important;
 }
 
-.premium-app.hbdr-workspace .premium-content button:not(:disabled):not(.hbdr-stage-card):not(.hbdr-subnav button):not(.hbdr-primary-nav button):not(.hbdr-secondary-menu button):not(.hbdr-overview-summary button):not(.hbdr-cluster-type-tab):not(.hbdr-cluster-method-tab):not(.hbdr-register-regenerate):hover {
-  border-color: #4b8dcc !important;
-  background: #f5faff !important;
-  color: #337ab7 !important;
+.premium-app.hbdr-workspace .premium-content button:not(:disabled):not(.hbdr-stage-card):not(.hbdr-application-stage):not(.hbdr-subnav button):not(.hbdr-primary-nav button):not(.hbdr-secondary-menu button):not(.hbdr-overview-summary button):not(.hbdr-cluster-type-tab):not(.hbdr-cluster-method-tab):not(.hbdr-register-regenerate):hover {
+  border-color: var(--hc-workspace-hover-border) !important;
+  background: var(--hc-workspace-hover-bg) !important;
+  color: var(--hc-workspace-hover-ink) !important;
 }
 
 .premium-app.hbdr-workspace .premium-content button[class*="bg-rose-600"]:not(:disabled):hover {
@@ -9026,17 +9037,17 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-900"],
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-800"] {
-  color: #333 !important;
+  color: var(--hc-legacy-text) !important;
 }
 
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-700"],
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-600"],
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-500"] {
-  color: #666 !important;
+  color: var(--hc-legacy-text-secondary) !important;
 }
 
 .premium-app.hbdr-workspace .premium-content [class*="text-slate-400"] {
-  color: #888 !important;
+  color: var(--hc-legacy-text-muted) !important;
 }
 
 .premium-app.hbdr-workspace .premium-content [class*="font-black"] {
@@ -9058,7 +9069,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 .premium-app.hbdr-workspace .premium-content [class*="hover:bg-blue-50"]:hover,
 .premium-app.hbdr-workspace .premium-content [class*="hover:bg-slate-50"]:hover {
-  background: #f5faff !important;
+  background: var(--hc-workspace-hover-bg) !important;
 }
 
 .premium-app.hbdr-workspace .premium-content [class*="rounded-full"] {
@@ -9086,7 +9097,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .premium-app.hbdr-workspace .premium-content .grid[class*="border-b"]:not(.hbdr-dr-table-header):hover {
-  background: #f5faff !important;
+  background: var(--hc-workspace-hover-bg) !important;
 }
 
 /* Keep every module header visually identical to the Application DR page header. */
@@ -15382,7 +15393,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 .premium-app.hbdr-workspace .premium-content .hbdr-dr-row-selected {
   background: linear-gradient(90deg, #e6f0ff 0%, #f6faff 80%) !important;
-  box-shadow: inset 3px 0 0 #337ab7 !important;
+  box-shadow: inset 3px 0 0 var(--hc-primary-solid) !important;
 }
 .premium-app.hbdr-workspace .premium-content .hbdr-dr-row-unsupported {
   background: linear-gradient(90deg, #fff7f7 0%, #ffffff 82%) !important;
@@ -19879,7 +19890,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .hbdr-protect-drawer .hbdr-protect-footer .hbdr-protect-primary {
-  border-color: #2f72ad !important;
+  border-color: var(--hc-primary-solid) !important;
   background: #3e7fb9 !important;
   color: #ffffff !important;
 }
@@ -23410,8 +23421,8 @@ html[data-theme='dark'] .premium-app.hbdr-workspace .hbdr-dr-reference-table-tit
 }
 
 .premium-app .hbdr-user-management-drawer .hbdr-filter-drawer-actions button:first-child:not(:disabled) {
-  border-color: #2f72ad !important;
-  background: linear-gradient(180deg, #4b8bc3, #3478b4) !important;
+  border-color: var(--hc-primary-solid) !important;
+  background: var(--hc-primary-solid) !important;
   color: #ffffff !important;
 }
 
@@ -24619,7 +24630,7 @@ html[data-theme='dark'] #root .hbdr-task-detail-error section {
 }
 
 .hbdr-config-drawer .hbdr-config-footer .hbdr-config-save {
-  border-color: #2f72ad !important;
+  border-color: var(--hc-primary-solid) !important;
   background: #3e7fb9 !important;
   color: #ffffff !important;
 }
@@ -24892,9 +24903,9 @@ html[data-theme='dark'] #root .hbdr-task-detail-error section {
 }
 
 .hbdr-recovery-dialog .hbdr-protect-footer .hbdr-protect-primary {
-  border-color: #2f72ad !important;
-  background: linear-gradient(180deg, #4b8bc3, #3478b4) !important;
-  box-shadow: 0 4px 10px rgba(51, 122, 183, 0.2) !important;
+  border-color: var(--hc-primary-solid) !important;
+  background: var(--hc-primary-solid) !important;
+  box-shadow: none !important;
 }
 
 .hbdr-recovery-submit-error {
@@ -25146,9 +25157,9 @@ html[data-theme='dark'] #root .hbdr-task-detail-error section {
 }
 
 .hbdr-config-drawer .hbdr-config-footer .hbdr-config-save {
-  border-color: #2f72ad !important;
-  background: linear-gradient(180deg, #4b8bc3, #3478b4) !important;
-  box-shadow: 0 4px 10px rgba(51, 122, 183, 0.2) !important;
+  border-color: var(--hc-primary-solid) !important;
+  background: var(--hc-primary-solid) !important;
+  box-shadow: none !important;
 }
 
 .hbdr-config-drawer .hbdr-config-footer .hbdr-config-save:disabled {
@@ -25230,11 +25241,11 @@ html[data-theme='dark'] #root .hbdr-task-detail-error section {
   font-weight: 720 !important;
 }
 
-.premium-app :where(.hbdr-filter-drawer-actions) button:last-child:not(:disabled) {
-  border-color: #2f72ad !important;
-  background: linear-gradient(180deg, #4b8bc3, #3478b4) !important;
+.premium-app :where(.hbdr-filter-drawer-actions:not(.hbdr-resource-create-actions)) button:last-child:not(:disabled) {
+  border-color: var(--hc-primary-solid) !important;
+  background: var(--hc-primary-solid) !important;
   color: #ffffff !important;
-  box-shadow: 0 4px 10px rgba(51, 122, 183, 0.2) !important;
+  box-shadow: none !important;
 }
 
 .premium-app :where(.hbdr-resource-drawer, .hbdr-app-detail-drawer, .hbdr-cluster-detail-drawer, .hbdr-storage-drawer, .hbdr-policy-drawer) {
@@ -25384,10 +25395,10 @@ html[data-theme='dark'] #root .hbdr-task-detail-error section {
 
 .premium-app .hbdr-storage-drawer-actions button:first-child,
 .premium-app .hbdr-policy-drawer-actions button:first-child {
-  border-color: #2f72ad !important;
-  background: linear-gradient(180deg, #4b8bc3, #3478b4) !important;
+  border-color: var(--hc-primary-solid) !important;
+  background: var(--hc-primary-solid) !important;
   color: #ffffff !important;
-  box-shadow: 0 4px 10px rgba(51, 122, 183, 0.2) !important;
+  box-shadow: none !important;
 }
 
 .premium-app .hbdr-storage-drawer-actions button:last-child,
@@ -27058,7 +27069,7 @@ html[data-theme='dark'] .premium-app.hbdr-workspace .hbdr-dashboard-design-canva
 .premium-app.hbdr-workspace > .premium-sidebar h1 { color:var(--hc-text) !important; font-size:15px !important; font-weight:600 !important; letter-spacing:-.015em !important; line-height:52px !important; }
 .premium-app.hbdr-workspace > .premium-sidebar nav { height:52px !important; align-items:stretch !important; }
 .premium-app.hbdr-workspace > .premium-sidebar nav > button { min-width:auto !important; height:52px !important; padding:0 15px !important; border-radius:0 !important; border:0 !important; background:transparent !important; color:var(--hc-text-2) !important; font-size:13px !important; font-weight:500 !important; box-shadow:none !important; }
-.premium-app.hbdr-workspace > .premium-sidebar nav > button[class*="bg-blue-50"] { background:transparent !important; color:var(--hc-accent) !important; box-shadow:inset 0 -2px 0 var(--hc-accent) !important; }
+.premium-app.hbdr-workspace > .premium-sidebar nav > button[class*="bg-blue-50"] { background:transparent !important; color:var(--hc-accent) !important; box-shadow:inset 0 -2px 0 var(--hc-top-nav-indicator) !important; }
 .premium-app.hbdr-workspace > .premium-sidebar nav > button:hover { background:var(--hc-sunken) !important; color:var(--hc-text) !important; }
 .premium-app.hbdr-workspace > .premium-sidebar > div:last-child { align-items:center !important; gap:8px !important; margin:0 20px 0 0 !important; color:var(--hc-text-2) !important; }
 .premium-app.hbdr-workspace > .premium-sidebar .hbdr-timezone-button { height:26px !important; padding:0 9px !important; border:1px solid var(--hc-border) !important; border-radius:4px !important; background:var(--hc-surface) !important; color:var(--hc-text-2) !important; font-family:'IBM Plex Mono',ui-monospace,monospace !important; font-size:11px !important; }
@@ -27082,7 +27093,7 @@ html[data-theme='light'] #root .premium-app.hbdr-workspace > aside.premium-sideb
 html:not([data-theme]) #root .premium-app.hbdr-workspace > aside.premium-sidebar nav > button { height:52px !important; min-width:auto !important; padding:0 15px !important; font-size:13px !important; font-weight:500 !important; color:var(--hc-text-2) !important; background:transparent !important; }
 html[data-theme='dark'] #root .premium-app.hbdr-workspace > aside.premium-sidebar nav > button[class*='bg-blue-50'],
 html[data-theme='light'] #root .premium-app.hbdr-workspace > aside.premium-sidebar nav > button[class*='bg-blue-50'],
-html:not([data-theme]) #root .premium-app.hbdr-workspace > aside.premium-sidebar nav > button[class*='bg-blue-50'] { color:var(--hc-accent) !important; box-shadow:inset 0 -2px 0 var(--hc-accent) !important; }
+html:not([data-theme]) #root .premium-app.hbdr-workspace > aside.premium-sidebar nav > button[class*='bg-blue-50'] { color:var(--hc-accent) !important; box-shadow:inset 0 -2px 0 var(--hc-top-nav-indicator) !important; }
 html[data-theme='light'] #root .premium-app.hbdr-workspace > aside.premium-sidebar > div:first-child,
 html:not([data-theme]) #root .premium-app.hbdr-workspace > aside.premium-sidebar > div:first-child,
 html[data-theme='light'] #root .premium-app.hbdr-workspace > aside.premium-sidebar nav,
@@ -27235,32 +27246,116 @@ html:not([data-theme]) #root .premium-app.hbdr-workspace > aside.premium-sidebar
 }
 
 /* Application protection stages: one flow layout for both reference themes. */
-#root .hbdr-app-page .hbdr-application-stages { display:grid; grid-template-columns:minmax(0,1fr) 36px minmax(0,1fr) 36px minmax(0,1fr); align-items:stretch; margin-bottom:16px; }
-#root .hbdr-app-page .hbdr-application-stage { position:relative; display:flex; flex-direction:column; gap:12px; min-width:0; padding:14px 16px; background:var(--hc-surface); border:1px solid var(--hc-border); border-radius:6px; color:var(--hc-text); text-align:left; box-shadow:0 1px 2px rgb(23 27 36 / 4%); }
-#root .hbdr-app-page .hbdr-application-stage[aria-pressed='true'] { border-color:var(--hc-accent); background:color-mix(in srgb,var(--hc-accent) 5%,var(--hc-surface)) !important; box-shadow:0 0 0 3px color-mix(in srgb,var(--hc-accent) 11%,transparent); }
-#root .hbdr-app-page .hbdr-application-stage:focus-visible { outline:2px solid var(--hc-accent); outline-offset:4px; }
-#root .hbdr-app-page .hbdr-application-stage-heading { display:flex; align-items:flex-start; gap:12px; flex:1; }
-#root .hbdr-app-page .hbdr-application-stage-heading > div { flex:1; min-width:0; }
-#root .hbdr-app-page .hbdr-application-stage-icon { display:flex; align-items:center; justify-content:center; width:34px; height:34px; flex:none; border-radius:6px; background:var(--hc-sunken); color:var(--hc-text-2); }
-#root .hbdr-app-page .is-config .hbdr-application-stage-icon { color:var(--hc-warn); background:color-mix(in srgb,var(--hc-warn) 12%,var(--hc-surface)); }
-#root .hbdr-app-page .is-run .hbdr-application-stage-icon { background:var(--hc-ok); color:white; }
-#root .hbdr-app-page .hbdr-application-stage h4 { display:flex; align-items:baseline; gap:8px; margin:0; padding-right:12px; font-size:14px; font-weight:600; letter-spacing:-.012em; line-height:1.45; }
-#root .hbdr-app-page .hbdr-application-stage h4 small { font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--hc-text-3); }
-#root .hbdr-app-page .hbdr-application-stage p { margin:3px 0 0; font-size:12px; font-weight:400; line-height:1.45; color:var(--hc-text-3); }
-#root .hbdr-app-page .hbdr-application-stage-selected { position:absolute; top:12px; right:14px; display:flex; align-items:center; justify-content:center; width:19px; height:19px; border-radius:50%; background:var(--hc-accent); color:white; }
-#root .hbdr-app-page .hbdr-application-stage-metric { display:flex; align-items:baseline; gap:8px; padding-top:12px; border-top:1px solid var(--hc-border); }
-#root .hbdr-app-page .hbdr-application-stage-metric strong { font-size:24px; font-weight:600; line-height:1; letter-spacing:-.03em; color:var(--hc-text-2); }
-#root .hbdr-app-page .is-config .hbdr-application-stage-metric strong { color:var(--hc-warn); }
-#root .hbdr-app-page .is-run .hbdr-application-stage-metric strong { color:var(--hc-ok); }
-#root .hbdr-app-page .hbdr-application-stage-metric span { font-size:10.5px; font-weight:500; letter-spacing:.07em; text-transform:uppercase; color:var(--hc-text-3); }
-#root .hbdr-app-page .hbdr-application-stage-arrow { align-self:center; justify-self:center; color:var(--hc-border-strong); }
-#root .premium-app.hbdr-workspace .hbdr-app-workspace-title { font-size:20px !important; font-weight:600 !important; color:var(--hc-text) !important; }
-#root .premium-app.hbdr-workspace .hbdr-app-workspace-desc { font-size:12.5px !important; color:var(--hc-text-3) !important; }
-html[data-theme='dark'] #root .hbdr-secondary-title,
-html[data-theme='dark'] #root .hbdr-secondary-menu button { color:var(--hc-text-2) !important; }
-html[data-theme='dark'] #root .hbdr-secondary-menu .hbdr-secondary-active { color:var(--hc-accent) !important; background:color-mix(in srgb,var(--hc-accent) 12%,var(--hc-surface)) !important; }
-/* HyperTable renders div cells, not native table elements. */
-html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table,
+#root .hbdr-app-page .hbdr-application-stages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  align-items: stretch;
+  margin: 0 0 12px;
+}
+#root .hbdr-app-page .hbdr-application-stage {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 15px;
+  border: 1px solid var(--hc-border);
+  border-radius: 9px !important;
+  background: var(--hc-surface);
+  color: var(--hc-text);
+  text-align: start;
+  cursor: pointer;
+}
+#root .hbdr-app-page .hbdr-application-stage:not([aria-pressed='true']):hover {
+  border-color: var(--hc-border-strong);
+  background: color-mix(in srgb, var(--hc-primary-solid) 3%, var(--hc-surface));
+}
+#root .hbdr-app-page .hbdr-application-stage[aria-pressed='true'] {
+  border-color: var(--hc-primary-solid);
+  background: color-mix(in srgb, var(--hc-primary-solid) 6%, var(--hc-surface));
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--hc-primary-solid) 16%, transparent) !important;
+}
+#root .hbdr-app-page .hbdr-application-stage:focus-visible { outline: 2px solid var(--hc-primary-solid); outline-offset: 2px; }
+#root .hbdr-app-page .hbdr-application-stage-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  min-width: 0;
+}
+#root .hbdr-app-page .hbdr-application-stage-title {
+  flex: 1 1 auto;
+  font: 600 15px/20px 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+}
+#root .hbdr-app-page .hbdr-application-stage-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--hc-sunken);
+  color: var(--hc-text-2);
+}
+#root .hbdr-app-page .hbdr-application-stage[aria-pressed='true'] .hbdr-application-stage-icon {
+  background: var(--hc-primary-solid);
+  color: #fff;
+}
+#root .hbdr-app-page .hbdr-application-stage p {
+  margin: 0;
+  color: var(--hc-text-2);
+  font: 400 12px/17px 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+}
+#root .hbdr-app-page .hbdr-application-stage-selected,
+#root .hbdr-app-page .hbdr-application-stage-metric {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+}
+#root .hbdr-app-page .hbdr-application-stage-selected {
+  background: color-mix(in srgb, var(--hc-primary-solid) 13%, var(--hc-surface));
+  color: var(--hc-accent-ink, var(--hc-primary-solid));
+  font-weight: 600;
+}
+#root .hbdr-app-page .hbdr-application-stage-metric {
+  border: 1px solid var(--hc-border);
+  background: var(--hc-surface);
+  color: var(--hc-text-2);
+}
+#root .hbdr-app-page .hbdr-application-stage-metric strong {
+  color: var(--hc-text);
+  font: 600 12px/17px 'IBM Plex Mono', ui-monospace, monospace;
+}
+#root .hbdr-app-page .hbdr-application-stage-arrow {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  justify-self: center;
+  width: 25px;
+  height: 25px;
+  border: 1px solid color-mix(in srgb, var(--hc-primary-solid) 29%, var(--hc-border));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--hc-primary-solid) 9%, var(--hc-surface));
+  color: var(--hc-accent-ink, var(--hc-primary-solid));
+}
+#root .hbdr-app-page .hbdr-application-stage-arrow::before,
+#root .hbdr-app-page .hbdr-application-stage-arrow::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--hc-primary-solid) 42%, var(--hc-border));
+}
+#root .hbdr-app-page .hbdr-application-stage-arrow::before { right: calc(100% + 2px); }
+#root .hbdr-app-page .hbdr-application-stage-arrow::after { left: calc(100% + 2px); }
+#root .hbdr-app-page .hbdr-hyper-table,
 html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-scroll,
 html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-inner,
 html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-body,
@@ -27271,10 +27366,11 @@ html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-head-cell { backg
 html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-head-cell button,
 html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-cell-primary p { color:var(--hc-text) !important; }
 @media(max-width:900px) {
-  #root .hbdr-app-page .hbdr-application-stages { grid-template-columns:minmax(0,1fr); gap:12px; }
-  #root .hbdr-app-page .hbdr-application-stage-arrow { display:none; }
+  #root .hbdr-app-page .hbdr-application-stages { grid-template-columns:minmax(0,1fr); gap:5px; }
+  #root .hbdr-app-page .hbdr-application-stage-arrow { transform:rotate(90deg); }
+  #root .hbdr-app-page .hbdr-application-stage-arrow::before,
+  #root .hbdr-app-page .hbdr-application-stage-arrow::after { display:none; }
 }
-#root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-application-stage h4 { color:var(--hc-text) !important; }
 #root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-application-stage p { color:var(--hc-text-2) !important; }
 /* DR reference header breathing room; keep the three stage cards at reference density. */
 #root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-app-workspace-bar {
@@ -27288,15 +27384,6 @@ html[data-theme='dark'] #root .hbdr-app-page .hbdr-hyper-table-cell-primary p { 
   width:100% !important;
   min-height:100% !important;
   padding:10px 20px 14px !important;
-}
-#root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-application-stages {
-  min-height:0 !important;
-  padding:0 !important;
-  margin-bottom:6px !important;
-}
-#root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-application-stage {
-  min-height:0 !important;
-  padding:14px 16px !important;
 }
 /* Keep the DR table controls compact so the data grid gets the available height. */
 #root .premium-app.hbdr-workspace .hbdr-app-page .hbdr-dr-table-head {
@@ -28591,7 +28678,7 @@ html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-dr-action-primar
   border-color:var(--hc-accent) !important;
   color:#fff !important;
 }
-html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-dr-action-primary:hover:not(:disabled) { filter:brightness(1.12); }
+
 html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-support-bundle-page :where(textarea,input:not([type='file'])) {
   background:var(--hc-sunken) !important;
   border-color:var(--hc-border-strong) !important;
@@ -28819,7 +28906,7 @@ html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content butto
   background:var(--hc-surface-2,var(--hc-border-interaction)) !important;
   color:var(--hc-accent) !important;
 }
-html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content :is(.hbdr-stage-card,.hbdr-application-stage):hover {
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-stage-card:hover {
   background:color-mix(in srgb,var(--hc-accent) 10%,var(--hc-surface)) !important;
   border-color:var(--hc-accent) !important;
   color:var(--hc-text) !important;
@@ -30438,14 +30525,9 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 #root .hbdr-resource-summary-namespace::after { content: ':'; margin-left: 2px; }
 #root .hbdr-resource-summary-namespace:hover { color: var(--hc-accent, #2563eb); text-decoration: underline; }
 #root .hbdr-resource-summary-namespace:focus-visible { outline: 2px solid var(--hc-accent, #2563eb); outline-offset: 2px; }
-#root .hbdr-sidebar-cluster { margin:12px 10px 8px; padding:0 0 14px; border:0; border-bottom:1px solid var(--hc-border); border-radius:0; background:transparent; box-shadow:none; }
-#root .hbdr-sidebar-cluster-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; color:var(--hc-accent); font-size:10.5px; font-weight:650; letter-spacing:.05em; text-transform:uppercase; }
-#root .hbdr-sidebar-cluster-heading button { display:grid; place-items:center; width:26px; height:26px; border:1px solid color-mix(in srgb,var(--hc-accent) 25%,var(--hc-border)); border-radius:5px; color:var(--hc-accent); background:var(--hc-surface); cursor:pointer; }
-#root .hbdr-sidebar-cluster-heading button:hover { background:color-mix(in srgb,var(--hc-accent) 12%,var(--hc-surface)); }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context { display:flex !important; width:100% !important; min-width:0 !important; min-height:62px !important; padding:8px !important; gap:8px !important; background:var(--hc-surface) !important; border:1px solid color-mix(in srgb,var(--hc-accent) 45%,var(--hc-border)) !important; border-radius:6px !important; box-shadow:0 2px 5px rgb(33 73 140 / 8%) !important; cursor:pointer; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context:hover, #root .hbdr-cluster-context-sidebar .hbdr-cluster-context[aria-expanded='true'] { border-color:var(--hc-accent) !important; background:color-mix(in srgb,var(--hc-accent) 4%,var(--hc-surface)) !important; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context:focus-visible { outline:2px solid var(--hc-accent); outline-offset:2px; }
-#root .hbdr-cluster-switch-action { display:flex; flex:0 0 38px; align-self:stretch; flex-direction:column; align-items:center; justify-content:center; gap:3px; margin:-8px -8px -8px 0; border-left:1px solid color-mix(in srgb,var(--hc-accent) 25%,var(--hc-border)); border-radius:0 5px 5px 0; background:color-mix(in srgb,var(--hc-accent) 9%,var(--hc-surface)); color:var(--hc-accent); font-size:10px; font-weight:600; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context-kicker, #root .hbdr-cluster-context-sidebar .hbdr-cluster-default-pill, #root .hbdr-cluster-context-sidebar .hbdr-cluster-offline-pill { display:none !important; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context-title { font:600 13px/1.5 'IBM Plex Sans',sans-serif !important; color:var(--hc-text) !important; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context-meta { display:block !important; margin:2px 0 0 !important; font-size:10.5px !important; color:var(--hc-text-2) !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -30454,19 +30536,11 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context { position:relative; z-index:91; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context::before, #root .hbdr-cluster-context-sidebar .hbdr-cluster-context::after { display:none !important; }
 #root .hbdr-cluster-context-sidebar .hbdr-cluster-context-icon { background:color-mix(in srgb,var(--hc-accent) 10%,var(--hc-surface)) !important; border:0 !important; box-shadow:none !important; border-radius:5px !important; }
-#root .hbdr-cluster-context-sidebar .hbdr-cluster-picker { left:0; right:auto; width:360px; max-width:calc(100vw - 80px); }
-#root .hbdr-secondary-sidebar.is-collapsed .hbdr-sidebar-cluster { margin:10px 0 0; padding:3px; border-left-width:1px; }
-#root .hbdr-secondary-sidebar.is-collapsed .hbdr-sidebar-cluster-heading { display:none; }
-#root .hbdr-secondary-sidebar.is-collapsed .hbdr-cluster-context-sidebar .hbdr-cluster-context { min-height:34px !important; padding:2px !important; justify-content:center; }
-#root .hbdr-secondary-sidebar.is-collapsed .hbdr-cluster-context-sidebar .hbdr-cluster-context > :not(.hbdr-cluster-context-icon) { display:none !important; }
-#root .hbdr-secondary-sidebar.is-collapsed:has(.hbdr-cluster-picker) { overflow:visible !important; }
-#root .premium-app.hbdr-workspace > main.flex > .hbdr-secondary-sidebar:has(.hbdr-cluster-picker) { overflow:visible !important; position:relative; z-index:120; }
-#root .hbdr-dr-nav-group { margin:12px 10px 4px; color:var(--hc-text-3); font-size:10.5px; font-weight:600; line-height:18px; letter-spacing:.07em; text-transform:uppercase; }
-#root .hbdr-dr-nav-group:first-child { margin-top:0; }
-#root .premium-app.hbdr-workspace .hbdr-dr-sidebar:not(.is-collapsed) .hbdr-secondary-menu button {
-  padding-left:22px !important;
+#root .hbdr-cluster-context-sidebar .hbdr-cluster-picker {
+  inset: calc(100% + 9px) auto auto 0 !important;
+  width: 360px;
+  max-width: calc(100vw - 80px);
 }
-#root .hbdr-secondary-sidebar.is-collapsed .hbdr-dr-nav-group { height:1px; margin:10px 4px 6px; overflow:hidden; border-top:1px solid var(--hc-border); color:transparent; font-size:0; line-height:0; }
 #root .hbdr-cluster-registration-empty { padding:56px 24px; text-align:center; border:1px dashed var(--hc-border); border-radius:6px; background:var(--hc-surface); }
 #root .hbdr-cluster-registration-empty > h3 { color:var(--hc-text) !important; font-size:14px; font-weight:600; }
 #root .hbdr-cluster-registration-empty > p, #root .hbdr-cluster-load-error > p { color:var(--hc-text-2) !important; font-size:12px; line-height:1.5; }
@@ -31110,3 +31184,207 @@ html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-final-result.i
 .hbdr-prepare-config-status[data-state='ready'] { color: var(--hc-ok); }
 .hbdr-prepare-config-status[data-state='pending'] { color: color-mix(in srgb, var(--hc-text) 55%, var(--hc-warn)); }
 .hbdr-prepare-config-status[data-state='applying'] { color: var(--hc-accent); }
+
+/* Use the same solid action color in drawers and wizards. */
+html:root #root .premium-app.hbdr-workspace button:is(
+  .hbdr-protect-primary,
+  .hbdr-protect-wizard-footer .is-primary,
+  .hbdr-resource-create-actions .is-primary,
+  .hbdr-snapshot-editor-apply,
+  .hbdr-config-filter-primary,
+  .hbdr-cache-settings .cache-save,
+  .hbdr-cache-confirm .is-primary,
+  .hbdr-recovery-cluster-cache-action.is-primary,
+  .hbdr-policy-drawer-actions > button:first-child,
+  .hbdr-storage-drawer-actions > button:first-child,
+  .hbdr-list-filter-drawer .hbdr-filter-drawer-actions > button:first-child,
+  .hbdr-dialog-primary,
+  .hbdr-filter-drawer button.bg-blue-600,
+  .hbdr-filter-drawer button.bg-indigo-600,
+  [role='dialog'] button.bg-blue-600,
+  [role='alertdialog'] button.bg-blue-600
+):enabled {
+  background: var(--hc-primary-solid) !important;
+  border-color: var(--hc-primary-solid) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+
+html:root #root .premium-app.hbdr-workspace button:is(
+  .hbdr-protect-primary,
+  .hbdr-protect-wizard-footer .is-primary,
+  .hbdr-resource-create-actions .is-primary,
+  .hbdr-snapshot-editor-apply,
+  .hbdr-config-filter-primary,
+  .hbdr-cache-settings .cache-save,
+  .hbdr-cache-confirm .is-primary,
+  .hbdr-recovery-cluster-cache-action.is-primary
+):disabled {
+  background: var(--hc-sunken) !important;
+  border-color: var(--hc-border) !important;
+  color: var(--hc-text-2) !important;
+}
+
+html:root #root .premium-app.hbdr-workspace .hbdr-resource-create-cluster :is(
+  .hbdr-cluster-type-tab[aria-checked='true'] > span:first-child,
+  .hbdr-register-guided-step > span,
+  .hbdr-register-step-number
+) {
+  background: var(--hc-primary-solid) !important;
+  color: #fff !important;
+}
+
+html:root #root .premium-app.hbdr-workspace .hbdr-resource-create-cluster .hbdr-cluster-type-tab[aria-checked='true'] > svg {
+  color: var(--hc-accent) !important;
+}
+
+/* Ordinary DR values share the table cell's text color. */
+#root .premium-app.hbdr-workspace .premium-content .hbdr-dr-main-table .hbdr-hyper-table-body-cell :is(
+  .hbdr-dr-scope,
+  .hbdr-dr-scope em,
+  .hbdr-dr-policy,
+  .hbdr-dr-policy svg,
+  .hbdr-dr-storage,
+  .hbdr-dr-storage svg,
+  .hbdr-dr-storage-text strong,
+  .hbdr-dr-storage-used,
+  .hbdr-dr-pair,
+  .hbdr-dr-resource-metric:not(:hover),
+  .hbdr-dr-resource-metric-detail-item b,
+  .hbdr-dr-resource-metric-details small
+) {
+  color: inherit !important;
+}
+
+#root .premium-app.hbdr-workspace .premium-content .hbdr-dr-main-table .hbdr-dr-scope em {
+  background: var(--hc-sunken);
+}
+#root .premium-app.hbdr-workspace .premium-content .hbdr-dr-main-table .hbdr-dr-resource-metric-detail-item {
+  border-color: var(--hc-border);
+}
+#root .premium-app.hbdr-workspace .premium-content .hbdr-dr-main-table .hbdr-dr-resource-metric-details {
+  color: inherit;
+}
+
+/* Keep dark-theme actions and secondary copy readable across workspaces. */
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-list-tool > button {
+  background: var(--hc-surface) !important;
+  border-color: var(--hc-border-strong) !important;
+  color: var(--hc-text-2) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-list-tool > button:enabled:is(:hover, :focus-visible, .is-active) {
+  background: var(--hc-workspace-hover-bg) !important;
+  border-color: var(--hc-accent) !important;
+  color: var(--hc-text) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content :is(
+  .hbdr-page-title-bar p:not(.hbdr-cluster-context-kicker):not(.hbdr-cluster-context-meta),
+  .hbdr-dashboard-scope-heading p
+) {
+  color: var(--hc-text-2) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-dashboard-card-actions > button {
+  color: var(--hc-accent) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-node.is-selected {
+  border-color: var(--hc-accent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hc-accent) 22%, transparent) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content :is(
+  .hbdr-recovery-task-complete em,
+  .hbdr-dr-next-sync,
+  .hbdr-dr-support-unknown
+) {
+  color: var(--hc-text-2) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content :is(
+  .hbdr-dr-last-snapshot strong,
+  .hbdr-recovery-task-complete strong,
+  .hbdr-dr-support-supported
+) {
+  color: var(--hc-ok) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content :is(
+  .hbdr-dr-last-snapshot strong,
+  .hbdr-recovery-task-complete strong
+)::before {
+  background: var(--hc-ok);
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-support-warning {
+  color: var(--hc-warn) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-support-unsupported {
+  color: var(--hc-crit) !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-support-badge {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-app-page :is(.hbdr-application-stage-selected,.hbdr-application-stage-arrow) {
+  color: var(--hc-accent);
+}
+
+/* Shared workspace controls and primary action states. */
+html #root .premium-app.hbdr-workspace :is(
+  button:not([role='switch']):not(.hbdr-settings-switch),
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea,
+  .hbdr-dr-search,
+  .hbdr-dr-table-card,
+  .hbdr-list-tool-popover,
+  .hbdr-query-field-menu
+) {
+  border-radius: var(--hc-control-radius) !important;
+}
+
+html #root .premium-app.hbdr-workspace :is(.hbdr-hyper-table, table) input[type='checkbox'] {
+  accent-color: var(--hc-primary-solid) !important;
+}
+
+html #root .premium-app.hbdr-workspace .hbdr-dr-action-primary:not(.hbdr-dr-action-ghost):enabled {
+  background: var(--hc-primary-solid) !important;
+  border-color: var(--hc-primary-solid) !important;
+  color: #fff !important;
+}
+
+html:root #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-action-primary:not(.hbdr-dr-action-ghost):enabled:hover {
+  background: var(--hc-primary-hover) !important;
+  border-color: var(--hc-primary-hover) !important;
+}
+
+html #root .premium-app.hbdr-workspace .hbdr-dr-action-primary:not(.hbdr-dr-action-ghost):disabled {
+  background: var(--hc-sunken) !important;
+  border-color: var(--hc-border) !important;
+  color: var(--hc-text-2) !important;
+}
+
+html #root .premium-app.hbdr-workspace .hbdr-dr-action-primary:not(.hbdr-dr-action-ghost):disabled[data-awaiting-selection='true'] {
+  background: var(--hc-primary-awaiting-selection) !important;
+  border-color: var(--hc-primary-awaiting-selection) !important;
+  color: #fff !important;
+  opacity: 1 !important;
+  filter: none;
+}
+
+html #root .premium-app.hbdr-workspace .premium-content .hbdr-dr-table-card > .hbdr-dr-table-head,
+html #root .premium-app.hbdr-workspace .hbdr-hyper-table-page > :first-child {
+  border-start-start-radius: var(--hc-control-radius) !important;
+  border-start-end-radius: var(--hc-control-radius) !important;
+}
+
+html #root .premium-app.hbdr-workspace .hbdr-hyper-table-page > :last-child {
+  border-end-start-radius: var(--hc-control-radius) !important;
+  border-end-end-radius: var(--hc-control-radius) !important;
+}

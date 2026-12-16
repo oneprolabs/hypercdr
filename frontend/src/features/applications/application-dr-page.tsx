@@ -880,11 +880,10 @@ export default function ApplicationDrPage(props: {
   const visibleNamespaceRows = namespaceRows.filter(matchesQuery);
   const visibleProtectedRows = protectedRows.filter(matchesQuery);
   const stageCards = [
-    { key: 'select' as const, title: 'Select application', desc: 'Pick namespaces from the source cluster and bring them onto the platform.', list: 'List - Unconfigured application resources', count: selectRows.filter(app => !isDRUnsupported(app)).length, metric: 'Eligible', icon: Layers, tone: 'blue' },
-    { key: 'config' as const, title: 'Set up DR', desc: 'Run the backup wizard: scope, target cluster, storage, policy, hooks.', list: 'List - Application resources to be configured', count: pendingCount, metric: 'Pending setup', icon: ShieldCheck, tone: 'orange' },
-    { key: 'run' as const, title: 'Run DR', desc: 'Synchronize on schedule, drill the recovery, take over when needed.', list: 'List - Application resources have been configured', count: protectedCount, metric: 'Protected', icon: Play, tone: 'green' },
+    { key: 'select' as const, title: 'Select application', desc: 'Choose namespaces on the source cluster to protect.', count: selectRows.filter(app => !isDRUnsupported(app)).length, metric: 'Eligible', icon: Layers },
+    { key: 'config' as const, title: 'Set up DR', desc: 'Set the backup scope, destination, and protection policy.', count: pendingCount, metric: 'Pending setup', icon: ShieldCheck },
+    { key: 'run' as const, title: 'Run DR', desc: 'Sync data, run recovery drills, and take over when needed.', count: protectedCount, metric: 'Protected', icon: Play },
   ];
-  const activeStage = stageCards.find(card => card.key === stage) || stageCards[0];
   const isRunStage = stage === 'run';
   const currentRows = isRunStage ? visibleProtectedRows : visibleNamespaceRows;
   const configSnapshotCheck = stage === 'config' && !protectWizardOpen;
@@ -1031,6 +1030,7 @@ export default function ApplicationDrPage(props: {
   const unsupportedDRSelectionMessage = selectedUnsupportedDRApp
     ? `[100201] Unsupported DR Storage. ${selectedUnsupportedDRApp.namespace || selectedUnsupportedDRApp.name} contains storage that is not eligible for DR.`
     : '';
+  const waitingForApplicationSelection = canManageSync && selectedNames.length === 0;
   const primaryDisabled = !canManageSync || selectedNames.length === 0 || selectedHasUnsupportedDR;
   const selectedAttachedTagIds = Array.from(new Set(selectedApps.flatMap(app => app.tags || [])));
   const attachTagToSelected = (tagId: string) => {
@@ -1376,9 +1376,24 @@ export default function ApplicationDrPage(props: {
     if (stage === 'config') {
       columns.push({
         id: 'csiSnapshotSupport',
-        header: 'CSI snapshot support',
+        header: 'CSI Status',
+        accessorFn: app => snapshotStorageSupport(configInventory || [], configStorage.tasks, unitNamespaces(app)),
         size: 148,
-        cell: ({ row }) => snapshotStorageSupport(configInventory || [], configStorage.tasks, unitNamespaces(row.original)),
+        minSize: 112,
+        cell: ({ getValue }) => {
+          const status = getValue<ReturnType<typeof snapshotStorageSupport>>();
+          const meta = {
+            Supported: { label: 'Configured', tone: 'supported', icon: CheckCircle2 },
+            'Not checked': { label: 'Not configured', tone: 'unknown', icon: Clock },
+            Unsupported: { label: 'Unsupported', tone: 'unsupported', icon: AlertTriangle },
+          }[status];
+          return (
+            <span className={`hbdr-dr-support-badge hbdr-dr-support-${meta.tone}`}>
+              <meta.icon size={13} aria-hidden="true" />
+              <span>{meta.label}</span>
+            </span>
+          );
+        },
       });
     }
     columns.push(...resourceColumnsFor(visibleConfigColumns));
@@ -2850,23 +2865,21 @@ export default function ApplicationDrPage(props: {
 
   return (
     <>
-      <div className="hbdr-application-stages" aria-label="Application protection stages">
+      <div className="hbdr-application-stages" role="group" aria-label="Application protection stages">
         {stageCards.map((card, index) => (
           <React.Fragment key={card.key}>
             <button type="button" onClick={() => setStage(card.key)}
               aria-pressed={stage === card.key}
               className={`hbdr-application-stage is-${card.key}`}>
               <div className="hbdr-application-stage-heading">
-                <span className="hbdr-application-stage-icon"><card.icon size={18} /></span>
-                <div>
-                  <h4><small>{String(index + 1).padStart(2, '0')}</small>{card.title}</h4>
-                  <p>{card.desc}</p>
-                </div>
+                <span className="hbdr-application-stage-icon"><card.icon size={18} aria-hidden="true" /></span>
+                <span className="hbdr-application-stage-title">{card.title}</span>
+                {stage === card.key && <span className="hbdr-application-stage-selected" aria-hidden="true"><Check size={12} />Current</span>}
               </div>
-              {stage === card.key && <span className="hbdr-application-stage-selected"><Check size={11} /></span>}
+              <p>{card.desc}</p>
               <div className="hbdr-application-stage-metric"><strong>{card.count}</strong><span>{card.metric}</span></div>
             </button>
-            {index < stageCards.length - 1 && <ChevronRight className="hbdr-application-stage-arrow" size={17} aria-hidden="true" />}
+            {index < stageCards.length - 1 && <span className="hbdr-application-stage-arrow" aria-hidden="true"><ChevronRight size={17} strokeWidth={2.25} /></span>}
           </React.Fragment>
         ))}
       </div>
@@ -2880,7 +2893,8 @@ export default function ApplicationDrPage(props: {
                 type="button"
                 onClick={handlePrimaryAction}
                 disabled={primaryDisabled || stageMoving}
-                title={selectedHasUnsupportedDR ? `${unsupportedDRSelectionMessage} Open View Details or check DR Support for details.` : undefined}
+                title={waitingForApplicationSelection && !stageMoving ? 'Select applications to prepare' : selectedHasUnsupportedDR ? `${unsupportedDRSelectionMessage} Open View Details or check DR Support for details.` : undefined}
+                data-awaiting-selection={waitingForApplicationSelection && !stageMoving}
                 className="hbdr-dr-action-primary"
               >
                 <ChevronRight size={15} />{stageMoving ? 'Moving…' : 'Prepare'}
@@ -2888,7 +2902,9 @@ export default function ApplicationDrPage(props: {
             )}
             {stage === 'config' && (
               <>
-                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => void handlePrimaryAction()} disabled={!configurationCatalogReady || primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} className="hbdr-dr-action-primary"><ShieldCheck size={15} />Protect applications</button>
+                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => void handlePrimaryAction()} disabled={!configurationCatalogReady || primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} data-awaiting-selection={waitingForApplicationSelection && configurationCatalogReady && !resourceCatalogLoading}
+                  title={waitingForApplicationSelection && configurationCatalogReady && !resourceCatalogLoading ? 'Select applications to protect' : undefined}
+                  className="hbdr-dr-action-primary"><ShieldCheck size={15} />Set Up</button>
                 <button
                   type="button"
                   onClick={async () => {
@@ -2910,7 +2926,10 @@ export default function ApplicationDrPage(props: {
             )}
             {isRunStage && (
               <>
-                <button onClick={handlePrimaryAction} disabled={!canStartSync} className="hbdr-dr-action-primary"><Play size={14} />{syncSubmitting ? 'Submitting…' : 'Start Sync'}</button>
+                <button onClick={handlePrimaryAction} disabled={!canStartSync}
+                  data-awaiting-selection={waitingForApplicationSelection && !syncSubmitting}
+                  title={waitingForApplicationSelection && !syncSubmitting ? 'Select protected applications to sync' : undefined}
+                  className="hbdr-dr-action-primary"><Play size={14} />{syncSubmitting ? 'Submitting…' : 'Start Sync'}</button>
                 <button onMouseEnter={() => preloadDialog(RecoveryWizardModal)} onFocus={() => preloadDialog(RecoveryWizardModal)} disabled={!canExecuteDrill || !canRestoreAction} title={hasSelectedRunActiveRecoveryTask ? 'A recovery task is already running' : undefined} onClick={() => openRestoreAction('drill')} className="hbdr-dr-action-primary hbdr-dr-action-ghost"><History size={14} />Drill</button>
                 <button onMouseEnter={() => preloadDialog(RecoveryWizardModal)} onFocus={() => preloadDialog(RecoveryWizardModal)} disabled={!canExecuteRecovery || !canRestoreAction} title={hasSelectedRunActiveRecoveryTask ? 'A recovery task is already running' : undefined} onClick={() => openRestoreAction('takeover')} className="hbdr-dr-action-danger"><AlertTriangle size={14} />Takeover</button>
               </>
