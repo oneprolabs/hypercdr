@@ -17,6 +17,8 @@ limitations under the License.
 package itemoperation
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -58,6 +60,10 @@ type OperationStatus struct {
 	// +optional
 	// +nullable
 	Updated *metav1.Time `json:"updated,omitempty"`
+
+	// LastProgress records when the controller last saw the operation start
+	// or its completed counter advance. Plugin polling timestamps are not progress.
+	LastProgress *metav1.Time `json:"lastProgress,omitempty"`
 }
 
 func (in *OperationStatus) DeepCopy() *OperationStatus {
@@ -83,6 +89,27 @@ func (in *OperationStatus) DeepCopyInto(out *OperationStatus) {
 		in, out := &in.Updated, &out.Updated
 		*out = (*in).DeepCopy()
 	}
+	if in.LastProgress != nil {
+		out.LastProgress = in.LastProgress.DeepCopy()
+	}
+
+}
+
+// ObserveProgress persists an inactivity baseline across controller restarts.
+func (in *OperationStatus) ObserveProgress(completed int64, started, now time.Time) bool {
+	if completed <= in.NCompleted && (started.IsZero() || in.Started != nil && !in.Started.IsZero()) {
+		return false
+	}
+	in.LastProgress = &metav1.Time{Time: now}
+	return true
+}
+
+func (in *OperationStatus) ProgressTimedOut(now time.Time, inactivity time.Duration) bool {
+	baseline := in.Created
+	if in.LastProgress != nil {
+		baseline = in.LastProgress
+	}
+	return baseline != nil && !now.Before(baseline.Time.Add(inactivity))
 }
 
 const (

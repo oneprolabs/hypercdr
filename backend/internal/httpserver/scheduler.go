@@ -131,6 +131,9 @@ func maintenanceTaskTimedOut(task store.Task, now time.Time) bool {
 	if (task.Type != "protection-cleanup" && task.Type != "retention-cleanup" && task.Type != "plan-capacity") || !isActiveTaskStatus(task.Status) {
 		return false
 	}
+	if task.Type == "protection-cleanup" && protectionCleanupAgentDone(task) {
+		return false
+	}
 	lastActivity := task.CreatedAt
 	for _, candidate := range []time.Time{task.DispatchedAt, task.AcceptedAt, task.StartedAt} {
 		if candidate.After(lastActivity) {
@@ -155,7 +158,7 @@ func (r *Router) reconcileAbandonedRecoveryTasks(now time.Time) {
 		if !recoveryTaskTimedOut(task, now) {
 			continue
 		}
-		message := "No restore status was received from the cluster agent for 15 minutes. The agent may have restarted or the Velero restore may no longer exist. Source data and backup data were preserved; check the agent and Velero logs, then retry the drill."
+		message := "No restore status was received from the cluster agent for 15 minutes. The agent may have restarted or the Velero restore may no longer exist. Source data and backup data were preserved; check the agent and Velero logs, then retry the recovery task."
 		if _, _, err := r.store.UpdateTaskStatus(store.TaskStatusInput{
 			TaskID: task.ID, Status: "failed", Progress: task.Progress, MarkDone: true,
 			ErrorCode: "RESTORE_STATUS_TIMEOUT", ErrorMessage: message,
@@ -170,7 +173,7 @@ func (r *Router) reconcileAbandonedRecoveryTasks(now time.Time) {
 }
 
 func recoveryTaskTimedOut(task store.Task, now time.Time) bool {
-	if (task.Type != "restore" && task.Type != "drill") || !isActiveTaskStatus(task.Status) {
+	if (task.Type != "restore" && task.Type != "drill" && task.Type != "takeover") || !isActiveTaskStatus(task.Status) {
 		return false
 	}
 	raw, ok := task.Payload["lastStatusAt"].(string)
@@ -225,9 +228,9 @@ func (r *Router) reconcileProtectionCleanupPlans(now time.Time) {
 			continue
 		}
 		if complete {
-			if _, _, err := r.store.CleanupProtectionPlanRecords(plan.ID); err != nil {
-				r.logger.Error("failed to finalize reconciled protection cleanup", "plan_id", plan.ID, "error", err)
-				_, _, _ = r.store.UpdateProtectionPlanStatus(plan.ID, "cleanup_failed")
+			task, exists := latest["source"]
+			if exists {
+				r.finalizeProtectionCleanup(plan, task)
 			}
 			continue
 		}

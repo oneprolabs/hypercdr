@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, Search, ShieldCheck, X } from 'lucide-react';
 import { apiGet, apiDelete, apiPost } from './api/client';
 import type { Props, ProtectWizardStep } from './dr-configuration-modal';
 import { ScopedResourceSelector, resourceSelectionValid, type ScopedResourceDrafts } from './components/scoped-resource-selector';
@@ -13,10 +13,8 @@ import { ClusterPlatformRegistrationFields } from './features/clusters/cluster-p
 import { ClusterCommandRegistrationFields } from './features/clusters/cluster-command-registration-fields';
 import { uploadRegistrationKubeconfig, inspectRegistrationCluster, startRegistrationTask, cancelRegistrationTask } from './features/clusters/cluster-registration-service';
 import { backupExecutionExplanation, fileLevelConsentValid } from './features/recovery/data-protection-model';
-import { ScopedStorageValidation, useSnapshotStorageTasks } from './components/scoped-storage-validation';
-
-import { useSnapshotStorageInventory } from './components/use-snapshot-storage-inventory';
-import { snapshotScopeIncludesPVCs, snapshotStorageConflicts, snapshotStorageRows } from './components/snapshot-storage-model';
+import { CSISnapshotConfigurationActions, CSISnapshotSetupDrawer, useCSISnapshotSetup } from './components/csi-snapshot-setup';
+import { snapshotScopeIncludesPVCs } from './components/snapshot-storage-model';
 
 const steps = [
   ['Protection', 'Entire namespace'],
@@ -31,23 +29,19 @@ type Inspection = { clusterName: string; storageClasses: string[]; defaultStorag
 type RegistrationTask = { id: string; status: string; progress?: number; errorMessage?: string; clusterId?: string };
 
 /** New guided flow; the existing DR configuration modal remains available separately. */
-export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: () => Promise<unknown>; preparing?: boolean; sourceStorageClasses?: { name: string; provisioner: string }[] }) {
+export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: () => Promise<unknown>; preparing?: boolean }) {
   const scopeDrafts = useRef<ScopedResourceDrafts>({});
   const [noTargetSelected, setNoTargetSelected] = useState(false);
   const [fileLevelRiskAccepted, setFileLevelRiskAccepted] = useState(props.protectConfig.dataProtection?.riskAcknowledgement === 'live-filesystem-no-application-consistency-v1');
   const [editingCSI, setEditingCSI] = useState(false);
-  const csiDrawer = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const drawer = csiDrawer.current;
-    if (props.open && drawer && !drawer.open) drawer.showModal();
-  }, [props.open, props.preparing, editingCSI]);
   const [skipCSI, setSkipCSI] = useState(false);
-  const [snapshotRetry, setSnapshotRetry] = useState(0);
   const snapshotMode = props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent';
   const needsPVCs = props.preparing || snapshotScopeIncludesPVCs(props.protectConfig.resourceSelection, props.targetCount > 1);
-  const checkEnabled = props.open && (props.preparing || snapshotMode && needsPVCs);
-  const storageCheck = useSnapshotStorageTasks(props.snapshotSourceClusterId, checkEnabled);
-  const inventory = useSnapshotStorageInventory(props.snapshotSourceClusterId, props.snapshotNamespaces || props.targetNames, checkEnabled, snapshotRetry);
+  const setup = useCSISnapshotSetup({
+    enabled: props.open && (props.preparing || snapshotMode && needsPVCs),
+    needsPVCs, clusterId: props.snapshotSourceClusterId, namespaces: props.snapshotNamespaces || props.targetNames,
+    combined: !props.preparing && !!props.protectConfig.mergeNamespaces, sourceStorageClasses: props.sourceStorageClasses,
+  });
   useEffect(() => { if (!props.open) setFileLevelRiskAccepted(false); }, [props.open]);
   useEffect(() => { if (!props.open) setNoTargetSelected(false); }, [props.open]);
   useEffect(() => { if (!props.open) scopeDrafts.current = {}; }, [props.open]);
@@ -157,14 +151,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
   const selectedRepo = props.storage.find(repo => repo.id === props.protectConfig.storageId);
   const selectedPolicy = props.policyOptions.find(policy => policy.id === props.protectConfig.policy);
   const scopeValid = props.targetCount > 1 || resourceSelectionValid(props.protectConfig.resourceSelection);
-  const snapshotChecks = inventory || [];
-  const snapshotRows = snapshotStorageRows(snapshotChecks, storageCheck.tasks || []);
-  const snapshotConflict = snapshotStorageConflicts(snapshotRows, !props.preparing && !!props.protectConfig.mergeNamespaces);
-  const snapshotLoading = needsPVCs && !!props.snapshotSourceClusterId && (!inventory || (!storageCheck.tasks && !storageCheck.error));
-  const snapshotInventoryError = needsPVCs ? snapshotChecks.find(check => check.error)?.error || (!props.snapshotSourceClusterId ? 'Select a source cluster first.' : '') : '';
-  const snapshotReady = !needsPVCs || (!snapshotLoading && !snapshotInventoryError && !storageCheck.error && !snapshotConflict && snapshotRows.every(row => row.ready));
-  const refreshSnapshotStorage = () => setSnapshotRetry(value => value + 1);
-  const snapshotStoragePanel = <ScopedStorageValidation rows={snapshotRows} storage={storageCheck} loading={snapshotLoading} inventoryError={snapshotInventoryError} conflict={snapshotConflict} recheck={refreshSnapshotStorage} onSaved={refreshSnapshotStorage} showConfiguration otherClasses={inventory && !snapshotInventoryError ? props.sourceStorageClasses?.filter(item => !snapshotRows.some(row => row.storageClass === item.name)) : []} />;
+  const { ready: snapshotReady, conflict: snapshotConflict, inventoryError: snapshotInventoryError, rows: snapshotRows, error: storageError, running: snapshotCheckRunning } = setup;
   const groupError = props.protectConfig.dataProtection?.mode !== 'application-consistent' ? ''
     : 'Application stop/freeze coordination is no longer supported. Select CSI snapshots to continue.';
   const canNext = props.preparing ? skipCSI || snapshotReady : scopeValid && !groupError && (!snapshotMode || (props.step !== 1 && props.step !== 5) || snapshotReady) && (props.protectConfig.dataProtection?.mode !== 'live-filesystem' || fileLevelRiskAccepted) && fileLevelConsentValid(props.protectConfig.dataProtection, fileLevelRiskAccepted) && (props.step === 1 || props.step === 5
@@ -233,7 +220,6 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
     setRegistrationWatchStarted(keepWaitingForCommand);
     setKubeconfigUpload(null); setKubeconfigContext(''); setClusterInspection(null); setRegistrationStorageClass(''); setRegistrationTask(null); if (!keepWaitingForCommand) { setInstallCommand(''); setPrepareNodeCommand(''); } setStorageDraft(null); setCreationBusy(false); setInlineCreate(null);
   };
-  const snapshotCheckRunning = !!storageCheck.active && snapshotRows.some(row => row.latest?.id === storageCheck.active?.id);
   const closeWizard = () => {
     if (snapshotCheckRunning) return;
     if (inlineCreate) { closeInline(); if (registrationTask && ['queued', 'running', 'accepted', 'dispatched', 'canceling'].includes(registrationTask.status)) return; }
@@ -266,44 +252,15 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
   };
   const closeCSIEditor = () => {
     if (snapshotCheckRunning) return;
-    csiDrawer.current?.close();
     if (props.preparing) closeWizard();
     else setEditingCSI(false);
   };
-  const csiStorageDrawer = <dialog ref={csiDrawer} className="hbdr-protect-wizard is-preparing-backup hbdr-csi-storage-drawer" aria-labelledby="hbdr-csi-storage-drawer-title" onCancel={event => {
-    event.preventDefault();
-    closeCSIEditor();
-  }}>
-    <header className="hbdr-protect-wizard-header">
-      <span className="hbdr-protect-wizard-mark"><ShieldCheck size={22} /></span>
-      <div><h2 id="hbdr-csi-storage-drawer-title">CSI snapshot setup</h2>
-        <p><span className="hbdr-prepare-header-scope">{props.targetNames.join(', ')} · {props.targetCount} namespace{props.targetCount === 1 ? '' : 's'}</span>
-          <span aria-hidden="true"> — </span>
-          <span>Verify CSI snapshot support by creating a test snapshot and restoring a temporary volume.</span>
-        </p>
-      </div>
-      <button type="button" aria-label="Close CSI snapshot setup" disabled={snapshotCheckRunning} onClick={closeCSIEditor}><X size={20} /></button>
-    </header>
-    <div className="hbdr-protect-wizard-body">
-      <main className="hbdr-protect-wizard-content">
-        <section className="hbdr-prepare-csi-section" aria-label="CSI snapshot backup setup">
-          <div className="hbdr-prepare-csi-scroll">
-            <div hidden={props.preparing && skipCSI}>{snapshotStoragePanel}</div>
-            {props.preparing && <ul className="hbdr-prepare-backup-notes">
-              <li>DR setup offers two backup methods: CSI snapshots and File-level backup.</li>
-              <li>CSI snapshots are recommended. To use them, check and save the snapshot storage configuration.</li>
-              <li>If you skip this check, you can configure CSI storage during DR setup.</li>
-            </ul>}
-          </div>
-          {props.preparing && <div className="hbdr-prepare-skip-region"><label className="hbdr-prepare-skip-csi"><input type="checkbox" checked={skipCSI} disabled={snapshotCheckRunning} onChange={event => setSkipCSI(event.target.checked)} />Skip CSI snapshot setup for now</label></div>}
-        </section>
-      </main>
-    </div>
-    <footer className="hbdr-protect-wizard-footer"><span>{props.preparing ? 'Select application' : 'DR setup'}</span><div>
-      <button type="button" disabled={snapshotCheckRunning || props.submitting} onClick={closeCSIEditor}>{props.preparing ? 'Cancel' : 'Back to DR setup'}</button>
-      {props.preparing && <button type="button" className="is-primary" disabled={!canNext || props.submitting || snapshotCheckRunning} onClick={goNext}>{props.submitting ? 'Preparing…' : 'Continue to DR setup'}<ChevronRight size={16} /></button>}
-    </div></footer>
-  </dialog>;
+  const csiStorageDrawer = <CSISnapshotSetupDrawer
+    targetNames={props.targetNames} panel={setup.panel} running={snapshotCheckRunning}
+    submitting={props.submitting} onClose={closeCSIEditor}
+    preparation={props.preparing ? { skipped: skipCSI, setSkipped: setSkipCSI, canContinue: canNext, onContinue: goNext } : undefined}
+  />;
+
   if (props.preparing) return csiStorageDrawer;
 
   return <div className="hbdr-protect-wizard-backdrop" role="presentation">
@@ -332,7 +289,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
           {props.step === 5 && <section><h3>Review protection</h3><p>Check the selections before creating the protection plan.</p><div className="hbdr-protect-review-groups"><section aria-label="Scope settings"><h4><span>1</span>Scope</h4><dl>
             <div><dt>Applications</dt><dd>{props.targetNames.join(', ')}</dd></div>
             {snapshotMode && !snapshotReady && <div><dt>Snapshot backup check</dt><dd>
-              {snapshotConflict || snapshotInventoryError || storageCheck.error || 'Snapshot storage is not ready.'}
+              {snapshotConflict || snapshotInventoryError || storageError || 'Snapshot storage is not ready.'}
               {snapshotRows.some(row => !row.ready) && <ul>{snapshotRows.filter(row => !row.ready).map(row => <li key={row.key}>{row.storageClass || 'Unknown storage class'}{row.driver && ` · ${row.driver}`}</li>)}</ul>}
               <button type="button" onClick={() => props.setStep(1)}>Back to check</button>
             </dd></div>}
@@ -369,13 +326,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
                 <input type="radio" name="backup-method" checked={props.protectConfig.dataProtection?.mode === 'snapshot-crash-consistent'} onChange={() => { setFileLevelRiskAccepted(false); props.setProtectConfig(previous => ({ ...previous, dataProtection: { mode: 'snapshot-crash-consistent' } })); }} />
                 <span className="hbdr-protect-wizard-card-copy"><strong>CSI snapshots <span className="hbdr-backup-recommended">Recommended</span></strong><small>Back up stable snapshots with crash consistency. Applications keep running.</small></span>
               </label>
-                {snapshotMode && needsPVCs && <div className="hbdr-csi-method-footer">
-                  <span className="hbdr-csi-method-status" role="status" data-state={snapshotLoading ? 'loading' : snapshotReady ? 'ready' : 'required'}>
-                    {snapshotLoading ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : snapshotReady ? <Check size={13} aria-hidden="true" /> : <CircleAlert size={13} aria-hidden="true" />}
-                    {snapshotLoading ? 'Checking configuration…' : snapshotReady ? 'Configured' : 'Not configured'}
-                  </span>
-                  <button type="button" disabled={snapshotLoading} onClick={() => setEditingCSI(true)}>{snapshotReady ? 'Edit' : 'Configure'}</button>
-                </div>}
+                {snapshotMode && needsPVCs && <CSISnapshotConfigurationActions setup={setup} onEdit={() => setEditingCSI(true)} />}
               </div>
               <label className={props.protectConfig.dataProtection?.mode === 'live-filesystem' ? 'is-selected' : ''}>
                 <input type="radio" name="backup-method" checked={props.protectConfig.dataProtection?.mode === 'live-filesystem'} onClick={() => { setFileLevelRiskAccepted(true); props.setProtectConfig(previous => ({ ...previous, dataProtection: { mode: 'live-filesystem', riskAcknowledgement: 'live-filesystem-no-application-consistency-v1' } })); }} onChange={() => undefined} />

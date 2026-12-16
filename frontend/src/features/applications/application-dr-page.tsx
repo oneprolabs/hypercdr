@@ -142,7 +142,6 @@ export default function ApplicationDrPage(props: {
   const [protectedAppNames, setProtectedAppNames] = useState<string[]>(() => apps.filter(app => app.stage === 'run').map(app => app.name));
   const [appUiOverrides, setAppUiOverrides] = useState<Record<string, Partial<AppItem>>>({});
   const [protectWizardOpen, setProtectWizardOpen] = useState(false);
-  const [guidedProtectWizard, setGuidedProtectWizard] = useState(false);
   const [protectWizardMode, setProtectWizardMode] = useState<'prepare' | 'create' | 'modify'>('create');
   const [protectWizardStep, setProtectWizardStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
   const [protectConfig, setProtectConfig] = useState<ProtectConfig>({
@@ -2128,7 +2127,6 @@ export default function ApplicationDrPage(props: {
         return;
       }
       setProtectWizardMode('prepare');
-      setGuidedProtectWizard(true);
       setProtectWizardStep(1);
       setProtectWizardOpen(true);
       return;
@@ -2304,16 +2302,16 @@ export default function ApplicationDrPage(props: {
           namespaceScoped: [...(plan.resourceSelection?.namespaceScoped || [])],
           clusterScoped: [...(plan.resourceSelection?.clusterScoped || [])],
         },
-        scope: 'all',
-        includeAllResources: !plan.resourceSelection || plan.resourceSelection.mode === 'all',
-        includedResources: [],
-        excludedResources: [],
-        labelSelector: { matchLabels: {}, matchExpressions: [] },
+        scope: plan.scopeType === 'filtered' ? 'filter' : 'all',
+        includeAllResources: plan.scopeType === 'filtered' ? !plan.includedResources?.length : !plan.resourceSelection || plan.resourceSelection.mode === 'all',
+        includeClusterScoped: plan.includeClusterScoped,
+        includedResources: [...(plan.includedResources || [])],
+        excludedResources: [...(plan.excludedResources || [])],
+        labelSelector: { matchLabels: { ...plan.labelSelector?.matchLabels }, matchExpressions: (plan.labelSelector?.matchExpressions || []).map(expression => ({ ...expression, values: [...(expression.values || [])] })) },
       }));
     }
     setResourceCatalogLoaded(discoveredResourceOptions.namespaceScoped.length > 0);
     setProtectWizardMode('modify');
-    setGuidedProtectWizard(false);
     setProtectWizardStep(1);
     setProtectWizardOpen(true);
     warmWizardResourceCatalog(selectedApp);
@@ -2377,30 +2375,27 @@ export default function ApplicationDrPage(props: {
     });
     setSelectedRunApps([]);
     toast('Cleanup submitted');
+    let pendingPlanIds = new Set(planIds);
+    let hadFailure = false;
     const pollCleanup = () => {
       window.setTimeout(async () => {
         if (cleanupGeneration !== cleanupPollGeneration.current) return;
         try {
           const response = await listProtectionPlans();
           if (cleanupGeneration !== cleanupPollGeneration.current) return;
-          const remainingPlans = listItems(response).filter(plan => planIds.includes(plan.id));
-          setProtectionPlans(previous => previous.map(plan => remainingPlans.find(item => item.id === plan.id) || plan));
+          const remainingPlans = listItems(response).filter(plan => pendingPlanIds.has(plan.id));
+          const completedIds = new Set([...pendingPlanIds].filter(id => !remainingPlans.some(plan => plan.id === id)));
           const failedPlans = remainingPlans.filter(plan => plan.status === 'cleanup_failed');
-          if (failedPlans.length > 0) {
-            setCleaningPlanIds(previous => previous.filter(id => !planIds.includes(id)));
-            cleanupSubmittingRef.current = false;
-            await refreshPlatformData();
-            toast('Cleanup failed. Open the task details to review the cause, then retry or select Force cleanup.');
-          } else if (remainingPlans.length > 0) {
-            pollCleanup();
-          } else if (remainingPlans.length === 0) {
-            setProtectionPlans(prev => prev.filter(plan => !planIds.includes(plan.id)));
-            setAppUiOverrides(prev => {
-              const next = { ...prev };
-              targetApps.forEach(app => {
+          hadFailure ||= failedPlans.length > 0;
+          pendingPlanIds = new Set(remainingPlans.filter(plan => plan.status !== 'cleanup_failed').map(plan => plan.id));
+          setProtectionPlans(previous => previous.filter(plan => !completedIds.has(plan.id)).map(plan => remainingPlans.find(item => item.id === plan.id) || plan));
+          if (completedIds.size || failedPlans.length) {
+            setAppUiOverrides(previous => {
+              const next = { ...previous };
+              targetApps.filter(app => completedIds.has(app.protectionPlanId || '')).forEach(app => {
                 const key = appOverrideKey(app);
                 next[key] = {
-                  ...(next[key] || {}),
+                  ...next[key],
                   stage: 'config',
                   protectionStatus: 'pending_protection',
                   isProtected: false,
@@ -2411,15 +2406,22 @@ export default function ApplicationDrPage(props: {
               });
               return next;
             });
+            await refreshPlatformData();
+          }
+          if (pendingPlanIds.size) {
+            pollCleanup();
+            return;
+          }
+          cleanupSubmittingRef.current = false;
+          if (hadFailure) {
+            toast('Cleanup failed. Open the task details to review the cause, then retry or select Force cleanup.');
+          } else {
             setSelectedConfigApps([]);
-			setStage('config');
-			setCleaningPlanIds(prev => prev.filter(id => !planIds.includes(id)));
-			cleanupSubmittingRef.current = false;
-			await refreshPlatformData();
+            setStage('config');
             toast('Cleanup completed. Application returned to Setup DR.');
           }
         } catch {
-		  if (cleanupGeneration === cleanupPollGeneration.current) pollCleanup();
+          if (cleanupGeneration === cleanupPollGeneration.current) pollCleanup();
         }
       }, 3000);
     };
@@ -2587,7 +2589,7 @@ export default function ApplicationDrPage(props: {
           resourceSelection: effectiveResourceSelection,
           labelSelector: protectConfig.scope === 'filter' ? protectConfig.labelSelector : { matchLabels: {}, matchExpressions: [] },
           excludedResources: protectConfig.scope === 'filter' ? protectConfig.excludedResources : [],
-          includeClusterScoped: false,
+          includeClusterScoped: protectWizardMode === 'modify' && targetNamespaces.size === 1 && Boolean(protectConfig.includeClusterScoped),
           storageRepoId: protectConfig.storageId,
           policyId,
           targetClusterId: targetCluster?.id || '',
@@ -2790,48 +2792,26 @@ export default function ApplicationDrPage(props: {
     });
   };
 
+  const editedNamespaces = protectWizardMode === 'modify' ? [...new Set(selectedRunRows.flatMap(unitNamespaces))] : [];
   const protectWizardProps: DrWizardProps = {
     applicationConsistencyProfiles: currentCluster?.applicationConsistencyProfiles,
     snapshotCapabilities: currentCluster?.capabilities,
     snapshotSourceClusterId: currentClusterId,
     snapshotCapabilitiesCollectedAt: currentCluster?.capabilitiesCollectedAt,
-    snapshotNamespaces: protectWizardMode === 'modify' ? selectedRunRows.flatMap(row => unitMembers(row).map(member => member.namespace || member.name)) : wizardTargetNames.flatMap(name => {
+    snapshotNamespaces: protectWizardMode === 'modify' ? editedNamespaces : wizardTargetNames.flatMap(name => {
       const app = apps.find(item => item.name === name);
       return app ? unitMembers(app).map(member => member.namespace || member.name) : [name];
     }),
-    onRequestSnapshotPrerequisites: async () => {
-      const members = protectWizardMode === 'modify' ? selectedRunRows.flatMap(row => unitMembers(row)) : wizardTargetNames.flatMap(name => {
-        const app = apps.find(item => item.name === name);
-        return app ? unitMembers(app) : [];
-      });
-      const namespaces = new Set<string>();
-      if (!currentClusterId || !members.length) throw new Error('Select a source cluster and application first.');
-      const namespaceErrors: Record<string, string> = {};
-      const namespaceChecks: Record<string, import('../recovery/data-protection-model').SnapshotNamespaceCheck> = {};
-      for (const member of members) {
-        const namespace = member.namespace || member.name;
-        if (namespaces.has(namespace)) continue;
-        namespaces.add(namespace);
-        try {
-          const result = await refreshResourceCatalog(member, true);
-          if (result.namespace !== namespace || result.clusterId !== currentClusterId || !result.snapshotCheck || result.snapshotCheck.namespace !== namespace) {
-            throw new Error('The platform did not return this request’s snapshot detection result. Refresh or upgrade the platform and retry.');
-          }
-          namespaceChecks[namespace] = result.snapshotCheck;
-        }
-        catch (error) { namespaceErrors[namespace] = error instanceof Error ? error.message : 'Namespace inventory could not be read.'; }
-      }
-      return { capabilities: [], namespaceChecks, namespaceErrors };
-    },
+    sourceStorageClasses: currentCluster?.storageClasses,
     open: protectWizardOpen,
     step: protectWizardStep,
     setStep: setProtectWizardStep,
     onClose: () => setProtectWizardOpen(false),
     onFinish: protectWizardMode === 'prepare' ? completeBackupPreparation : finishProtectWizard,
     submitting: protectSubmitting || stageMoving,
-    targetSummary: wizardTargetSummary,
-    targetCount: wizardTargetNames.length,
-    targetNames: wizardTargetNames,
+    targetSummary: protectWizardMode === 'modify' ? editedNamespaces.join(', ') : wizardTargetSummary,
+    targetCount: protectWizardMode === 'modify' ? editedNamespaces.length : wizardTargetNames.length,
+    targetNames: protectWizardMode === 'modify' ? editedNamespaces : wizardTargetNames,
     protectConfig,
     setProtectConfig,
     showAddRuleForm,
@@ -2908,6 +2888,7 @@ export default function ApplicationDrPage(props: {
             )}
             {stage === 'config' && (
               <>
+                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => void handlePrimaryAction()} disabled={!configurationCatalogReady || primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} className="hbdr-dr-action-primary"><ShieldCheck size={15} />Protect applications</button>
                 <button
                   type="button"
                   onClick={async () => {
@@ -2925,7 +2906,6 @@ export default function ApplicationDrPage(props: {
                 >
                   <ArrowLeft size={15} />{stageMoving ? 'Moving…' : 'Move Back'}
                 </button>
-                <button onMouseEnter={() => preloadDialog(ProtectApplicationsWizard)} onFocus={() => preloadDialog(ProtectApplicationsWizard)} onClick={() => { setGuidedProtectWizard(true); void handlePrimaryAction(); }} disabled={!configurationCatalogReady || primaryDisabled || resourceCatalogLoading || selectedConfigApps.length === 0 || selectedConfigApps.some(name => { const app = apps.find(item => item.name === name); return !app || isDRSupportUnknown(app) || isDRUnsupported(app); })} className="hbdr-dr-action-primary"><ShieldCheck size={15} />Protect applications</button>
               </>
             )}
             {isRunStage && (
@@ -3218,7 +3198,7 @@ export default function ApplicationDrPage(props: {
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSyncTaskDetail(null)} className="absolute inset-0 bg-slate-900/15" />
             <motion.aside initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 34 }} transition={{ duration: 0.18, ease: 'easeOut' }} className="hbdr-filter-drawer hbdr-dr-task-log-drawer" role="dialog" aria-modal="true" aria-labelledby="dr-config-error-title">
               <div className="hbdr-filter-drawer-head">
-                <div><strong id="dr-config-error-title">{syncTaskDetail.task.type === 'storage-sync' ? 'DR Configuration Details' : syncTaskDetail.task.type === 'drill' ? 'Drill Details' : syncTaskDetail.task.type === 'takeover' ? 'Takeover Details' : syncTaskDetail.task.type === 'backup' ? 'Sync Details' : 'Task Details'}</strong><span>Plan: {unitNamespaces(syncTaskDetail.app).join(', ') || 'Unavailable'}</span></div>
+                <div><strong id="dr-config-error-title">{syncTaskDetail.task.type === 'storage-sync' ? 'DR Configuration Details' : syncTaskDetail.task.type === 'drill' ? 'Drill Details' : syncTaskDetail.task.type === 'takeover' ? 'Takeover Details' : syncTaskDetail.task.type === 'backup' ? 'Sync Details' : syncTaskDetail.task.type === 'protection-cleanup' ? 'DR Cleanup Details' : 'Task Details'}</strong><span>Plan: {unitNamespaces(syncTaskDetail.app).join(', ') || 'Unavailable'}</span></div>
                 <button type="button" onClick={() => setSyncTaskDetail(null)} aria-label="Close task details"><X size={18} /></button>
               </div>
               <div className="hbdr-filter-drawer-body">
@@ -3308,9 +3288,16 @@ export default function ApplicationDrPage(props: {
         )}
       </AnimatePresence></DialogModuleFrame>}
 
-      {protectWizardOpen && <DialogModuleFrame maxWidthClass={protectWizardMode === 'prepare' ? 'hbdr-prepare-loading-drawer' : undefined} module={guidedProtectWizard ? ProtectApplicationsWizard : DrConfigurationModal} title={protectWizardMode === 'prepare' ? 'Prepare backup' : 'Protect applications'} onClose={() => setProtectWizardOpen(false)}>{guidedProtectWizard
-        ? <ProtectApplicationsWizard {...protectWizardProps} sourceStorageClasses={currentCluster?.storageClasses} preparing={protectWizardMode === 'prepare'} onResourcesChanged={refreshPlatformData} />
-        : <DrConfigurationModal {...protectWizardProps} />}</DialogModuleFrame>}
+      {protectWizardOpen && <DialogModuleFrame
+        maxWidthClass={protectWizardMode === 'prepare' ? 'hbdr-prepare-loading-drawer' : undefined}
+        module={protectWizardMode === 'modify' ? DrConfigurationModal : ProtectApplicationsWizard}
+        title={protectWizardMode === 'prepare' ? 'Prepare backup' : protectWizardMode === 'modify' ? 'Edit DR configuration' : 'Protect applications'}
+        onClose={() => setProtectWizardOpen(false)}
+      >
+        {protectWizardMode === 'modify'
+          ? <DrConfigurationModal {...protectWizardProps} />
+          : <ProtectApplicationsWizard {...protectWizardProps} preparing={protectWizardMode === 'prepare'} onResourcesChanged={refreshPlatformData} />}
+      </DialogModuleFrame>}
 
       <AnimatePresence>
         {selectedDetailApp && <NamespaceDetailDrawer

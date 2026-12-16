@@ -37,6 +37,7 @@ func NewKubernetesUninstaller(kubeconfigPath string) (*KubernetesUninstaller, er
 	if err != nil {
 		return nil, err
 	}
+	cfg.Timeout = 30 * time.Second
 	client, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -185,6 +186,7 @@ func (u *KubernetesUninstaller) deleteVeleroNamespacedResources(ctx context.Cont
 	// Give the still-running Velero controller one shared grace period to
 	// perform normal finalization before applying the namespace-scoped fallback.
 	deadline := time.Now().Add(20 * time.Second)
+	previousCount := -1
 	for time.Now().Before(deadline) {
 		remainingCount := 0
 		for _, gvr := range gvrs {
@@ -194,6 +196,10 @@ func (u *KubernetesUninstaller) deleteVeleroNamespacedResources(ctx context.Cont
 			} else if !apierrors.IsNotFound(err) {
 				errs = append(errs, fmt.Errorf("wait for %s cleanup: %w", gvr.Resource, err))
 			}
+		}
+		if previousCount < 0 || remainingCount < previousCount {
+			deadline = time.Now().Add(20 * time.Second)
+			previousCount = remainingCount
 		}
 		if remainingCount == 0 {
 			return errors.Join(errs...)

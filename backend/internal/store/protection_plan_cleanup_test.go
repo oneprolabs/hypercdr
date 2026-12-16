@@ -102,3 +102,29 @@ func TestCleanupProtectionPlanKeepsApplicationProtectedWhenAnotherPlanOwnsIt(t *
 		t.Fatalf("application protection status = %q, want protected", app.ProtectionStatus)
 	}
 }
+
+func TestCleanupRetainsFinalResultAndClearsHistory(t *testing.T) {
+	repo := newTestStore(t)
+	_, plan := seedProtectionPlan(t, repo)
+	history, err := repo.CreateTask(TaskInput{ClusterID: plan.SourceClusterID, ProtectionPlanID: plan.ID, Type: "protection-cleanup", Status: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := repo.CreateTask(TaskInput{ClusterID: plan.SourceClusterID, ProtectionPlanID: plan.ID, Type: "protection-cleanup", Status: "finalizing", Payload: map[string]any{"cleanupAgentCompleted": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := repo.CleanupProtectionPlanRecords(plan.ID); err != nil || !ok {
+		t.Fatalf("cleanup: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := repo.GetTask(history.ID); err != nil || ok {
+		t.Fatalf("history still accessible: ok=%v err=%v", ok, err)
+	}
+	result, ok, err := repo.GetTask(cleanup.ID)
+	if err != nil || !ok || result.Status != "succeeded" || result.ProtectionPlanID != "" || result.CompletedAt.IsZero() {
+		t.Fatalf("invalid cleanup result: %+v, ok=%v err=%v", result, ok, err)
+	}
+	if _, ok, err := repo.CleanupProtectionPlanRecords(plan.ID); err != nil || ok {
+		t.Fatalf("repeat cleanup: ok=%v err=%v", ok, err)
+	}
+}

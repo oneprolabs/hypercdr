@@ -960,9 +960,11 @@ func (r *Router) auditClusterUnregister(clusterID string) (unregisterAudit, erro
 		return audit, err
 	}
 	found := false
+	clusterTenantID := ""
 	for _, cluster := range clusters {
 		if cluster.ID == clusterID {
 			found = true
+			clusterTenantID = cluster.TenantID
 			audit.DefaultCluster = cluster.IsDefault
 			break
 		}
@@ -985,6 +987,22 @@ func (r *Router) auditClusterUnregister(clusterID string) (unregisterAudit, erro
 		}
 		if plan.TargetClusterID == clusterID {
 			audit.TargetPlanCount++
+		}
+	}
+	repositories, err := r.store.ListStorageRepositories()
+	if err != nil {
+		return audit, err
+	}
+	for _, repository := range repositories {
+		if repository.TenantID != clusterTenantID {
+			continue
+		}
+		binding, found, err := r.store.GetClusterStorageBinding(clusterID, repository.ID, clusterID)
+		if err != nil {
+			return audit, err
+		}
+		if found && strings.TrimSuffix(binding.ObjectPrefix, "/") == storageDomainPrefix(clusterTenantID, clusterID) {
+			repositoryIDs[repository.ID] = struct{}{}
 		}
 	}
 	points, err := r.store.ListRestorePoints(store.RestorePointFilter{ClusterID: clusterID, IncludeDeleted: true})
@@ -1248,29 +1266,20 @@ func (r *Router) cleanupAndDispatchUnregister(task store.Task, repositoryIDs []s
 	}
 	_, _, _ = r.store.UpdateTaskStatus(store.TaskStatusInput{TaskID: task.ID, Status: "running", Progress: 10})
 	_ = r.store.AddTaskEvent(store.TaskEventInput{TaskID: task.ID, Level: "info", Reason: "cleaning_object_storage", Message: "cleaning backup data before cluster-side uninstall"})
-	ctx, cancel := context.WithTimeout(r.backgroundContext(), 10*time.Minute)
+	ctx := r.backgroundContext()
 	var cleanupResults []objectStorageCleanupResult
-	plans, cleanupErr := r.store.ListProtectionPlans("")
+	audit, cleanupErr := r.auditClusterUnregister(task.ClusterID)
 	if cleanupErr == nil {
-		currentRepositories := map[string]bool{}
-		for _, plan := range plans {
-			if plan.SourceClusterID == task.ClusterID && plan.StorageRepoID != "" {
-				currentRepositories[plan.StorageRepoID] = true
-			}
-		}
 		selectedRepositories := []string{}
 		for _, repositoryID := range repositoryIDs {
-			if currentRepositories[repositoryID] {
+			if slices.Contains(audit.StorageRepositoryIDs, repositoryID) {
 				selectedRepositories = append(selectedRepositories, repositoryID)
-			} else {
-				_ = r.store.AddTaskEvent(store.TaskEventInput{TaskID: task.ID, Level: "info", Reason: "object_storage_cleanup_skipped", Message: "Storage is no longer associated with a current source protection plan; no objects were accessed or deleted.", Payload: map[string]any{"storageRepositoryId": repositoryID}})
 			}
 		}
 		if len(selectedRepositories) > 0 {
 			cleanupResults, cleanupErr = r.cleanupClusterObjectStorageRepositories(ctx, task.ClusterID, selectedRepositories)
 		}
 	}
-	cancel()
 	if r.backgroundContext().Err() != nil {
 		_, _, _ = r.store.UpdateTaskStatus(store.TaskStatusInput{TaskID: task.ID, Status: "queued", Progress: 10})
 		return

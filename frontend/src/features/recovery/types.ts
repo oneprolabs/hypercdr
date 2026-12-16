@@ -49,6 +49,7 @@ export function listItems<T>(response: ApiList<T>): T[] {
 }
 
 export type ApiApplication = {
+  drInternalNamespace?: boolean;
   id: string;
   clusterId: string;
   namespace: string;
@@ -96,6 +97,7 @@ export type ApiProtectionPlan = {
   storageRepoId?: string;
   targetClusterId?: string;
   includedResources?: string[];
+  includeClusterScoped?: boolean;
   resourceSelection?: {
     mode: 'all' | 'custom' | 'exclude';
     namespaceScoped?: string[];

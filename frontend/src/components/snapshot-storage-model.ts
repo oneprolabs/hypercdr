@@ -34,10 +34,12 @@ type Group = { key: string; storageClass: string; driver: string; volumes: Volum
 
 export const storageValidationTerminal = new Set(['succeeded', 'failed', 'canceled', 'cancelled']);
 
-export function snapshotScopeIncludesPVCs(scope: { mode: string; namespaceScoped: string[] }, multiNamespace: boolean) {
+export function snapshotScopeIncludesPVCs(scope: { mode: string; namespaceScoped: string[] }, multiNamespace: boolean, included: string[] = [], excluded: string[] = []) {
   if (multiNamespace) return true;
-  const includes = scope.namespaceScoped.includes('persistentvolumeclaims') || scope.namespaceScoped.includes('pvc') || scope.namespaceScoped.includes('*');
-  return scope.mode === 'custom' ? includes : scope.mode !== 'exclude' || !includes;
+  const hasPVC = (resources: string[]) => resources.includes('persistentvolumeclaims') || resources.includes('pvc') || resources.includes('*');
+  if (scope.mode === 'custom') return hasPVC(scope.namespaceScoped);
+  if (scope.mode === 'exclude') return !hasPVC(scope.namespaceScoped);
+  return (included.length === 0 || hasPVC(included)) && !hasPVC(excluded);
 }
 
 function snapshotCandidates(value?: string): Record<string, string> {

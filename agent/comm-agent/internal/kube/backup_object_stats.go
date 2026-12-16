@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -306,15 +307,9 @@ func (a *DynamicManifestApplier) DeleteKopiaRepositories(ctx context.Context, na
 	deleted := []string{}
 	for _, repoNamespace := range uniqueNonEmptyStrings(repositoryNamespaces) {
 		prefix := kopiaRepositoryPrefix(bsl.Prefix, repoNamespace)
-		removed := int64(0)
-		for object := range client.ListObjects(ctx, bsl.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-			if object.Err != nil {
-				return deleted, object.Err
-			}
-			if err := client.RemoveObject(ctx, bsl.Bucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-				return deleted, err
-			}
-			removed++
+		removed, err := deleteObjectPrefix(ctx, client, bsl.Bucket, prefix)
+		if err != nil {
+			return deleted, err
 		}
 		deleted = append(deleted, fmt.Sprintf("%s (%d objects)", prefix, removed))
 	}
@@ -343,15 +338,9 @@ func (a *DynamicManifestApplier) DeleteBackupObjectsByNamePrefix(ctx context.Con
 	}
 	prefix := backupObjectPrefix(bsl.Prefix, backupNamePrefix)
 	prefix = strings.TrimSuffix(prefix, "/")
-	removed := int64(0)
-	for object := range client.ListObjects(ctx, bsl.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-		if object.Err != nil {
-			return nil, object.Err
-		}
-		if err := client.RemoveObject(ctx, bsl.Bucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-			return nil, err
-		}
-		removed++
+	removed, err := deleteObjectPrefix(ctx, client, bsl.Bucket, prefix)
+	if err != nil {
+		return nil, err
 	}
 	return []string{fmt.Sprintf("%s (%d objects)", prefix, removed)}, nil
 }
@@ -385,19 +374,101 @@ func (a *DynamicManifestApplier) DeleteRestoreObjects(ctx context.Context, names
 		if err != nil {
 			return deleted, err
 		}
-		removed := int64(0)
-		for object := range client.ListObjects(ctx, bsl.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-			if object.Err != nil {
-				return deleted, object.Err
-			}
-			if err := client.RemoveObject(ctx, bsl.Bucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-				return deleted, err
-			}
-			removed++
+		removed, err := deleteObjectPrefix(ctx, client, bsl.Bucket, prefix)
+		if err != nil {
+			return deleted, err
 		}
 		deleted = append(deleted, fmt.Sprintf("%s (%d objects)", prefix, removed))
 	}
 	return deleted, nil
+}
+
+type objectCleanupProgressKey struct{}
+
+// WithObjectCleanupProgress reports successful deletions for each batch.
+func WithObjectCleanupProgress(ctx context.Context, report func(string, int64)) context.Context {
+	return context.WithValue(ctx, objectCleanupProgressKey{}, report)
+}
+
+func deleteObjectPrefix(ctx context.Context, client *minio.Client, bucket, prefix string) (int64, error) {
+	const batchSize = 1000
+	const requestTimeout = 30 * time.Second
+	var removed int64
+	for {
+		// List from the start of the remaining prefix so a retry can resume after
+		// a partial deletion without relying on an old continuation token.
+		listCtx, cancelList := context.WithTimeout(ctx, requestTimeout)
+		objects := make([]minio.ObjectInfo, 0, batchSize)
+		var listErr error
+		for object := range client.ListObjects(listCtx, bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true, MaxKeys: batchSize}) {
+			if object.Err != nil {
+				listErr = object.Err
+				break
+			}
+			objects = append(objects, object)
+			if len(objects) == batchSize {
+				break
+			}
+		}
+		if listErr == nil {
+			listErr = listCtx.Err()
+		}
+		cancelList()
+		if listErr != nil {
+			return removed, listErr
+		}
+		if len(objects) == 0 {
+			return removed, nil
+		}
+
+		// DeleteObjects is idempotent. Retry only keys whose deletion was not confirmed.
+		var deleteErr error
+		for attempt := 0; attempt < 3 && len(objects) > 0; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return removed, err
+			}
+			deleteCtx, cancelDelete := context.WithTimeout(ctx, requestTimeout)
+			queue := make(chan minio.ObjectInfo, len(objects))
+			pending := make(map[string]bool, len(objects))
+			for _, object := range objects {
+				queue <- object
+				pending[object.Key] = true
+			}
+			close(queue)
+			deleteErr = nil
+			for result := range client.RemoveObjectsWithResult(deleteCtx, bucket, queue, minio.RemoveObjectsOptions{}) {
+				if result.Err != nil {
+					deleteErr = result.Err
+				} else if pending[result.ObjectName] {
+					delete(pending, result.ObjectName)
+					removed++
+				}
+			}
+			if deleteErr == nil {
+				deleteErr = deleteCtx.Err()
+			}
+			cancelDelete()
+			remaining := objects[:0]
+			for _, object := range objects {
+				if pending[object.Key] {
+					remaining = append(remaining, object)
+				}
+			}
+			if len(remaining) < len(objects) {
+				if report, ok := ctx.Value(objectCleanupProgressKey{}).(func(string, int64)); ok {
+					report(prefix, removed)
+				}
+				attempt = -1
+			}
+			objects = remaining
+		}
+		if len(objects) > 0 {
+			if deleteErr == nil {
+				deleteErr = fmt.Errorf("object store did not confirm deletion")
+			}
+			return removed, fmt.Errorf("delete objects under %s: %w", prefix, deleteErr)
+		}
+	}
 }
 
 func (a *DynamicManifestApplier) readBackupStorageLocation(ctx context.Context, namespace string, name string) (backupStorageLocationInfo, error) {

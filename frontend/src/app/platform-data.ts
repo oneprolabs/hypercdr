@@ -137,6 +137,7 @@ export function mapApps(apps: ApiApplication[], plans: ApiProtectionPlan[], poli
     const target = clusters.find(item => item.id === plan?.targetClusterId);
     return {
       apiId: app.id,
+      drInternalNamespace: app.drInternalNamespace,
       clusterId: app.clusterId,
       name: app.namespace || app.name,
       namespace: app.namespace || app.name,
@@ -166,7 +167,7 @@ export function mapApps(apps: ApiApplication[], plans: ApiProtectionPlan[], poli
 }
 
 export function mapCluster(cluster: ApiCluster, apps: AppItem[] = []): Cluster {
-  const appCount = cluster.applicationCount || cluster.namespaceCount || apps.length;
+  const appCount = cluster.visibleNamespaceCount ?? (cluster.applicationCount || cluster.namespaceCount || apps.length);
   return {
     id: cluster.id,
     name: cluster.name || 'unknown-cluster',
@@ -187,7 +188,7 @@ export function mapCluster(cluster: ApiCluster, apps: AppItem[] = []): Cluster {
     capabilities: cluster.capabilities || [],
     capabilitiesCollectedAt: cluster.capabilitiesCollectedAt,
     applicationConsistencyProfiles: cluster.applicationConsistencyProfiles || [],
-    namespaces: cluster.namespaceCount || appCount,
+    namespaces: cluster.visibleNamespaceCount ?? (cluster.namespaceCount || appCount),
     applications: appCount,
     agentVersion: cluster.agentVersion || 'pending',
     latestAgentVersion: cluster.latestAgentVersion || cluster.agentVersion || 'pending',

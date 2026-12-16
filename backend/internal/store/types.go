@@ -558,6 +558,7 @@ type Cluster struct {
 	NodeCount                      int                   `json:"nodeCount"`
 	NamespaceCount                 int                   `json:"namespaceCount"`
 	ApplicationCount               int                   `json:"applicationCount"`
+	VisibleNamespaceCount          *int                  `json:"visibleNamespaceCount,omitempty"`
 	ActiveTasks                    int                   `json:"activeTasks"`
 	AgentVersion                   string                `json:"agentVersion"`
 	AgentImage                     string                `json:"agentImage,omitempty"`
@@ -669,23 +670,24 @@ type ClusterUpdateInput struct {
 }
 
 type Application struct {
-	ID               string            `json:"id"`
-	ClusterID        string            `json:"clusterId"`
-	Namespace        string            `json:"namespace"`
-	Name             string            `json:"name"`
-	Status           string            `json:"status"`
-	Labels           map[string]string `json:"labels,omitempty"`
-	WorkloadCount    int               `json:"workloadCount"`
-	ServiceCount     int               `json:"serviceCount"`
-	IngressCount     int               `json:"ingressCount"`
-	ConfigMapCount   int               `json:"configMapCount"`
-	SecretCount      int               `json:"secretCount"`
-	PVCCount         int               `json:"pvcCount"`
-	PVCapacityBytes  int64             `json:"pvCapacityBytes"`
-	ResourceSummary  map[string]any    `json:"resourceSummary,omitempty"`
-	LastCollectedAt  time.Time         `json:"lastCollectedAt"`
-	ProtectionStatus string            `json:"protectionStatus"`
-	Tags             []string          `json:"tags,omitempty"`
+	ID                  string            `json:"id"`
+	ClusterID           string            `json:"clusterId"`
+	Namespace           string            `json:"namespace"`
+	DRInternalNamespace bool              `json:"drInternalNamespace"`
+	Name                string            `json:"name"`
+	Status              string            `json:"status"`
+	Labels              map[string]string `json:"labels,omitempty"`
+	WorkloadCount       int               `json:"workloadCount"`
+	ServiceCount        int               `json:"serviceCount"`
+	IngressCount        int               `json:"ingressCount"`
+	ConfigMapCount      int               `json:"configMapCount"`
+	SecretCount         int               `json:"secretCount"`
+	PVCCount            int               `json:"pvcCount"`
+	PVCapacityBytes     int64             `json:"pvCapacityBytes"`
+	ResourceSummary     map[string]any    `json:"resourceSummary,omitempty"`
+	LastCollectedAt     time.Time         `json:"lastCollectedAt"`
+	ProtectionStatus    string            `json:"protectionStatus"`
+	Tags                []string          `json:"tags,omitempty"`
 }
 
 type ApplicationFilter struct {

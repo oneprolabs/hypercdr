@@ -85,6 +85,14 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if req.Method == http.MethodGet {
+		if taskID := req.URL.Query().Get("resetTaskId"); taskID != "" {
+			if err := r.resetSnapshotStorage(req.Context(), *cluster, taskID, true); err != nil {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_reset_blocked", "message": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"status": "can_reset"})
+			return
+		}
 		if namespace := req.URL.Query().Get("snapshotNamespace"); namespace != "" {
 			if len(namespace) > 63 || !snapshotStorageName.MatchString(namespace) {
 				writeJSON(w, 400, map[string]any{"error": "invalid_namespace"})
@@ -119,7 +127,7 @@ func (r *Router) clusterStorageValidation(w http.ResponseWriter, req *http.Reque
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_storage_validation_request"})
 			return
 		}
-		if err := r.clearSnapshotStorage(req.Context(), *cluster, input.ClearTaskID); err != nil {
+		if err := r.resetSnapshotStorage(req.Context(), *cluster, input.ClearTaskID, false); err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_clear_failed", "message": err.Error()})
 			return
 		}

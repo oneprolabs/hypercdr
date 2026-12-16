@@ -481,7 +481,7 @@ func (r *Router) retryRecoveryTask(w http.ResponseWriter, req *http.Request) {
 		}
 		payload["veleroBackupName"] = point.VeleroBackupName
 	}
-	for _, key := range []string{"recoveryStages", "volumeProgress", "progressMetrics", "failureDetails", "lastStatusAt", "percent", "etaSeconds", "syncedBytes", "speedBytesPerSecond", "sizeProgressV2"} {
+	for _, key := range []string{"veleroRestoreName", "recoveryStages", "volumeProgress", "progressMetrics", "failureDetails", "lastStatusAt", "percent", "etaSeconds", "syncedBytes", "speedBytesPerSecond", "sizeProgressV2"} {
 		delete(payload, key)
 	}
 	payload["retryOfTaskId"] = original.ID

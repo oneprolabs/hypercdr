@@ -59,7 +59,7 @@ func TestTakeoverRetirementRequiresOwnershipAndSupportsRetry(t *testing.T) {
 		t.Fatalf("retirement changed DR configuration: %s %v", current.Status, err)
 	}
 	router.markProtectionCleanupFailed(first.Task, "test failure")
-	router.finishProtectionCleanupTask(first.Task, nil)
+	router.finishProtectionCleanupTask(first.Task)
 	current, _, err = repo.GetProtectionPlan(plan.ID)
 	if err != nil || current.Status != plan.Status {
 		t.Fatal("retirement finalization modified DR configuration")

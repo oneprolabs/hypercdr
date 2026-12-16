@@ -133,3 +133,16 @@ test('platform alerts include actual resource names and omit fabricated timestam
   assert.equal(alerts.current.find(a => a.kind === 'cluster').time, undefined);
   assert.match(alerts.current.find(a => a.kind === 'plan').resource, /payments/);
 });
+
+test('dashboard coverage only counts visible namespaces', () => {
+  const source = cluster('source', [
+    app('app', 'payments'),
+    app('agent', 'hypercdr-agent'),
+    { ...app('adp', 'openshift-adp'), drInternalNamespace: true },
+    { ...app('kube-system', 'kube-system'), drInternalNamespace: false },
+  ]);
+  const model = buildOverviewModel(input({ cluster: source, clusters: [source] }));
+  assert.equal(model.totalApps, 2);
+  assert.equal(model.configured, 1);
+  assert.equal(model.unconfigured, 1);
+});

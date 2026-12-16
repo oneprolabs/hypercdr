@@ -160,7 +160,7 @@ func (r *Router) saveSnapshotStorage(ctx context.Context, cluster store.Cluster,
 	return fmt.Errorf("storage configuration for %s changed; run the check again", proof.StorageClass)
 }
 
-func (r *Router) clearSnapshotStorage(ctx context.Context, cluster store.Cluster, taskID string) error {
+func (r *Router) resetSnapshotStorage(ctx context.Context, cluster store.Cluster, taskID string, precheck bool) error {
 	r.snapshotPlanMu.Lock()
 	defer r.snapshotPlanMu.Unlock()
 	task, found, err := r.store.GetTask(taskID)
@@ -202,9 +202,12 @@ func (r *Router) clearSnapshotStorage(ctx context.Context, cluster store.Cluster
 		}
 		for _, volume := range volumes {
 			if volume.Fields["storageClass"] == proof.StorageClass && volume.Driver == proof.Driver {
-				return fmt.Errorf("a CSI protection plan uses this configuration in namespace %s", volume.Fields["namespace"])
+				return fmt.Errorf("Cannot reset this configuration because a backup plan in namespace %s uses it. Change the snapshot or backup storage class, then select Apply.", volume.Fields["namespace"])
 			}
 		}
+	}
+	if precheck {
+		return nil
 	}
 	return r.store.ClearSnapshotStorageValidation(ctx, cluster.TenantID, cluster.ID, taskID, proof.StorageClass, proof.Driver)
 }

@@ -24,6 +24,12 @@ The Namespace detail drawer prefetches restore points and the first page of DR P
 
 Pagination requires a positive `pageSize`, capped at 500 rows per page. The one-based `page` defaults to 1. Invalid values or using pagination with `limit` or `latestPerPlanType=true` return HTTP 400. Requests without either pagination parameter keep the original `{ "items": [...] }` response and existing limit behavior.
 
+DR configuration cleanup separates Agent resource deletion from platform finalization. Normal object cleanup uses bounded S3 requests and reports confirmed batch deletions. Successful batches reset the retry budget for consecutive attempts without progress. A retry lists the scoped prefixes again and deletes remaining objects. Force cleanup retains its bounded, best-effort behavior. After every required Agent completes, the platform clears the plan and historical tasks in a database transaction, returns its applications to pending protection, and retains the cleanup receipt and events so the details drawer can show the committed result.
+
+Data protection tasks use scoped request timeouts and observed progress instead of a shared execution deadline. The Agent starts a transfer inactivity window only when item or volume counters provide evidence of unfinished transfer. A phase transition, more transferred bytes, or completed work refreshes the window. An observation outage is reported independently. The bundled Velero build also refreshes its file-level and asynchronous item windows on recorded volume or item progress. External OADP builds retain their own timeout semantics.
+
+The command-line installer uses scoped request and readiness limits by default. With an explicit `--timeout-minutes`, the installer additionally enforces an overall time limit and invokes rollback on failure. Registration tokens retain their existing expiry and are independent of execution timing.
+
 The versioned GitHub Release manifest supplies component images and versions. Installation activates a local manifest; successful platform blue/green deployment activates the target manifest. Cluster registration and component upgrades use the active component catalog. The host upgrade runner is distinct from cluster-side executors.
 
 Native Kubernetes and CCE use the community Velero path; OpenShift has a separate OADP path. Bundled Velero source under `third_party/velero/` is retained and used by image builds. Repository assets or an adaptation checklist do not by themselves certify every Kubernetes distribution, storage driver or version combination.
@@ -42,3 +48,7 @@ An update cannot change the source cluster or application membership and is
 rejected while configuration, cleanup, or task execution is in progress.
 After persistence, storage and schedule configuration run in the background;
 the existing plan enters Configuring until activation completes.
+
+Protection plan saves acquire foreign-key locks on the referenced clusters before locking applications. Agent inventory also locks the cluster before updating applications, which keeps concurrent saves and inventory refreshes from waiting on one another in reverse order.
+
+Cluster list responses expose `visibleNamespaceCount` for the same application inventory used by Application DR, Dashboard coverage, and Cluster Details. Application list responses mark internal namespaces with `drInternalNamespace`. The two fields share a PostgreSQL visibility predicate. Raw inventory and its reported counts remain available for cluster management.

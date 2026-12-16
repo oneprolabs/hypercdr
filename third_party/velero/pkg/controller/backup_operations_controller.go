@@ -316,7 +316,11 @@ func getBackupItemOperationProgress(
 				failedCount++
 				continue
 			}
-			if operation.Status.NCompleted != operationProgress.NCompleted {
+			now := time.Now()
+			if operation.Status.ObserveProgress(operationProgress.NCompleted, operationProgress.Started, now) {
+				changes = true
+			}
+			if operation.Status.NCompleted < operationProgress.NCompleted {
 				operation.Status.NCompleted = operationProgress.NCompleted
 				changes = true
 			}
@@ -359,8 +363,8 @@ func getBackupItemOperationProgress(
 				completedCount++
 				continue
 			}
-			// cancel operation if past timeout period
-			if operation.Status.Created.Time.Add(backup.Spec.ItemOperationTimeout.Duration).Before(time.Now()) {
+			// Cancel when the operation has made no progress for its timeout period.
+			if operation.Status.ProgressTimedOut(now, backup.Spec.ItemOperationTimeout.Duration) {
 				_ = bia.Cancel(operation.Spec.OperationID, backup)
 				operation.Status.Phase = itemoperation.OperationPhaseFailed
 				operation.Status.Error = "Asynchronous action timed out"

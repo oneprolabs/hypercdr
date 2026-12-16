@@ -299,7 +299,12 @@ func backupTaskPayloadPatch(velero map[string]any) map[string]any {
 		}
 	}
 	if name := stringFromMap(velero, "name"); name != "" {
-		patch["veleroBackupName"] = name
+		// Keep the original backup reference separate from the Restore object.
+		if velero["kind"] == "Restore" {
+			patch["veleroRestoreName"] = name
+		} else {
+			patch["veleroBackupName"] = name
+		}
 	}
 	if storage := stringFromMap(velero, "storageLocation"); storage != "" {
 		patch["backupStorageName"] = storage
@@ -438,6 +443,11 @@ func taskCompletedPayloadPatch(payload protocol.TaskCompletedPayload) map[string
 func sameVeleroEventPayload(existing map[string]any, incoming map[string]any) bool {
 	if len(existing) == 0 || len(incoming) == 0 {
 		return false
+	}
+	if existing["deletedObjects"] != nil || incoming["deletedObjects"] != nil {
+		return existing["kind"] == "ProtectionCleanup" && incoming["kind"] == "ProtectionCleanup" &&
+			fmt.Sprint(existing["prefix"]) == fmt.Sprint(incoming["prefix"]) &&
+			fmt.Sprint(existing["deletedObjects"]) == fmt.Sprint(incoming["deletedObjects"])
 	}
 	if incoming["kind"] == "CacheCleanup" {
 		if existing["kind"] != "CacheCleanup" {
@@ -1052,6 +1062,26 @@ func (r *Router) createProtectionCleanupTask(plan store.ProtectionPlan, force bo
 	if err != nil {
 		return store.Task{}, "", err
 	}
+	plans, err := r.store.ListProtectionPlans(plan.SourceClusterID)
+	if err != nil {
+		return store.Task{}, "", err
+	}
+	sharedNamespaces := map[string]bool{}
+	for _, other := range plans {
+		if other.ID == plan.ID || other.StorageRepoID != plan.StorageRepoID {
+			continue
+		}
+		namespaces, err := r.protectionPlanNamespaces(other)
+		if err != nil {
+			return store.Task{}, "", err
+		}
+		for _, namespace := range namespaces {
+			sharedNamespaces[namespace] = true
+		}
+	}
+	sourceNamespaces = slices.DeleteFunc(sourceNamespaces, func(namespace string) bool {
+		return sharedNamespaces[namespace]
+	})
 	repo, ok, err := r.store.GetStorageRepository(plan.StorageRepoID)
 	if err != nil {
 		return store.Task{}, "", err
@@ -1159,9 +1189,31 @@ func (r *Router) protectionPlanRestoreNames(planID string) ([]string, error) {
 		default:
 			continue
 		}
-		name := strings.TrimSpace(stringPayload(task.Payload, "veleroBackupName"))
-		if name != "" {
+		if name := strings.TrimSpace(stringPayload(task.Payload, "veleroRestoreName")); name != "" {
 			names = append(names, name)
+			continue
+		}
+		// Older agents already published the Kubernetes identity in task events.
+		events, err := r.store.ListTaskEvents(task.ID)
+		if err != nil {
+			return nil, err
+		}
+		observed := false
+		for _, event := range events {
+			details := mapFromAny(event.Payload["velero"])
+			if details["kind"] == "Restore" {
+				if name := stringFromMap(details, "name"); name != "" {
+					names = append(names, name)
+					observed = true
+				}
+			}
+		}
+		if !observed {
+			// Older API versions stored the observed Restore in this field.
+			// Ordinary backup names do not use the managed Restore prefix.
+			if name := strings.TrimSpace(stringPayload(task.Payload, "veleroBackupName")); strings.HasPrefix(name, "hcdr-restore-") {
+				names = append(names, name)
+			}
 		}
 	}
 	return uniqueNonEmptyStrings(names), nil
@@ -1268,7 +1320,7 @@ func (r *Router) finishRetentionCleanupTask(task store.Task, veleroPayload map[s
 	r.clearBackupTaskRetentionWarning(stringPayload(task.Payload, "triggerTaskId"))
 }
 
-func (r *Router) finishProtectionCleanupTask(task store.Task, veleroPayload map[string]any) {
+func (r *Router) finishProtectionCleanupTask(task store.Task) {
 	if mode := stringPayload(task.Payload, "cleanupMode"); mode == "drill" || mode == "takeover" {
 		return
 	}
@@ -1293,39 +1345,31 @@ func (r *Router) finishProtectionCleanupTask(task store.Task, veleroPayload map[
 		return
 	}
 	if !complete {
-		r.logger.Info("protection cleanup task completed; waiting for remaining cleanup tasks", "plan_id", planID, "task_id", task.ID, "mode", stringPayload(task.Payload, "cleanupMode"))
-		// Source and target agents can finish almost simultaneously. Each event
-		// handler may observe the peer task before its succeeded status commits,
-		// leaving the plan in cleanup_running forever. Recheck shortly after the
-		// concurrent completions settle; CleanupProtectionPlanRecords is
-		// idempotent, so either retry may safely close the plan.
-		r.startWorker(func() {
-			if !r.waitForBackgroundDelay(500 * time.Millisecond) {
-				return
-			}
-			plan, ok, err := r.store.GetProtectionPlan(planID)
-			if err != nil || !ok {
-				return
-			}
-			complete, err := r.protectionCleanupTasksComplete(plan, cleanupRunID)
-			if err != nil || !complete {
-				return
-			}
-			if _, ok, err := r.store.CleanupProtectionPlanRecords(planID); err != nil {
-				r.logger.Error("failed to physically cleanup protection plan records after completion race", "plan_id", planID, "task_id", task.ID, "error", err)
-				_, _, _ = r.store.UpdateProtectionPlanStatus(planID, "cleanup_failed")
-			} else if !ok {
-				r.logger.Warn("protection cleanup completion race resolved for missing plan", "plan_id", planID, "task_id", task.ID)
-			}
-		})
 		return
 	}
-	if _, ok, err := r.store.CleanupProtectionPlanRecords(planID); err != nil {
-		r.logger.Error("failed to physically cleanup protection plan records", "plan_id", planID, "task_id", task.ID, "error", err)
-		_, _, _ = r.store.UpdateProtectionPlanStatus(planID, "cleanup_failed")
-	} else if !ok {
-		r.logger.Warn("protection cleanup completed for missing plan", "plan_id", planID, "task_id", task.ID)
+	r.finalizeProtectionCleanup(plan, task)
+}
+
+func (r *Router) finalizeProtectionCleanup(plan store.ProtectionPlan, task store.Task) {
+	_ = r.addTaskEventIfChanged(store.TaskEventInput{
+		TaskID: task.ID, Level: "info", Reason: "cleanup_finalizing",
+		Message: "Deleting historical tasks and protection plan records.",
+	})
+	if _, _, err := r.store.CleanupProtectionPlanRecords(plan.ID); err != nil {
+		r.logger.Error("failed to delete protection plan records", "plan_id", plan.ID, "task_id", task.ID, "error", err)
+		_, _, _ = r.store.UpdateTaskStatus(store.TaskStatusInput{
+			TaskID: task.ID, Status: "failed", ErrorCode: "PROTECTION_CLEANUP_PLATFORM_FAILED",
+			ErrorMessage: err.Error(), MarkDone: true,
+		})
+		_ = r.addTaskEventIfChanged(store.TaskEventInput{
+			TaskID: task.ID, Level: "error", Reason: "PROTECTION_CLEANUP_PLATFORM_FAILED", Message: err.Error(),
+		})
+		_, _, _ = r.store.UpdateProtectionPlanStatus(plan.ID, "cleanup_failed")
 	}
+}
+
+func protectionCleanupAgentDone(task store.Task) bool {
+	return task.Status == "succeeded" || (task.Status == "finalizing" && taskPayloadBool(task.Payload, "cleanupAgentCompleted"))
 }
 
 func (r *Router) protectionCleanupTasksComplete(plan store.ProtectionPlan, cleanupRunID string) (bool, error) {
@@ -1364,7 +1408,7 @@ func (r *Router) protectionCleanupTasksComplete(plan store.ProtectionPlan, clean
 			}
 			continue
 		}
-		if item.Status != "succeeded" {
+		if !protectionCleanupAgentDone(item) {
 			return false, nil
 		}
 		if mode == "target" {
@@ -1374,8 +1418,8 @@ func (r *Router) protectionCleanupTasksComplete(plan store.ProtectionPlan, clean
 		}
 	}
 	if cleanupRunID == "" {
-		sourceDone = latestSource != nil && latestSource.Status == "succeeded"
-		targetDone = !expectTarget || (latestTarget != nil && latestTarget.Status == "succeeded")
+		sourceDone = latestSource != nil && protectionCleanupAgentDone(*latestSource)
+		targetDone = !expectTarget || (latestTarget != nil && protectionCleanupAgentDone(*latestTarget))
 	}
 	return sourceDone && targetDone, nil
 }

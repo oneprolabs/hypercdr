@@ -582,10 +582,10 @@ func (r *Router) cleanupRecoveryTask(w http.ResponseWriter, req *http.Request, m
 			"drillTaskId":        drill.ID,
 			"namespace":          r.dataProtectionNamespaceForCluster(drill.ClusterID),
 			"sourceNamespaces":   sourceNamespaces,
-			"restoreNames": uniqueNonEmptyStrings([]string{
+			"restoreNames": uniqueNonEmptyStrings([]string{firstNonEmptyString(
 				stringPayload(drill.Payload, "veleroRestoreName"),
 				stringPayload(drill.Payload, "veleroBackupName"),
-			}),
+			)}),
 			"drillNamespaces": targetNamespaces,
 		},
 	})

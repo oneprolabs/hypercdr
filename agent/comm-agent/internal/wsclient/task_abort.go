@@ -75,8 +75,12 @@ func (c *Client) runAbortableTask(task protocol.TaskDispatchPayload, execute fun
 }
 
 func taskExecutionDeadline(task protocol.TaskDispatchPayload) time.Time {
-	if !task.Deadline.IsZero() || task.Type == "drill" {
+	if !task.Deadline.IsZero() {
 		return task.Deadline
+	}
+	switch task.Type {
+	case "backup", "restore", "drill", "takeover", "protection-cleanup", "retention-cleanup":
+		return time.Time{}
 	}
 	return time.Now().Add(30 * time.Minute)
 }

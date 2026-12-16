@@ -46,3 +46,15 @@ func TestVolumeStateChangesAreNotDeduplicatedByBackupResourceVersion(t *testing.
 		t.Fatal("elapsed time alone must not create a new event")
 	}
 }
+
+func TestProtectionCleanupProgressDedup(t *testing.T) {
+	schedule := map[string]any{"kind": "ProtectionCleanup", "scheduleName": "demo"}
+	firstBatch := map[string]any{"kind": "ProtectionCleanup", "prefix": "kopia/demo/", "deletedObjects": 12}
+	nextBatch := map[string]any{"kind": "ProtectionCleanup", "prefix": "kopia/demo/", "deletedObjects": 24}
+	if sameVeleroEventPayload(schedule, firstBatch) || sameVeleroEventPayload(firstBatch, nextBatch) {
+		t.Fatal("distinct cleanup progress was suppressed")
+	}
+	if !sameVeleroEventPayload(firstBatch, firstBatch) {
+		t.Fatal("duplicate cleanup progress was retained")
+	}
+}

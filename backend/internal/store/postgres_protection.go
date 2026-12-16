@@ -94,6 +94,27 @@ func (s *PostgresStore) saveProtectionPlan(id string, input ProtectionPlanInput)
 	}
 	defer tx.Rollback()
 
+	// Inventory takes the cluster lock before updating applications. Acquire
+	// the foreign-key locks now so the plan insert cannot wait on inventory
+	// while holding an application lock inventory needs.
+	var clustersValid bool
+	err = tx.QueryRow(`
+		with protection_plan_clusters as (
+			select id from clusters
+			where tenant_id = $1 and id in ($2::uuid, $3::uuid)
+			order by id for key share
+		)
+		select count(*) = (
+			select count(distinct id) from unnest(array[$2::uuid, $3::uuid]) as requested(id)
+		) from protection_plan_clusters
+	`, input.TenantID, nullableResourceID(input.SourceClusterID), nullableResourceID(input.TargetClusterID)).Scan(&clustersValid)
+	if err != nil {
+		return ProtectionPlan{}, err
+	}
+	if !clustersValid {
+		return ProtectionPlan{}, ErrTenantResourceMismatch
+	}
+
 	if id != "" {
 		var tenantID, sourceID, status string
 		if err := tx.QueryRow(`select tenant_id, source_cluster_id, status, created_at from protection_plans where id=$1 for update`, id).Scan(&tenantID, &sourceID, &status, &plan.CreatedAt); err != nil {
@@ -134,11 +155,9 @@ func (s *PostgresStore) saveProtectionPlan(id string, input ProtectionPlanInput)
 	// not the only caller: schedules and edition integrations also create plans.
 	var referencesValid bool
 	err = tx.QueryRow(`select
-  ($2::uuid is null or exists(select 1 from clusters where id=$2 and tenant_id=$1)) and
-  ($3::uuid is null or exists(select 1 from clusters where id=$3 and tenant_id=$1)) and
-  ($4::uuid is null or exists(select 1 from storage_repositories where id=$4 and tenant_id=$1)) and
-  ($5::uuid is null or exists(select 1 from policies where id=$5 and tenant_id=$1))`,
-		input.TenantID, nullableResourceID(input.SourceClusterID), nullableResourceID(input.TargetClusterID), nullableResourceID(input.StorageRepoID), nullableResourceID(input.PolicyID)).Scan(&referencesValid)
+  ($2::uuid is null or exists(select 1 from storage_repositories where id=$2 and tenant_id=$1)) and
+  ($3::uuid is null or exists(select 1 from policies where id=$3 and tenant_id=$1))`,
+		input.TenantID, nullableResourceID(input.StorageRepoID), nullableResourceID(input.PolicyID)).Scan(&referencesValid)
 	if err != nil {
 		return ProtectionPlan{}, err
 	}
@@ -678,6 +697,16 @@ func (s *PostgresStore) CleanupProtectionPlanRecords(id string) (ProtectionPlan,
 		    latest_recovery_task_id = null
 		where id = $1
 	`, id); err != nil {
+		return ProtectionPlan{}, false, err
+	}
+	// Retain this cleanup's receipt so an open details drawer can observe
+	// the result after the plan and its historical tasks are removed.
+	if _, err := tx.Exec(`
+        update tasks
+        set protection_plan_id = null, status = 'succeeded', progress = 100, completed_at = now()
+        where protection_plan_id = $1 and type = 'protection-cleanup' and status = 'finalizing'
+          and payload @> '{"cleanupAgentCompleted": true}'::jsonb
+    `, id); err != nil {
 		return ProtectionPlan{}, false, err
 	}
 	if _, err := tx.Exec(`delete from tasks where protection_plan_id = $1`, id); err != nil {

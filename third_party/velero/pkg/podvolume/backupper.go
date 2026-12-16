@@ -157,7 +157,7 @@ func newBackupper(
 
 	b.handlerRegistration, _ = pvbInformer.AddEventHandler(
 		cache.ResourceEventHandlerFuncs{
-			UpdateFunc: func(_, obj any) {
+			UpdateFunc: func(oldObj, obj any) {
 				pvb, ok := obj.(*velerov1api.PodVolumeBackup)
 				if !ok {
 					log.Errorf("expected PodVolumeBackup, but got %T", obj)
@@ -166,6 +166,10 @@ func newBackupper(
 
 				if pvb.GetLabels()[velerov1api.BackupUIDLabel] != string(backup.UID) {
 					return
+				}
+
+				if old, ok := oldObj.(*velerov1api.PodVolumeBackup); ok {
+					observeVolumeActivity(ctx, string(old.Status.Phase), string(pvb.Status.Phase), old.Status.Progress.BytesDone, pvb.Status.Progress.BytesDone)
 				}
 
 				if pvb.Status.Phase != velerov1api.PodVolumeBackupPhaseCompleted &&

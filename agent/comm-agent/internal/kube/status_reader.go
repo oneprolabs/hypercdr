@@ -99,13 +99,25 @@ func (a *DynamicManifestApplier) CancelRestoreVolumeOperations(ctx context.Conte
 	// writing data. Wait until every matching operation leaves its running state.
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	const cancellationInactivity = 10 * time.Minute
+	deadline := time.Now().Add(cancellationInactivity)
+	lastRunning, lastTemporary := -1, -1
+	var lastBytes int64
 	for {
 		progress, err := a.GetRestoreVolumeProgress(ctx, namespace, restoreName)
 		if err != nil {
 			return err
 		}
+		if lastRunning < 0 || progress.RunningCount < lastRunning || progress.BytesDone > lastBytes {
+			deadline = time.Now().Add(cancellationInactivity)
+			if lastRunning < 0 || progress.RunningCount < lastRunning {
+				lastRunning = progress.RunningCount
+			}
+			lastBytes = max(lastBytes, progress.BytesDone)
+		}
 		if progress.RunningCount == 0 {
 			remaining := ""
+			temporary := 0
 			if items != nil {
 				for _, item := range items.Items {
 					for _, resource := range []string{"pods", "persistentvolumeclaims"} {
@@ -119,6 +131,7 @@ func (a *DynamicManifestApplier) CancelRestoreVolumeOperations(ctx context.Conte
 						for _, owner := range object.GetOwnerReferences() {
 							if owner.UID == item.GetUID() && owner.Kind == "DataDownload" {
 								remaining = fmt.Sprintf("%s %s/%s", resource, namespace, item.GetName())
+								temporary++
 							}
 						}
 					}
@@ -127,9 +140,16 @@ func (a *DynamicManifestApplier) CancelRestoreVolumeOperations(ctx context.Conte
 			if remaining == "" {
 				return nil
 			}
+			if lastTemporary < 0 || temporary < lastTemporary {
+				lastTemporary = temporary
+				deadline = time.Now().Add(cancellationInactivity)
+			}
 			if ctx.Err() != nil {
 				return fmt.Errorf("temporary restore resource cleanup not confirmed: %s: %w", remaining, ctx.Err())
 			}
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("no progress confirming cancellation and temporary resource cleanup for restore %q", restoreName)
 		}
 		select {
 		case <-ctx.Done():
@@ -568,6 +588,9 @@ func (a *DynamicManifestApplier) getVolumeProgress(ctx context.Context, namespac
 			progress := volumeProgressFromItem(resource.Kind, item)
 			if resource.Kind == "DataDownload" {
 				a.attachRestoreVolumeDiagnostics(ctx, item, &progress)
+			}
+			if resource.Kind == "DataUpload" && (progress.Phase == "Failed" || progress.Phase == "Canceled") {
+				a.attachBackupVolumeDiagnostics(ctx, item, &progress)
 			}
 			// OADP creates all PodVolumeRestore objects up front, but a queued
 			// object does not expose status.progress.totalBytes until Kopia starts

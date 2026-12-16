@@ -100,6 +100,8 @@ func newRestorer(
 					return
 				}
 
+				observeVolumeActivity(ctx, string(pvrOld.Status.Phase), string(pvr.Status.Phase), pvrOld.Status.Progress.BytesDone, pvr.Status.Progress.BytesDone)
+
 				if pvr.Status.Phase == pvrOld.Status.Phase {
 					return
 				}

@@ -1,5 +1,5 @@
 import { formatLocalDateTime } from '../lib/date-time';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Eye, Loader2, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client';
 import { abortTask } from '../api/tasks';
@@ -80,6 +80,76 @@ function suggestBackupClassName(source: string, namesInUse: Set<string>) {
   return '';
 }
 
+function StorageSetupTable({ label, columns, children }: {
+  label: string;
+  columns: readonly (readonly [string, number])[];
+  children: ReactNode;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const [widths, setWidths] = useState<Record<number, number>>({});
+  const [available, setAvailable] = useState(0);
+  useEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    const update = () => setAvailable(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const minimum = columns.reduce((sum, [, width]) => sum + width, 0);
+  const spare = Math.max(0, available - minimum);
+  const baseWidth = (index: number) => columns[index][1] + (index === columns.length - 1 ? 0 : spare * columns[index][1] / (minimum - columns[columns.length - 1][1]));
+  const widthAt = (index: number) => widths[index] ?? baseWidth(index);
+  const resize = (index: number, width: number) => setWidths(previous => ({
+    ...previous, [index]: Math.max(64, Math.min(640, width)),
+  }));
+  const tableWidth = Math.max(available, columns.reduce((sum, _, index) => sum + widthAt(index), 0));
+  return <div ref={scroll} className="hbdr-snapshot-storage-table-scroll">
+    <table aria-label={label} className="hbdr-snapshot-storage-table hbdr-prepare-resizable-table" style={{ width: tableWidth }}>
+      <colgroup>{columns.map(([name], index) => <col key={name} style={{ width: widthAt(index) }} />)}</colgroup>
+      <thead><tr>{columns.map(([name], index) => <th key={name} scope="col">
+        <span className="hbdr-prepare-cell-text" title={name}>{name}</span>
+        {index !== columns.length - 1 && <span className="hbdr-prepare-column-resize" role="separator"
+          tabIndex={0} aria-label={`Resize ${name} column`} aria-orientation="vertical"
+          aria-valuemin={64} aria-valuemax={640} aria-valuenow={Math.round(widthAt(index))}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            const start = event.clientX;
+            const width = event.currentTarget.parentElement?.getBoundingClientRect().width ?? widthAt(index);
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            event.currentTarget.dataset.origin = String(start);
+            event.currentTarget.dataset.width = String(width);
+          }}
+          onPointerMove={event => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              resize(index, Number(event.currentTarget.dataset.width) + event.clientX - Number(event.currentTarget.dataset.origin));
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            resize(index, widthAt(index) + (event.key === 'ArrowRight' ? 16 : -16));
+          }}
+          onDoubleClick={() => setWidths(previous => {
+            const next = { ...previous };
+            delete next[index];
+            return next;
+          })} />}
+      </th>)}</tr></thead>
+      <tbody>{children}</tbody>
+    </table>
+  </div>;
+}
+
+const managedStorageColumns = [['StorageClass', 150], ['CSI driver', 100], ['Created from', 95], ['Created at', 125], ['Usage', 102], ['Actions', 100]] as const;
+const snapshotSetupColumns = [['Business StorageClass', 115], ['CSI driver', 95], ['Volumes', 59], ['Snapshot class', 129], ['Backup StorageClass', 141], ['Status', 101], ['Actions', 115]] as const;
+
+function StorageCellText({ children }: { children: string }) {
+  return <span className="hbdr-prepare-cell-text" tabIndex={0} title={children}>{children}</span>;
+}
+
 export function ScopedStorageValidation({ rows, storage, loading, inventoryError, conflict, recheck, onSaved, otherClasses = [], showConfiguration = false, managementOnly = false }: {
   rows: Row[];
   storage: ReturnType<typeof useSnapshotStorageTasks>;
@@ -103,12 +173,14 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
     if (configurationKey && dialog && !dialog.open) dialog.showModal();
     if (!configurationKey && dialog?.open) dialog.close();
   }, [configurationKey]);
-  const [inlineCheck, setInlineCheck] = useState<{ key: string; id: string; saveError?: string }>();
-  const savingCheck = useRef('');
-  const [managedSelection, setManagedSelection] = useState('');
+  const [inlineCheck, setInlineCheck] = useState<{ key: string; id: string; saved?: boolean; saveError?: string }>();
+  const [savingCheck, setSavingCheck] = useState(false);
+  const [submittingApply, setSubmittingApply] = useState('');
+  const saveInFlight = useRef(false);
   const [selectedRowKey, setSelectedRowKey] = useState('');
   const [confirmClear, setConfirmClear] = useState('');
   const [clearing, setClearing] = useState(false);
+  const [checkingReset, setCheckingReset] = useState(false);
   const [clearError, setClearError] = useState('');
   const [classDetail, setClassDetail] = useState<{ rowKey: string; name: string }>();
   const detailRow = rows.find(row => row.key === classDetail?.rowKey);
@@ -268,12 +340,12 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
   const hasPendingProof = (row: Row) => row.canSave && dismissedChecks[row.key] !== row.latest?.id;
   const selectClass = (row: Row) => {
     const choicesForRow = rowChoices(row);
-    const current = (hasPendingProof(row) ? row.result : row.savedResult)?.snapshotClass;
+    const current = (!showConfiguration && hasPendingProof(row) ? row.result : row.savedResult)?.snapshotClass;
     return choicesForRow.includes(choices[row.key]) ? choices[row.key] : current && choicesForRow.includes(current) ? current : choicesForRow.length === 1 ? choicesForRow[0] : '';
   };
   const temporarySelection = (row: Row) => {
     const draft = temporaryDrafts[row.key];
-    const prior = hasPendingProof(row) ? row.latest?.payload?.selection : undefined;
+    const prior = !showConfiguration && hasPendingProof(row) ? row.latest?.payload?.selection : undefined;
     return {
       temporaryParameters: draft ? (draft.enabled ? parseStorageParameters(draft.parameters) : undefined) : prior ? prior.temporaryParameters : row.savedParameters,
       existingTemporaryClass: draft ? draft.existing : prior ? prior.existingTemporaryClass : row.savedExisting,
@@ -300,7 +372,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
     }));
     setEditingSavedRows(previous => ({ ...previous, [row.key]: true }));
   };
-  const finishEditing = (key: string) => {
+  const finishEditing = useCallback((key: string) => {
     setEditingSavedRows(previous => ({ ...previous, [key]: false }));
     setChoices(previous => {
       const next = { ...previous };
@@ -312,7 +384,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
       delete next[key];
       return next;
     });
-  };
+  }, []);
   const dismissCheck = (row: Row) => {
     const taskId = row.latest?.id;
     if (taskId) setDismissedChecks(previous => ({ ...previous, [row.key]: taskId }));
@@ -330,46 +402,71 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
       selection: { namespace: volume.namespace, pvc: volume.name, snapshotClass: selectClass(row), temporaryParameters, existingTemporaryClass },
     }));
   };
-  const saveInlineCheck = useCallback(async (check: NonNullable<typeof inlineCheck>) => {
-    savingCheck.current = check.id;
-    try {
-      await apiPost(storage.path, { saveTaskId: check.id });
-    } catch (cause) {
-      setInlineCheck({ ...check, saveError: cause instanceof Error ? cause.message : 'Unable to save configuration.' });
-      return;
-    }
-    setInlineCheck(undefined);
-    void storage.mutate();
-    onSaved();
-  }, [onSaved, storage]);
   const checkedTask = storage.tasks?.find(task => task.id === inlineCheck?.id);
-  const checkPassed = checkedTask?.status === 'succeeded' && checkedTask.payload?.storageValidation?.results?.[0]?.status === 'passed';
+  const checkedRow = rows.find(row => row.key === inlineCheck?.key);
+  const checkPassed = !inlineCheck?.saved && !!checkedRow?.canSave && checkedRow.latest?.id === checkedTask?.id &&
+    checkedTask?.status === 'succeeded';
+  const saveInlineCheck = useCallback(async () => {
+    if (!inlineCheck || !checkPassed || saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSavingCheck(true);
+    try {
+      await apiPost(storage.path, { saveTaskId: inlineCheck.id });
+      setInlineCheck({ ...inlineCheck, saved: true, saveError: undefined });
+      await storage.retry();
+      finishEditing(inlineCheck.key);
+      onSaved();
+    } catch (cause) {
+      setInlineCheck({ ...inlineCheck, saveError: cause instanceof Error ? cause.message : 'Unable to save configuration.' });
+    } finally {
+      saveInFlight.current = false;
+      setSavingCheck(false);
+    }
+  }, [checkPassed, finishEditing, inlineCheck, onSaved, storage]);
   useEffect(() => {
-    if (inlineCheck && checkPassed && savingCheck.current !== inlineCheck.id) void saveInlineCheck(inlineCheck);
-  }, [checkPassed, inlineCheck, saveInlineCheck]);
+    if (checkPassed && !inlineCheck?.saveError) void saveInlineCheck();
+  }, [checkPassed, inlineCheck?.saveError, saveInlineCheck]);
   const runInlineCheck = (row: Row) => {
     const volume = row.volumes[0];
     const selection = { namespace: volume.namespace, pvc: volume.name, snapshotClass: selectClass(row), ...temporarySelection(row) };
+    setSubmittingApply(row.key);
     void storage.mutate(async () => {
       const { task } = await apiPost<{ task: SnapshotStorageTask }>(storage.path, { sourceOnly: true, storageClasses: [row.storageClass], selection });
       setInlineCheck({ key: row.key, id: task.id });
-    });
+    }).finally(() => setSubmittingApply(''));
   };
   const showTable = rows.length > 0 && (!ready || expanded || reconfiguring || checkingScope || showConfiguration);
   const actionRow = rows.find(row => row.key === selectedRowKey);
+  const clearRow = rows.find(row => !!confirmClear && row.savedTaskId === confirmClear);
+  const checkReset = async (row: Row) => {
+    if (!row.savedTaskId || checkingReset) return;
+    setConfirmClear('');
+    setClearError('');
+    setCheckingReset(true);
+    try {
+      const result = await apiGet<{ status: string }>(`${storage.path}?resetTaskId=${encodeURIComponent(row.savedTaskId)}`);
+      if (result.status !== 'can_reset') throw new Error('Unable to verify whether this configuration can be reset.');
+      setConfirmClear(row.savedTaskId);
+    } catch (cause) {
+      setClearError(cause instanceof Error ? cause.message : 'Unable to verify whether this configuration can be reset.');
+    } finally {
+      setCheckingReset(false);
+    }
+  };
   const clearConfiguration = async () => {
-    if (!actionRow?.savedTaskId || clearing || actionRow.savedTaskId !== confirmClear) return;
+    if (!clearRow?.savedTaskId || clearing) return;
     setClearing(true);
     setClearError('');
     try {
-      await apiPost(storage.path, { clearTaskId: actionRow.savedTaskId });
-      dismissCheck(actionRow);
-      finishEditing(actionRow.key);
+      await apiPost(storage.path, { clearTaskId: clearRow.savedTaskId });
+      dismissCheck(clearRow);
+      finishEditing(clearRow.key);
       setInlineCheck(undefined);
       setConfirmClear('');
       await storage.retry();
       onSaved();
     } catch (cause) {
+      setConfirmClear('');
       setClearError(cause instanceof Error ? cause.message : 'Unable to clear configuration.');
     } finally {
       setClearing(false);
@@ -452,7 +549,6 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
           </table></div> : <p>StorageClass parameters are unavailable. Refresh storage or upgrade the cluster Agent.</p>}
         </div>
         <footer className="hbdr-snapshot-editor-footer">
-
           <div className="hbdr-snapshot-storage-actions">
             <button className="hbdr-sv-refresh" type="button" disabled={!!deletion} onClick={() => {
               if (confirmDelete) setConfirmDelete(false);
@@ -549,10 +645,9 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
   const managedClasses = [...new Map(rows.flatMap(row => Object.entries(row.backupDetails)
     .filter(([, details]) => details.owned).map(([name, details]) => [name, { row, name, details }] as const))).values()];
   const activeInlineRow = rows.find(row => row.latest?.id === storage.active?.id && !!storage.active);
-  const selectedManagedClass = managedClasses.find(item => item.name === managedSelection);
-  const logRow = activeInlineRow || rows.find(row => row.key === inlineCheck?.key) || actionRow;
-  const logTask = logRow?.latest;
-  const logResult = logRow?.result;
+  const logRow = activeInlineRow || checkedRow;
+  const logTask = activeInlineRow ? storage.active : checkedTask;
+  const logResult = logTask?.payload?.storageValidation?.results?.[0];
   const logScroll = useRef<HTMLDivElement>(null);
   const logStages = logResult?.stages || logTask?.payload?.storageValidation?.stages;
   const logCurrent = logTask?.payload?.storageValidation?.currentStage;
@@ -560,14 +655,10 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
   const logTaskId = logTask?.id;
   const logProgress = logStages?.length;
   const logDismissed = !!logRow && !!logTask && dismissedChecks[logRow.key] === logTask.id;
-  const inlineBusy = !!inlineCheck && (!checkedTask || !storageValidationTerminal.has(checkedTask.status) || (checkPassed && !inlineCheck.saveError));
-  const inlineControlsDisabled = disabled || inlineBusy || clearing;
+  const inlineBusy = savingCheck || (!!inlineCheck && (!checkedTask || !storageValidationTerminal.has(checkedTask.status)));
+  const inlineControlsDisabled = disabled || inlineBusy || clearing || checkingReset || (checkPassed && !inlineCheck?.saveError);
   const isReferencedBySavedConfig = (name: string) => rows.some(row =>
     row.savedResult?.temporaryStorageClass === name || row.savedResult?.storageClass === name);
-  const deleteBlockReason = !selectedManagedClass ? '' :
-    isReferencedBySavedConfig(managedSelection)
-      ? 'This class is used by a saved backup configuration.'
-      : inlineControlsDisabled ? 'Wait for the current storage operation to finish.' : '';
   useEffect(() => {
     const log = logScroll.current;
     if (log) log.scrollTop = log.scrollHeight;
@@ -624,86 +715,70 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
       <section className="hbdr-prepare-storage-step">
         <div className="hbdr-prepare-storage-step-heading">
           <span aria-hidden="true">1</span>
-          <div><h3>Create a HyperCDR backup StorageClass</h3><p>Only HyperCDR-created classes are shown. You can also use the business StorageClass.</p></div>
-        </div>
-        <div className="hbdr-prepare-storage-toolbar">
+          <h3>Create a HyperCDR backup StorageClass</h3>
           <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled || !rows.some(row => row.supportsExisting)} onClick={() => {
             const row = actionRow?.supportsExisting ? actionRow : rows.find(item => item.supportsExisting);
             if (!row) return;
             openManagement(row);
             openClassEditor(row, parseStorageParameters(row.parameters) || {}, row.storageClass);
           }}><Plus size={14} aria-hidden="true" />New</button>
-          <span className="hbdr-prepare-delete-trigger" title={deleteBlockReason || undefined}
-            tabIndex={deleteBlockReason ? 0 : undefined} aria-label={deleteBlockReason ? `Delete unavailable. ${deleteBlockReason}` : undefined}>
-          <button className="hbdr-sv-refresh" type="button" disabled={!selectedManagedClass || !!deleteBlockReason}
-            onClick={() => {
-              if (!selectedManagedClass) return;
-              openManagement(selectedManagedClass.row);
-              setDeleteError('');
-              setClassDetail({ rowKey: selectedManagedClass.row.key, name: selectedManagedClass.name });
-              setConfirmDelete(true);
-            }}>Delete</button>
-          </span>
         </div>
-        <div className="hbdr-snapshot-storage-table-scroll"><table className="hbdr-snapshot-storage-table">
-          <thead><tr><th scope="col"><span className="sr-only">Select</span></th>{['StorageClass', 'CSI driver', 'Created from', 'Created at', 'Usage', 'Details'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-          <tbody>{managedClasses.length ? managedClasses.map(({ row, name, details }) => <tr key={name} className={managedSelection === name ? 'is-selected' : undefined}>
-            <td className="hbdr-snapshot-row-select"><input type="checkbox" aria-label={`Select backup class ${name}`} checked={managedSelection === name} onChange={event => setManagedSelection(event.target.checked ? name : '')} /></td>
-            <th scope="row">{name} (HyperCDR created)</th><td>{row.driver}</td><td>{row.storageClass}</td><td>{details.createdAt ? formatLocalDateTime(details.createdAt) : '—'}</td>
-            <td>{isReferencedBySavedConfig(name) ? 'Used by backup configuration' : 'No known reference'}</td>
-            <td><button className="hbdr-sv-refresh hbdr-snapshot-refresh-icon" type="button" aria-label={`View StorageClass details for ${name}`} onClick={() => {
+        <p className="hbdr-prepare-step-description">Only HyperCDR-created classes are shown. You can also use the business StorageClass.</p>
+        <StorageSetupTable label="HyperCDR backup StorageClasses" columns={managedStorageColumns}>
+          {managedClasses.length ? managedClasses.map(({ row, name, details }) => {
+            const blockReason = isReferencedBySavedConfig(name) ? 'This class is used by a saved backup configuration.'
+              : inlineControlsDisabled ? 'Wait for the current storage operation to finish.' : '';
+            return <tr key={name}>
+            <th scope="row"><StorageCellText>{`${name} (HyperCDR created)`}</StorageCellText></th>
+            <td><StorageCellText>{row.driver}</StorageCellText></td><td><StorageCellText>{row.storageClass}</StorageCellText></td>
+            <td><StorageCellText>{details.createdAt ? formatLocalDateTime(details.createdAt) : '—'}</StorageCellText></td>
+            <td><StorageCellText>{isReferencedBySavedConfig(name) ? 'In use' : 'No reference'}</StorageCellText></td>
+            <td><div className="hbdr-prepare-row-actions"><button className="hbdr-prepare-text-action" type="button" aria-label={`View StorageClass details for ${name}`} onClick={() => {
               openManagement(row);
               setConfirmDelete(false);
               setDeleteError('');
               setClassDetail({ rowKey: row.key, name });
-            }}><Eye size={14} aria-hidden="true" /></button></td>
-          </tr>) : <tr><td colSpan={7}>No HyperCDR backup StorageClasses.</td></tr>}</tbody>
-        </table></div>
+            }}>View</button>
+              <span className="hbdr-prepare-delete-trigger" title={blockReason || 'Delete StorageClass'}
+                tabIndex={blockReason ? 0 : undefined} aria-label={blockReason || undefined}>
+                <button className="hbdr-prepare-text-action" type="button" aria-label={`Delete StorageClass ${name}`}
+                  disabled={!!blockReason} onClick={() => {
+                    openManagement(row);
+                    setDeleteError('');
+                    setClassDetail({ rowKey: row.key, name });
+                    setConfirmDelete(true);
+                  }}>Delete</button>
+              </span></div></td>
+          </tr>}) : <tr><td colSpan={6}>No HyperCDR backup StorageClasses.</td></tr>}
+        </StorageSetupTable>
       </section>
       <section className="hbdr-prepare-storage-step">
         <div className="hbdr-prepare-storage-step-heading">
           <span aria-hidden="true">2</span><h3>Configure and check CSI snapshot sync</h3>
         </div>
         <p className="hbdr-prepare-storage-sharing">Within a cluster, applications with the same business StorageClass and CSI driver share the latest saved snapshot settings.</p>
-        <div className="hbdr-prepare-storage-toolbar">
-          {activeInlineRow ? <button className="hbdr-sv-refresh" type="button" disabled={storage.busy || storage.active?.status === 'canceling'} onClick={() => {
-            if (storage.active) void storage.mutate(() => abortTask(storage.active!.id));
-          }}>Cancel check</button> : inlineCheck?.saveError ? <button className="hbdr-sv-refresh" type="button" disabled={disabled} onClick={() => void saveInlineCheck(inlineCheck)}>Retry save</button>
-            : <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled || !actionRow || !selectClass(actionRow)} onClick={() => { if (actionRow) runInlineCheck(actionRow); }}>Check and save</button>}
-          <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled || !actionRow?.savedTaskId}
-            onClick={() => { setClearError(''); setConfirmClear(actionRow?.savedTaskId || ''); }}>Clear configuration</button>
-        </div>
-        {confirmClear && confirmClear === actionRow?.savedTaskId && <div className="hbdr-prepare-clear-confirm" role="group" aria-label="Confirm clear configuration">
-          <p>Clear the saved CSI snapshot settings for <strong>{actionRow.storageClass}</strong> ({actionRow.driver})? The backup StorageClass will be kept.</p>
-          {clearError && <p className="hbdr-prepare-storage-error" role="alert">{clearError}</p>}
-          <div className="hbdr-prepare-storage-toolbar">
-            <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled} onClick={() => void clearConfiguration()}>{clearing ? 'Clearing…' : 'Confirm clear'}</button>
-            <button className="hbdr-sv-refresh" type="button" disabled={clearing} onClick={() => setConfirmClear('')}>Cancel</button>
-          </div>
-        </div>}
-        <div className="hbdr-snapshot-storage-table-scroll"><table className="hbdr-snapshot-storage-table">
-          <thead><tr><th scope="col"><span className="sr-only">Select</span></th>{['Business StorageClass', 'CSI driver', 'Volumes', 'Snapshot class', 'Backup StorageClass', 'Status'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{rows.map(row => {
+        <StorageSetupTable label="CSI snapshot configuration" columns={snapshotSetupColumns}>
+          {rows.map(row => {
             const selection = temporarySelection(row);
             const backupName = selection.existingTemporaryClass || '';
             const selected = selectClass(row);
-            const saving = inlineCheck?.key === row.key && inlineBusy;
+            const checking = activeInlineRow?.key === row.key;
+            const applying = submittingApply === row.key || checking || (inlineCheck?.key === row.key &&
+              (inlineBusy || (checkPassed && !inlineCheck.saveError)));
             const draftChanged = !!row.savedResult && (selected !== row.savedResult.snapshotClass || backupName !== (row.savedExisting || '') || (!!row.savedParameters && !selection.temporaryParameters));
-            const checkResult = row.latest?.payload?.storageValidation?.results?.[0];
-            const checkFailed = row.latest?.status === 'failed' || checkResult?.status === 'failed';
-            const error = inlineCheck?.key === row.key && inlineCheck.saveError ||
-              row.latest?.errorMessage || checkResult?.error || checkResult?.cleanupError ||
-              (checkFailed ? checkResult?.stages?.find(stage => stage.error)?.error || 'Snapshot check failed.' : '');
-            return <tr key={row.key} className={selectedRowKey === row.key ? 'is-selected' : undefined}>
-              <td className="hbdr-snapshot-row-select"><input type="checkbox" aria-label={`Select ${row.storageClass}, ${row.driver || 'driver unavailable'}`} checked={selectedRowKey === row.key} disabled={inlineBusy} onChange={event => { setConfirmClear(''); setSelectedRowKey(event.target.checked ? row.key : ''); }} /></td>
-              <th scope="row">{row.storageClass || 'Unknown'}</th><td>{row.driver || 'Unavailable'}</td>
+            return <tr key={row.key}>
+              <th scope="row"><StorageCellText>{row.storageClass || 'Unknown'}</StorageCellText></th><td><StorageCellText>{row.driver || 'Unavailable'}</StorageCellText></td>
               <td title={row.volumes.map(volume => `${volume.namespace}/${volume.name}`).join(', ')}>{row.volumes.length} PVC{row.volumes.length === 1 ? '' : 's'}</td>
-              <td><select aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled || !rowChoices(row).length} onChange={event => {
+              <td><select title={selected || undefined} aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled || !rowChoices(row).length} onChange={event => {
+                setClearError('');
+                setConfirmClear('');
                 dismissCheck(row);
                 setInlineCheck(undefined);
                 setChoices(previous => ({ ...previous, [row.key]: event.target.value }));
               }}><option value="" disabled>{rowChoices(row).length ? 'Select a snapshot class' : 'Unavailable'}</option>{rowChoices(row).map(name => <option key={name}>{name}</option>)}</select></td>
-              <td><select aria-label={`Backup StorageClass for ${row.storageClass}`} value={selection.temporaryParameters ? '__saved_parameters__' : backupName} disabled={inlineControlsDisabled || !row.supportsExisting} onChange={event => {
+              <td><select title={selection.temporaryParameters ? row.savedResult?.temporaryStorageClass || 'Dedicated class' : backupName || `${row.storageClass} (business class)`} aria-label={`Backup StorageClass for ${row.storageClass}`} value={selection.temporaryParameters ? '__saved_parameters__' : backupName} disabled={inlineControlsDisabled || !row.supportsExisting} onChange={event => {
+                setClearError('');
+                setConfirmClear('');
                 dismissCheck(row);
                 setInlineCheck(undefined);
                 setTemporaryDrafts(previous => ({ ...previous, [row.key]: { enabled: false, parameters: '', existing: event.target.value || undefined } }));
@@ -712,26 +787,61 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
                 {backupName && !Object.hasOwn(row.existing, backupName) && <option value={backupName}>{backupName}</option>}
                 {Object.keys(row.existing).sort().map(name => <option key={name} value={name}>{name}{row.backupDetails[name]?.owned ? ' (HyperCDR created)' : ''}</option>)}
               </select></td>
-              <td><span className="hbdr-snapshot-row-status">{saving || activeInlineRow?.key === row.key ? <><Loader2 size={13} className="animate-spin" aria-hidden="true" />{checkPassed ? 'Saving…' : 'Checking…'}</> : draftChanged ? 'Unsaved changes' : row.ready ? 'Configured' : row.changed ? 'Needs recheck' : 'Not configured'}</span>
-                {draftChanged && <small className="hbdr-prepare-storage-active-class">In use: {row.savedResult?.temporaryStorageClass || row.storageClass}</small>}
-                {error && dismissedChecks[row.key] !== row.latest?.id && <p className="hbdr-prepare-storage-error" role="alert">{error}</p>}
-              </td>
+              <td><span className="hbdr-prepare-config-status" aria-live="polite"
+                data-state={applying ? 'applying' : draftChanged || row.changed ? 'pending' : row.ready ? 'ready' : 'empty'}
+                title={draftChanged ? 'The saved configuration remains in use until the changes are applied.' : undefined}>
+                {applying ? 'Applying…' : draftChanged ? 'Unsaved changes' : row.ready ? 'Configured' : row.changed ? 'Needs recheck' : 'Not configured'}
+              </span></td>
+              <td><div className="hbdr-prepare-row-actions">
+                {checking ? <button className="hbdr-prepare-text-action" type="button" disabled={storage.busy || storage.active?.status === 'canceling'}
+                  onClick={() => { if (storage.active) void storage.mutate(() => abortTask(storage.active!.id)); }}>
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />{storage.active?.status === 'canceling' ? 'Canceling…' : 'Cancel apply'}
+                </button> : <button className="hbdr-prepare-text-action" type="button" disabled={inlineControlsDisabled || !selected || (row.ready && !draftChanged)}
+                  aria-label={`Apply ${row.storageClass}, ${row.driver}`} onClick={() => { setConfirmClear(''); setClearError(''); runInlineCheck(row); }}>Apply</button>}
+                {row.savedTaskId && !checking && <button className="hbdr-prepare-text-action" type="button" disabled={inlineControlsDisabled}
+                  aria-label={`Reset configuration for ${row.storageClass}`} title="Clear saved configuration"
+                  onClick={() => void checkReset(row)}>Reset</button>}
+              </div></td>
             </tr>;
-          })}</tbody>
-        </table></div>
-        <p className="hbdr-prepare-storage-hint">Need a different backup StorageClass? Create one in step 1, then select it here.</p>
+          })}
+        </StorageSetupTable>
+        {checkingReset && <p role="status">Checking plan usage…</p>}
+        {clearing && <p role="status">Resetting configuration…</p>}
+        {clearError && <div className="hbdr-prepare-clear-confirm">
+          <p className="hbdr-prepare-reset-error" role="alert">{clearError}</p>
+        </div>}
+        {clearRow && !clearing && <div className="hbdr-prepare-clear-confirm" role="group" aria-label="Confirm clear configuration">
+          <p>Reset the shared CSI settings for <strong>{clearRow.storageClass}</strong>? The backup StorageClass will be kept.</p>
+          <div className="hbdr-prepare-storage-toolbar">
+            <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled} onClick={() => void clearConfiguration()}>Confirm reset</button>
+            <button className="hbdr-sv-refresh" type="button" disabled={clearing} onClick={() => setConfirmClear('')}>Cancel</button>
+          </div>
+        </div>}
         <section className="hbdr-prepare-check-log" aria-label="Snapshot check log">
-          <h4>Snapshot check log</h4>
+          <h4>Snapshot check log{logRow && <span> · {logRow.storageClass} ({logRow.driver})</span>}</h4>
           <div ref={logScroll} tabIndex={0} className="hbdr-prepare-check-log-scroll">
             {logTask && !logDismissed ? <>
               <StorageValidationSteps showStartTime stages={logStages || []}
                 currentStage={activeInlineRow ? logTask.payload?.storageValidation?.currentStage || 'prerequisites' : undefined} />
               {logTask.status === 'canceled' || logTask.status === 'cancelled' ? <p>Check canceled.</p> : null}
               {logTask.errorMessage && <p role="alert">{logTask.errorMessage}</p>}
+              {logTask.status === 'failed' && !logTask.errorMessage && !logResult?.error && !logResult?.cleanupError &&
+                <p role="alert">{logStages?.find(stage => stage.error)?.error || 'Snapshot check failed.'}</p>}
+              {logTask.status === 'succeeded' && logResult?.status === 'passed' && !inlineCheck?.saved && !logTask.payload?.snapshotStorageSavedAt && !checkPassed &&
+                <p role="alert">Storage changed during the check. Apply the settings again to rerun the check.</p>}
               {logResult?.error && logResult.error !== logTask.errorMessage && <p role="alert">{logResult.error}</p>}
               {logResult?.cleanupError && <p role="alert">{logResult.cleanupError}</p>}
-            </> : <p>{logRow ? 'No check run for this selection.' : 'Select a row to see check activity.'}</p>}
+            </> : <p>{logRow ? 'No check run for this selection.' : 'Select Apply on a row to see its activity.'}</p>}
           </div>
+          {checkedTask?.payload?.snapshotStorageSavedAt && <p role="status">Configuration applied.</p>}
+          {savingCheck && <p role="status">Check passed. Saving configuration…</p>}
+          {inlineCheck?.saveError && <div className="hbdr-prepare-check-confirm">
+            <div><strong>Check passed, but saving failed</strong>
+              <p className="hbdr-prepare-storage-error" role="alert">{inlineCheck.saveError}</p>
+            </div>
+            {checkPassed && <button className="hbdr-sv-refresh" type="button" disabled={savingCheck || disabled}
+              onClick={() => void saveInlineCheck()}>Retry save</button>}
+          </div>}
         </section>
       </section>
     </div>}
@@ -793,7 +903,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
               {row.savedResult && detailClass !== savedBackupClass && <p className="hbdr-snapshot-config-current">Currently used for backups: <strong>{savedBackupClass}</strong></p>}
             </div>
             <div className="hbdr-snapshot-config-check">
-              <h4>Snapshot check log</h4>
+              <h4>Snapshot check log{logRow && <span> · {logRow.storageClass} ({logRow.driver})</span>}</h4>
             <p role="status" className="hbdr-snapshot-row-status">{running ? <><Loader2 size={13} className="animate-spin" aria-hidden="true" />{(currentStage && storageValidationStageLabels[currentStage]) || 'Checking…'}</>
               : canSave ? 'Passed · Save required' : failed ? 'Check failed' : canceled ? 'Check canceled' : 'Needs check'}</p>
             <div className="hbdr-sv-detail hbdr-snapshot-config-result">

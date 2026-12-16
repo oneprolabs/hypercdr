@@ -3,6 +3,7 @@ export type ClusterStatus = 'healthy' | 'warning' | 'syncing';
 type ApplicationStage = 'select' | 'config' | 'run';
 
 export interface AppItem {
+  drInternalNamespace?: boolean;
   apiId?: string;
   clusterId?: string;
   name: string;

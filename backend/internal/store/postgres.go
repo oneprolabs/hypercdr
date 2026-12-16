@@ -743,6 +743,9 @@ func (s *PostgresStore) AuthenticateAgentCredential(input AgentCredentialInput) 
 	return s.getCluster(input.ClusterID)
 }
 
+// Keep the cluster summary and application inventory on the same visibility rule.
+const drInternalNamespaceSQL = `(a.namespace = 'hypercdr-agent' or (a.namespace = 'openshift-adp' and c.cluster_type = 'openshift'))`
+
 func (s *PostgresStore) ListClusters() ([]Cluster, error) {
 	rows, err := s.db.Query(`
 		select id, tenant_id, name, coalesce(kube_version, ''), status, connection_status,
@@ -750,8 +753,9 @@ func (s *PostgresStore) ListClusters() ([]Cluster, error) {
 		       coalesce(agent_version, ''), coalesce(velero_version, ''), coalesce(velero_status, ''),
 		       coalesce(metadata->>'inventoryHash', ''), role, is_default,
 		       coalesce(registered_at, created_at), coalesce(last_seen_at, created_at), metadata,
-		       cluster_type, coalesce(cloud_provider,''), coalesce(cloud_region,''), coalesce(cloud_cluster_id,'')
-		from clusters
+		       cluster_type, coalesce(cloud_provider,''), coalesce(cloud_region,''), coalesce(cloud_cluster_id,''),
+		       (select count(*) from applications a where a.cluster_id = c.id and not ` + drInternalNamespaceSQL + `)
+		from clusters c
 		order by created_at desc
 	`)
 	if err != nil {
@@ -768,7 +772,7 @@ func (s *PostgresStore) ListClusters() ([]Cluster, error) {
 			&cluster.ConnectionStatus, &cluster.NodeCount, &cluster.NamespaceCount, &cluster.ApplicationCount,
 			&cluster.ActiveTasks, &cluster.AgentVersion, &cluster.VeleroVersion, &cluster.VeleroStatus,
 			&cluster.InventoryHash, &cluster.Role, &cluster.IsDefault, &cluster.RegisteredAt, &cluster.LastSeenAt, &metadataRaw,
-			&cluster.ClusterType, &cluster.CloudProvider, &cluster.CloudRegion, &cluster.CloudClusterID,
+			&cluster.ClusterType, &cluster.CloudProvider, &cluster.CloudRegion, &cluster.CloudClusterID, &cluster.VisibleNamespaceCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,7 +1094,7 @@ func (s *PostgresStore) ListApplicationsFiltered(filter ApplicationFilter) ([]Ap
 		labelsExpr, resourceExpr = "'{}'::jsonb", "'{}'::jsonb"
 	}
 	query := `
-		select a.id, a.cluster_id, a.namespace, a.name, a.status, ` + labelsExpr + `,
+		select a.id, a.cluster_id, a.namespace, a.name, a.status, ` + drInternalNamespaceSQL + `, ` + labelsExpr + `,
 		       workload_count, service_count, ingress_count, configmap_count, secret_count,
 		       pvc_count, pv_capacity_bytes, ` + resourceExpr + `, coalesce(a.last_collected_at, a.created_at), protection_status,
 		       coalesce((select jsonb_agg(at.tag_id::text) from application_tags at where at.application_id=a.id),'[]'::jsonb)
@@ -1132,7 +1136,7 @@ func (s *PostgresStore) ListApplicationsFiltered(filter ApplicationFilter) ([]Ap
 		var resourceSummaryRaw []byte
 		var tagsRaw []byte
 		if err := rows.Scan(
-			&app.ID, &app.ClusterID, &app.Namespace, &app.Name, &app.Status, &labelsRaw,
+			&app.ID, &app.ClusterID, &app.Namespace, &app.Name, &app.Status, &app.DRInternalNamespace, &labelsRaw,
 			&app.WorkloadCount, &app.ServiceCount, &app.IngressCount, &app.ConfigMapCount, &app.SecretCount,
 			&app.PVCCount, &app.PVCapacityBytes, &resourceSummaryRaw, &app.LastCollectedAt, &app.ProtectionStatus, &tagsRaw,
 		); err != nil {

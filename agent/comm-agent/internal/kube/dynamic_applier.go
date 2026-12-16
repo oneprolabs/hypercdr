@@ -13,10 +13,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
 type DynamicManifestApplier struct {
 	client          dynamic.Interface
+	coreClient      corev1client.CoreV1Interface
 	storageRequests sync.Map
 }
 
@@ -33,11 +35,17 @@ func NewDynamicManifestApplier(kubeconfigPath string) (*DynamicManifestApplier, 
 	if err != nil {
 		return nil, err
 	}
+	// A stuck API exchange is independently bounded even for tasks without a total deadline.
+	cfg.Timeout = 30 * time.Second
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &DynamicManifestApplier{client: client}, nil
+	coreClient, err := corev1client.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &DynamicManifestApplier{client: client, coreClient: coreClient}, nil
 }
 
 func (a *DynamicManifestApplier) ApplyManifest(ctx context.Context, manifest Manifest) (AppliedObject, error) {
@@ -169,25 +177,8 @@ func (a *DynamicManifestApplier) replaceNamespaceAndWait(ctx context.Context, na
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to delete target namespace %q: %w", namespace, err)
 	}
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	timeout := time.NewTimer(5 * time.Minute)
-	defer timeout.Stop()
-	for {
-		_, err := resource.Get(ctx, namespace, v1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timeout.C:
-			return fmt.Errorf("timed out waiting for namespace %q to be deleted", namespace)
-		case <-ticker.C:
-		}
+	if err := a.waitRecoveryNamespaceGone(ctx, namespace, oldUID); err != nil {
+		return err
 	}
 
 	namespaceObject := &unstructured.Unstructured{Object: map[string]any{
@@ -211,6 +202,10 @@ func (a *DynamicManifestApplier) replaceNamespaceAndWait(ctx context.Context, na
 	// Require two consecutive healthy observations. This prevents a restore from
 	// being submitted against a namespace that is still terminating or has only
 	// just become visible through the API server.
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	timeout := time.NewTimer(2 * time.Minute)
+	defer timeout.Stop()
 	stableObservations := 0
 	for {
 		current, getErr := resource.Get(ctx, namespace, v1.GetOptions{})
@@ -369,41 +364,55 @@ func (a *DynamicManifestApplier) WaitForVeleroBackupDeleted(ctx context.Context,
 	if timeoutDuration <= 0 {
 		timeoutDuration = 10 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeoutDuration)
-	defer cancel()
 	resource := a.client.Resource(schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}).Namespace(namespace)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	timeout := time.NewTimer(timeoutDuration)
 	defer timeout.Stop()
+	lastFinalizerCount := -1
+	var lastRequestPhase string
 	for {
-		backup, err := resource.Get(ctx, name, v1.GetOptions{})
+		readCtx, cancelRead := context.WithTimeout(ctx, 20*time.Second)
+		backup, err := resource.Get(readCtx, name, v1.GetOptions{})
+		cancelRead()
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		requests, err := a.client.Resource(schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "deletebackuprequests"}).Namespace(namespace).List(ctx, v1.ListOptions{})
+		readCtx, cancelRead = context.WithTimeout(ctx, 20*time.Second)
+		requests, err := a.client.Resource(schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "deletebackuprequests"}).Namespace(namespace).List(readCtx, v1.ListOptions{})
+		cancelRead()
 		if err != nil {
 			return err
 		}
+		progressed := lastFinalizerCount < 0 || len(backup.GetFinalizers()) < lastFinalizerCount
+		lastFinalizerCount = len(backup.GetFinalizers())
 		for _, request := range requests.Items {
 			backupName, _, _ := unstructured.NestedString(request.Object, "spec", "backupName")
 			backupUID, _, _ := unstructured.NestedString(request.Object, "spec", "backupUID")
 			if backupName != name || (backupUID != "" && backupUID != string(backup.GetUID())) {
 				continue
 			}
+			phase, _, _ := unstructured.NestedString(request.Object, "status", "phase")
+			if phase == "InProgress" && lastRequestPhase == "" {
+				progressed = true
+				lastRequestPhase = phase
+			}
 			errors, _, _ := unstructured.NestedStringSlice(request.Object, "status", "errors")
 			if len(errors) > 0 {
 				return fmt.Errorf("Velero cannot delete backup %q: %s", name, strings.Join(errors, "; "))
 			}
 		}
+		if progressed {
+			timeout.Reset(timeoutDuration)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timeout.C:
-			return fmt.Errorf("timed out waiting for Velero backup %q in namespace %q to be deleted", name, namespace)
+			return fmt.Errorf("no observable deletion progress for Velero backup %q in namespace %q", name, namespace)
 		case <-ticker.C:
 		}
 	}
@@ -507,60 +516,67 @@ func (a *DynamicManifestApplier) waitForRestoreStateCleanup(ctx context.Context,
 	dataDownloadResource := a.client.Resource(schema.GroupVersionResource{Group: "velero.io", Version: "v2alpha1", Resource: "datadownloads"}).Namespace(agentNamespace)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	timeout := time.NewTimer(2 * time.Minute)
+	const cleanupInactivity = 2 * time.Minute
+	timeout := time.NewTimer(cleanupInactivity)
 	defer timeout.Stop()
+	previous := -1
 	for {
-		pending, err := restoreCleanupPending(ctx, restoreResource, pvrResource, dataDownloadResource, restoreNames)
+		readCtx, cancelRead := context.WithTimeout(ctx, 30*time.Second)
+		pending, err := restoreCleanupCount(readCtx, restoreResource, pvrResource, dataDownloadResource, restoreNames)
+		cancelRead()
 		if err != nil {
 			return err
 		}
-		if !pending {
+		if pending == 0 {
 			return nil
+		}
+		if previous < 0 || pending < previous {
+			previous = pending
+			timeout.Reset(cleanupInactivity)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timeout.C:
-			return fmt.Errorf("timed out waiting for stale restore state to be deleted")
+			return fmt.Errorf("no progress clearing stale restore state; %d resources remain", pending)
 		case <-ticker.C:
 		}
 	}
 }
 
-func restoreCleanupPending(ctx context.Context, restoreResource dynamic.ResourceInterface, pvrResource dynamic.ResourceInterface, dataDownloadResource dynamic.ResourceInterface, restoreNames map[string]struct{}) (bool, error) {
+func restoreCleanupCount(ctx context.Context, restoreResource dynamic.ResourceInterface, pvrResource dynamic.ResourceInterface, dataDownloadResource dynamic.ResourceInterface, restoreNames map[string]struct{}) (int, error) {
+	pending := 0
 	for name := range restoreNames {
 		_, err := restoreResource.Get(ctx, name, v1.GetOptions{})
 		if err == nil {
-			return true, nil
-		}
-		if err != nil && !apierrors.IsNotFound(err) {
-			return false, err
+			pending++
+		} else if !apierrors.IsNotFound(err) {
+			return 0, err
 		}
 	}
 	pvrList, err := pvrResource.List(ctx, v1.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
+	if err != nil && !apierrors.IsNotFound(err) {
+		return 0, err
 	}
-	if err != nil {
-		return false, err
-	}
-	for _, item := range pvrList.Items {
-		if matchesPodVolumeRestoreCleanupTarget(item, restoreNames) {
-			return true, nil
+	if err == nil {
+		for _, item := range pvrList.Items {
+			if matchesPodVolumeRestoreCleanupTarget(item, restoreNames) {
+				pending++
+			}
 		}
 	}
 	dataDownloadList, err := dataDownloadResource.List(ctx, v1.ListOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
-		return false, err
+		return 0, err
 	}
 	if err == nil {
 		for _, item := range dataDownloadList.Items {
 			if matchesPodVolumeRestoreCleanupTarget(item, restoreNames) {
-				return true, nil
+				pending++
 			}
 		}
 	}
-	return false, nil
+	return pending, nil
 }
 
 func matchesRestoreCleanupTarget(item unstructured.Unstructured, sourceNamespace string, targetNamespace string) bool {

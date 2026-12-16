@@ -256,7 +256,7 @@ func (kr *kubernetesRestorer) RestoreWithResolvers(
 	}
 
 	var podVolumeCancelFunc go_context.CancelFunc
-	kr.podVolumeContext, podVolumeCancelFunc = go_context.WithTimeout(go_context.Background(), podVolumeTimeout)
+	kr.podVolumeContext, podVolumeCancelFunc = podvolume.WithInactivityTimeout(go_context.Background(), podVolumeTimeout)
 	defer podVolumeCancelFunc()
 
 	var podVolumeRestorer podvolume.Restorer

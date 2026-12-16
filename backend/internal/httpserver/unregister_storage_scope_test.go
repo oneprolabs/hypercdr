@@ -12,7 +12,7 @@ import (
 	"hypercdr-platform/platform/backend/internal/store"
 )
 
-func TestUnregisterStorageScopeExcludesHistoricalBindingsAndPoints(t *testing.T) {
+func TestUnregisterStorageScopeIncludesOwnedHistoricalBinding(t *testing.T) {
 	repo := newTestStore(t)
 	cluster := testTenantCluster(t, repo, store.DefaultTenantID, "current-storage-only")
 	current, err := repo.CreateStorageRepository(store.StorageRepositoryInput{TenantID: cluster.TenantID, Name: "current", Type: "S3"})
@@ -43,7 +43,7 @@ func TestUnregisterStorageScopeExcludesHistoricalBindingsAndPoints(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(audit.StorageRepositoryIDs) != 1 || audit.StorageRepositoryIDs[0] != current.ID || audit.RestorePointCount != 1 {
+	if len(audit.StorageRepositoryIDs) != 2 || audit.RestorePointCount != 1 {
 		t.Fatalf("unexpected scope: %#v", audit)
 	}
 	previous := cleanObjectStoragePrefix
@@ -51,18 +51,21 @@ func TestUnregisterStorageScopeExcludesHistoricalBindingsAndPoints(t *testing.T)
 	calls := 0
 	cleanObjectStoragePrefix = func(_ context.Context, repository store.StorageRepository, prefix string) (objectStorageCleanupResult, error) {
 		calls++
-		if repository.ID != current.ID || prefix != storageDomainPrefix(cluster.TenantID, cluster.ID)+"/" {
+		if repository.ID != current.ID && repository.ID != old.ID || prefix != storageDomainPrefix(cluster.TenantID, cluster.ID)+"/" {
 			t.Fatalf("unsafe cleanup: %s %s", repository.ID, prefix)
 		}
-		return objectStorageCleanupResult{}, errors.New("stop before uninstall")
+		if calls == 2 {
+			return objectStorageCleanupResult{}, errors.New("stop before uninstall")
+		}
+		return objectStorageCleanupResult{}, nil
 	}
 	task, err := repo.CreateTask(store.TaskInput{ClusterID: cluster.ID, Type: "unregister", Status: "queued"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	router.cleanupAndDispatchUnregister(task, []string{old.ID, current.ID}, false)
-	if calls != 1 {
-		t.Fatalf("expected only current repository access, got %d", calls)
+	if calls != 2 {
+		t.Fatalf("expected current and owned historical repository access, got %d", calls)
 	}
 }
 

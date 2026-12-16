@@ -109,6 +109,8 @@ log_info() { printf '%s\n' "$*"; }
 log_warn() { printf '%s\n' "$*"; }
 log_error() { printf '%s\n' "$*" >&2; }
 log_ok() { printf '%s\n' "$*"; }
+unset SECONDS
+SECONDS=0
 sleep() { SECONDS=$((SECONDS + $1)); }
 PREFLIGHT_NAMESPACE=isolated
 IMAGE_PULL_SECRETS_BLOCK=''
@@ -120,13 +122,13 @@ kubectl() {
   case "$3" in
     get)
       case "$MODE" in
-        success) echo 'node-a|Running|||' ;;
+        success) echo 'pod-uid|node-a|Running|||' ;;
         recover)
-          if [[ "$5" == *-3 ]]; then echo 'node-a|Succeeded|||'
-          else echo 'node-a|Pending|ErrImagePull||lookup registry.example: timeout'; fi ;;
-        failure) echo 'node-a|Pending|ImagePullBackOff||lookup registry.example: timeout' ;;
-        timeout) echo 'node-a|Pending|||' ;;
-        invalid) echo 'node-a|Pending|InvalidImageName||invalid reference' ;;
+          if [[ "$5" == *-3 ]]; then echo 'pod-uid|node-a|Succeeded|||'
+          else echo 'pod-uid|node-a|Pending|ErrImagePull||lookup registry.example: timeout'; fi ;;
+        failure) echo 'pod-uid|node-a|Pending|ImagePullBackOff||lookup registry.example: timeout' ;;
+        timeout) echo 'pod-uid|node-a|Pending|||' ;;
+        invalid) echo 'pod-uid|node-a|Pending|InvalidImageName||invalid reference' ;;
       esac ;;
     delete) echo "$5" >> "$CAPTURE/deletions" ;;
     describe) echo "described $5" ;;

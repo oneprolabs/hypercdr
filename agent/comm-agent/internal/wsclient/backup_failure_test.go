@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
@@ -139,5 +140,30 @@ func TestBackupFailureUsesOnlyFailedVolumeEvidence(t *testing.T) {
 	}
 	if got := backupVolumeFailureMessage(volume); got != "app/data (upload): FailedMount" {
 		t.Fatal(got)
+	}
+}
+
+func TestCanceledSnapshotUploadExplainsObservedCause(t *testing.T) {
+	item := map[string]any{
+		"phase": "Canceled", "namespace": "default", "volume": "mysql-pvc", "name": "upload",
+		"message": "exposing pod hypercdr-agent/upload is in abnormal status: Failed",
+	}
+	volume := map[string]any{"items": []map[string]any{item}}
+	details := map[string]any{"velero": map[string]any{"volumeProgress": volume}}
+	for _, test := range []struct {
+		evidence []string
+		code     string
+		message  string
+	}{
+		{nil, "SYNC_BACKUP_FAILED", "Check its provisioning, attachment and mount events"},
+		{[]string{"hypercdr-agent/upload FailedAttachVolume: volume is not ready"}, "SYNC_VOLUME_MOUNT_FAILED", "volume is not ready"},
+		{[]string{"Longhorn reported insufficient storage for a replica of temporary volume pvc-test on node k8s-124."}, "SYNC_STORAGE_CAPACITY_EXCEEDED", "Check CSI allocatable capacity"},
+	} {
+		item["diagnostics"] = test.evidence
+		message := backupVolumeFailureMessage(volume)
+		code, _ := backupFailureDetails("VOLUME_BACKUP_FAILED", message, details)
+		if code != test.code || !strings.Contains(message, test.message) || !strings.Contains(message, "default/mysql-pvc") {
+			t.Fatalf("code=%s, message=%s", code, message)
+		}
 	}
 }

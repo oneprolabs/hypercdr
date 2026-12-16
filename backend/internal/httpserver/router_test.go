@@ -1004,7 +1004,7 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		"finish_installation",
 		`trap 'finish_installation "$?"' EXIT`,
 		"Registration status may be uncertain",
-		"timeout_minutes=60",
+		`timeout_minutes=""`,
 		"--timeout-minutes",
 		"Isolated installation preflight",
 		"provider_native_kubernetes_prepare_platform_trust",
@@ -1815,7 +1815,7 @@ func TestCleanupClusterObjectStorageUsesOnlyAssociatedRepositories(t *testing.T)
 	}
 }
 
-func TestUnregisterAuditDoesNotCleanHistoricalStorageBinding(t *testing.T) {
+func TestUnregisterAuditIncludesSourceStorageBindingAfterPlanCleanup(t *testing.T) {
 	repo := newTestStore(t)
 	clusterID := seedSchedulerCluster(t, repo)
 	storage, err := repo.CreateStorageRepository(store.StorageRepositoryInput{Name: "historical", Type: "S3", Endpoint: "http://minio", Bucket: "bucket"})
@@ -1834,8 +1834,8 @@ func TestUnregisterAuditDoesNotCleanHistoricalStorageBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if audit.RestorePointCount != 0 || audit.ObjectStorageNeeded || len(audit.StorageRepositoryIDs) != 0 {
-		t.Fatalf("historical binding must not expand cleanup scope: %#v", audit)
+	if audit.RestorePointCount != 0 || !audit.ObjectStorageNeeded || !slices.Equal(audit.StorageRepositoryIDs, []string{storage.ID}) {
+		t.Fatalf("source storage binding must survive plan cleanup: %#v", audit)
 	}
 }
 
@@ -1852,9 +1852,10 @@ func TestProtectionPlanRestoreNamesComeFromDatabaseTasks(t *testing.T) {
 	}
 	planID := plan.ID
 	for _, input := range []store.TaskInput{
-		{ProtectionPlanID: planID, Type: "drill", Status: "succeeded", Payload: map[string]any{"veleroBackupName": "hcdr-restore-drill-a"}},
+		{ProtectionPlanID: planID, Type: "drill", Status: "succeeded", Payload: map[string]any{"veleroBackupName": "source-backup", "veleroRestoreName": "hcdr-restore-drill-a"}},
 		{ProtectionPlanID: planID, Type: "restore", Status: "failed", Payload: map[string]any{"veleroBackupName": "hcdr-restore-manual-b"}},
 		{ProtectionPlanID: planID, Type: "backup", Status: "succeeded", Payload: map[string]any{"veleroBackupName": "hcdr-backup-c"}},
+		{ProtectionPlanID: planID, Type: "drill", Status: "failed", Payload: map[string]any{"veleroBackupName": "source-backup-without-restore"}},
 		{ProtectionPlanID: otherPlan.ID, Type: "drill", Status: "succeeded", Payload: map[string]any{"veleroBackupName": "other-plan"}},
 	} {
 		if _, err := repo.CreateTask(input); err != nil {

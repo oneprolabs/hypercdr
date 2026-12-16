@@ -68,7 +68,7 @@ func backupFailureDetails(code, message string, details map[string]any) (string,
 	status := wsMapFromAny(velero["status"])
 	evidence := []string{message, stringFromAny(status["message"]), stringFromAny(status["reason"])}
 	for _, raw := range backupFailureItems(wsMapFromAny(velero["volumeProgress"])["items"]) {
-		if strings.EqualFold(stringFromAny(raw["phase"]), "Failed") {
+		if backupVolumeFailed(raw) {
 			evidence = append(evidence, stringFromAny(raw["message"]))
 		}
 	}
@@ -110,12 +110,40 @@ func backupFailureItems(value any) []map[string]any {
 func backupVolumeFailureMessage(volume map[string]any) string {
 	var failures []string
 	for _, item := range backupFailureItems(volume["items"]) {
-		if strings.EqualFold(stringFromAny(item["phase"]), "Failed") {
-			failures = append(failures, fmt.Sprintf("%s/%s (%s): %s", stringFromAny(item["namespace"]), stringFromAny(item["volume"]), stringFromAny(item["name"]), stringFromAny(item["message"])))
+		if backupVolumeFailed(item) {
+			message := stringFromAny(item["message"])
+			diagnostics, _ := item["diagnostics"].([]string)
+			for _, diagnostic := range diagnostics {
+				if strings.Contains(strings.ToLower(diagnostic), "insufficient storage") {
+					message = diagnostic + " Check CSI allocatable capacity and the backup StorageClass replica settings, then retry."
+					break
+				}
+			}
+			if strings.Contains(message, "exposing pod") && strings.Contains(message, "abnormal status") {
+				for _, diagnostic := range diagnostics {
+					if strings.Contains(diagnostic, "FailedAttachVolume:") || strings.Contains(diagnostic, "FailedMount:") || strings.Contains(diagnostic, "ProvisioningFailed:") {
+						message = "The backup mover Pod stopped while preparing temporary CSI storage. " + diagnostic + " Check the backup StorageClass and CSI controller events, then retry."
+						break
+					}
+				}
+				if strings.Contains(message, "exposing pod") && strings.Contains(message, "abnormal status") {
+					message = "The backup mover Pod stopped before the CSI volume backup completed. Check its provisioning, attachment and mount events, then retry. " + message
+				}
+			}
+			failures = append(failures, fmt.Sprintf("%s/%s (%s): %s", stringFromAny(item["namespace"]), stringFromAny(item["volume"]), stringFromAny(item["name"]), message))
 		}
 	}
 	if len(failures) == 0 {
 		return "A volume backup failed. Inspect DataUpload or PodVolumeBackup events and node-agent logs."
 	}
 	return strings.Join(failures, "; ")
+}
+
+func backupVolumeFailed(item map[string]any) bool {
+	switch strings.ToLower(stringFromAny(item["phase"])) {
+	case "failed", "failedvalidation", "partiallyfailed", "canceled":
+		return true
+	default:
+		return false
+	}
 }

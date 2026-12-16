@@ -140,20 +140,63 @@ func deleteObjectStoragePrefix(ctx context.Context, repo store.StorageRepository
 	if err != nil {
 		return result, err
 	}
-	for object := range client.ListObjects(ctx, repo.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-		if object.Err != nil {
-			if minio.ToErrorResponse(object.Err).Code == "NoSuchBucket" {
-				return result, nil
+	const batchSize = 1000
+	for {
+		listCtx, cancelList := context.WithTimeout(ctx, 30*time.Second)
+		batch := make([]minio.ObjectInfo, 0, batchSize)
+		var listErr error
+		for object := range client.ListObjects(listCtx, repo.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true, MaxKeys: batchSize}) {
+			if object.Err != nil {
+				listErr = object.Err
+				break
 			}
-			return result, object.Err
+			batch = append(batch, object)
+			if len(batch) == batchSize {
+				break
+			}
 		}
-		if err := client.RemoveObject(ctx, repo.Bucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-			return result, err
+		if listErr == nil {
+			listErr = listCtx.Err()
 		}
-		result.ObjectsDeleted++
-		result.BytesDeleted += object.Size
+		cancelList()
+		if minio.ToErrorResponse(listErr).Code == "NoSuchBucket" {
+			return result, nil
+		}
+		if listErr != nil {
+			return result, listErr
+		}
+		if len(batch) == 0 {
+			return result, nil
+		}
+		deleteCtx, cancelDelete := context.WithTimeout(ctx, 30*time.Second)
+		queue := make(chan minio.ObjectInfo, len(batch))
+		pending := make(map[string]int64, len(batch))
+		for _, item := range batch {
+			queue <- item
+			pending[item.Key] = item.Size
+		}
+		close(queue)
+		var deleteErr error
+		for outcome := range client.RemoveObjectsWithResult(deleteCtx, repo.Bucket, queue, minio.RemoveObjectsOptions{}) {
+			if outcome.Err != nil {
+				deleteErr = outcome.Err
+			} else if size, ok := pending[outcome.ObjectName]; ok {
+				result.ObjectsDeleted++
+				result.BytesDeleted += size
+				delete(pending, outcome.ObjectName)
+			}
+		}
+		if deleteErr == nil {
+			deleteErr = deleteCtx.Err()
+		}
+		cancelDelete()
+		if deleteErr != nil {
+			return result, deleteErr
+		}
+		if len(pending) != 0 {
+			return result, errors.New("object storage did not confirm deletion of every object in the batch")
+		}
 	}
-	return result, nil
 }
 
 func minioEndpoint(repo store.StorageRepository) (string, bool) {

@@ -192,12 +192,7 @@ export function usePlatformResources({ sessionToken, view, resourceSessionOwnerR
             const appsById = new Map(previous?.map(cluster => [cluster.id, cluster.apps]));
             return mappedClusters.map(cluster => {
               const apps = appsById.get(cluster.id);
-              return apps?.length ? {
-                ...cluster,
-                apps,
-                applications: cluster.applications || apps.length,
-                namespaces: cluster.namespaces || apps.length,
-              } : cluster;
+              return apps?.length ? { ...cluster, apps } : cluster;
             });
           };
           setLiveApiClusters(apiClusters);

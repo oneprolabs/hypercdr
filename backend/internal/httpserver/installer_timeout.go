@@ -5,7 +5,7 @@ package httpserver
 const installTimeoutWrapper = `#!/usr/bin/env bash
 set -euo pipefail
 
-timeout_minutes=60
+timeout_minutes=""
 args=("$@")
 for (( index=0; index<${#args[@]}; index+=2 )); do
   if [[ "${args[index]}" == --timeout-minutes ]]; then
@@ -24,6 +24,13 @@ cat >"$installer" <<'HCDR_INSTALLER_BODY'
 `
 
 const installTimeoutWrapperEnd = `HCDR_INSTALLER_BODY
+# An explicit limit supervises the entire install. By default the worker
+# enforces its individual request and readiness inactivity limits.
+if [[ -z "$timeout_minutes" ]]; then
+  unset HCDR_INSTALL_DEADLINE HCDR_INSTALL_TIMEOUT_SECONDS
+  bash "$installer" "$@"
+  exit $?
+fi
 export HCDR_INSTALL_TIMEOUT_SECONDS=$((timeout_minutes * 60))
 export HCDR_INSTALL_DEADLINE=$(($(date +%s) + HCDR_INSTALL_TIMEOUT_SECONDS))
 status=0

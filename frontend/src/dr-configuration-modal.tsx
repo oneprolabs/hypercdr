@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ScopedResourceSelector, type ScopedResourceOption, type ScopedResourceSelection, resourceSelectionValid as isResourceSelectionValid } from './components/scoped-resource-selector';
 import { EditBackupMethod } from './components/edit-backup-method';
+import { snapshotScopeIncludesPVCs } from './components/snapshot-storage-model';
 
 export type ProtectWizardStep = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -103,6 +104,7 @@ export type ProtectConfig = {
   includedResources: string[];
   resourceSelection: ScopedResourceSelection;
   includeAllResources: boolean;
+  includeClusterScoped?: boolean;
   labelSelector: {
     matchLabels: Record<string, string>;
     matchExpressions: Array<{ key: string; operator: string; values: string[] }>;
@@ -124,7 +126,7 @@ export type Props = {
   snapshotCapabilitiesCollectedAt?: string;
   snapshotNamespaces?: string[];
   snapshotSourceClusterId?: string;
-  onRequestSnapshotPrerequisites?: () => Promise<import('./features/recovery/data-protection-model').SnapshotPrerequisiteInventory>;
+  sourceStorageClasses?: { name: string; provisioner: string }[];
   open: boolean;
   step: ProtectWizardStep;
   setStep: (step: ProtectWizardStep) => void;
@@ -628,15 +630,18 @@ export function DrConfigurationModal(props: Props) {
             onClick={onClose}
           />
           <motion.div
-            initial={{ opacity: 0, x: 32 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 32 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="hbdr-filter-drawer hbdr-config-dialog hbdr-config-drawer hbdr-config-compact"
+            className="hbdr-filter-drawer hbdr-config-dialog hbdr-config-drawer hbdr-config-compact hbdr-dr-edit-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hbdr-dr-edit-title"
           >
             <header className="hbdr-filter-drawer-head hbdr-config-header">
               <div>
-                <h3>DR Configuration</h3>
+                <h3 id="hbdr-dr-edit-title">Edit DR configuration</h3>
                 <p>{headerSummary}</p>
               </div>
               <button type="button" onClick={onClose} aria-label="Close"><X size={18} /></button>
@@ -644,8 +649,19 @@ export function DrConfigurationModal(props: Props) {
 
             <div className="hbdr-filter-drawer-body hbdr-config-body">
               <main className="hbdr-config-main">
-                <EditBackupMethod open={open} scopeKey={props.snapshotSourceClusterId || ''} namespaces={props.snapshotNamespaces || targetNames} value={protectConfig.dataProtection} onChange={dataProtection => setProtectConfig(previous => ({ ...previous, dataProtection }))} onCheck={props.onRequestSnapshotPrerequisites} onValidityChange={setBackupMethodValid} />
-                {configuredTargetCount > 1 && (
+                <EditBackupMethod
+                  open={open} clusterId={props.snapshotSourceClusterId} namespaces={targetNames}
+                  sourceStorageClasses={props.sourceStorageClasses}
+                  needsPVCs={snapshotScopeIncludesPVCs(
+                    protectConfig.resourceSelection, multiNamespaceFilterDisabled,
+                    protectConfig.scope === 'filter' && !protectConfig.includeAllResources ? protectConfig.includedResources : [],
+                    protectConfig.scope === 'filter' ? protectConfig.excludedResources : [],
+                  )}
+                  value={protectConfig.dataProtection}
+                  onChange={dataProtection => setProtectConfig(previous => ({ ...previous, dataProtection }))}
+                  onValidityChange={setBackupMethodValid}
+                />
+                {targetCount > 1 && (
                   <section className="hbdr-config-selected-namespaces">
                     <div className="hbdr-config-selected-head">
                       <div className="hbdr-config-selected-title">
@@ -656,33 +672,6 @@ export function DrConfigurationModal(props: Props) {
                     </div>
                     <div className="hbdr-config-selected-tags">
                       {targetNames.map(name => <span key={name}>{name}</span>)}
-                    </div>
-                    <div className="hbdr-config-plan-checks" role="group" aria-label="DR plan mode">
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={!protectConfig.mergeNamespaces}
-                          onChange={() => setProtectConfig(prev => ({ ...prev, mergeNamespaces: false }))}
-                        />
-                        <span>Independent DR</span>
-                      </label>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(protectConfig.mergeNamespaces)}
-                          onChange={() => setProtectConfig(prev => ({
-                            ...prev,
-                            mergeNamespaces: true,
-                            scope: 'all',
-                            includeAllResources: true,
-                            includedResources: [],
-                            excludedResources: [],
-                            labelSelector: { matchLabels: {}, matchExpressions: [] },
-                            resourceSelection: { mode: 'all', namespaceScoped: [], clusterScoped: [] },
-                          }))}
-                        />
-                        <span>Merge DR</span>
-                      </label>
                     </div>
                   </section>
                 )}

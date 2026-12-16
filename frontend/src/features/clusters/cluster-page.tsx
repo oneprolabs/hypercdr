@@ -1,3 +1,4 @@
+import { isDRInternalNamespace } from '../applications/dr-namespace-visibility';
 import ClusterRegistrationDrawer from './cluster-registration-drawer';
 import { clusterNodeCounts, readClusterView, saveClusterView, type ClusterView } from './cluster-view';
 import './cluster-view.css';
@@ -7,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useBusinessPermission } from '../../auth/business-access';
 import { NodeResourceCell, NodeResourceRefresh } from './node-resource-cell';
 import { nodeResource, type NodeResourceKind } from './node-resources';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NodeCacheCell, NodeCacheRefresh, type NodeCacheReport } from './node-cache-usage';
 import { listApplications } from '../../api/applications';
 import { lazyWithUpgradeRecovery } from '../../app/lazy-page';
@@ -18,7 +19,7 @@ import { ApiRequestError, apiGet, apiDelete, apiPatch, apiPost } from '../../api
 import { SearchBar } from '../../components/search-bar';
 import { HyperTable, type HyperTableColumn } from '../../components/table';
 import ClusterActivityPanel from './cluster-activity-panel';
-import { NodeCounts, Metric, getProtectedAppCount, isClusterProtected } from './cluster-presentation';
+import { NodeCounts, Metric, getProtectedAppCount } from './cluster-presentation';
 import type { Cluster, ClusterNamespaceRow, ClusterNodeRow, ClusterStorageClassRow } from './types';
 import { ClusterRegistrationEmptyState } from './cluster-registration-empty-state';
 import type { ApiProtectionPlan } from '../recovery/types';
@@ -154,18 +155,22 @@ export default function ClusterPage(props: {
   const [unregisterTask, setUnregisterTask] = useState<ApiTask | null>(null);
   const [unregisterEvents, setUnregisterEvents] = useState<ApiTaskEvent[]>([]);
   const [backupStorageCluster, setBackupStorageCluster] = useState<{ cluster: Cluster; namespaces: string[] } | null>(null);
-  const [clusterResourceDetail, setClusterResourceDetail] = useState<{ cluster: Cluster; type: 'overview' | 'namespaces' | 'nodes' | 'storageClasses' } | null>(null);
+  const [clusterResourceDetail, setClusterResourceDetail] = useState<{ cluster: Cluster; type: 'overview' | 'namespaces' | 'nodes' | 'protection' } | null>(null);
   const [nodeCacheReport, setNodeCacheReport] = useState<NodeCacheReport>();
   const [nodeCacheOffline, setNodeCacheOffline] = useState(false);
   const [namespaceDetails, setNamespaceDetails] = useState<{ clusterId: string; rows: ClusterNamespaceRow[]; loading: boolean; error: string }>();
-  const detailClusterId = clusterResourceDetail?.cluster.id;
+  const detailBodyRef = useRef<HTMLDivElement>(null);
+  const detailSection = clusterResourceDetail?.type;
+  const detailCluster = clusterResourceDetail?.cluster;
+  const detailClusterId = detailCluster?.id;
+  const detailClusterType = detailCluster?.clusterType;
   useEffect(() => {
     if (!detailClusterId) return;
     let cancelled = false;
     setNamespaceDetails({ clusterId: detailClusterId, rows: [], loading: true, error: '' });
     void listApplications(false, detailClusterId).then(response => {
       if (cancelled) return;
-      const rows = listItems(response).filter(app => app.clusterId === detailClusterId)
+      const rows = listItems(response).filter(app => app.clusterId === detailClusterId && !isDRInternalNamespace(app, [], { id: detailClusterId, clusterType: detailClusterType }))
         .sort((first, second) => first.namespace.localeCompare(second.namespace))
         .map(app => ({ name: app.namespace, status: app.status || 'Unknown', age: formatAge(app.resourceSummary?.ageSeconds) }));
       setNamespaceDetails({ clusterId: detailClusterId, rows, loading: false, error: '' });
@@ -173,7 +178,17 @@ export default function ClusterPage(props: {
       if (!cancelled) setNamespaceDetails({ clusterId: detailClusterId, rows: [], loading: false, error: 'Unable to load namespace details. Reopen this panel to retry.' });
     });
     return () => { cancelled = true; };
-  }, [detailClusterId]);
+  }, [detailClusterId, detailClusterType]);
+  const protectionDetailsLoading = detailSection === 'protection' && (namespaceDetails?.clusterId !== detailClusterId || namespaceDetails?.loading);
+  useLayoutEffect(() => {
+    const body = detailBodyRef.current;
+    if (!body || !detailSection) return;
+    const section = body.querySelector<HTMLElement>(`[data-detail-section="${detailSection}"]`);
+    if (!section) return;
+    body.scrollTop = detailSection === 'overview'
+      ? 0
+      : body.scrollTop + section.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  }, [detailClusterId, detailSection, protectionDetailsLoading]);
   const [actionCopied, setActionCopied] = useState(false);
   const [topologyOpen, setTopologyOpen] = useState(false);
   const [topologyLoading, setTopologyLoading] = useState(false);
@@ -197,7 +212,7 @@ export default function ClusterPage(props: {
     }
   };
   const actionCommandRef = useRef<HTMLTextAreaElement | null>(null);
-  const namespaceRowsForCluster = (cluster: Cluster): ClusterNamespaceRow[] => [...cluster.apps]
+  const namespaceRowsForCluster = (cluster: Cluster): ClusterNamespaceRow[] => cluster.apps.filter(app => !isDRInternalNamespace(app, [], cluster))
     .sort((a, b) => a.namespace.localeCompare(b.namespace))
     .map(app => ({
       name: app.namespace,
@@ -660,9 +675,9 @@ export default function ClusterPage(props: {
     { id: 'connection', header: 'Status', accessorFn: cluster => agentReadiness(cluster).label, size: 105, meta: { kind: 'status' }, cell: info => <span className={agentReadiness(info.row.original).className}>{agentReadiness(info.row.original).label}</span> },
     { id: 'connectionState', header: 'Connection', accessorFn: cluster => cluster.connectionStatus === 'online' ? 'Online' : 'Offline · Reconnecting', size: 155 },
     { id: 'roles', header: 'DR roles', accessorFn: cluster => [topology.summaries[cluster.id]?.outboundRelationships > 0 ? 'Source' : '', topology.summaries[cluster.id]?.inboundRelationships > 0 ? 'Target' : ''].filter(Boolean).join(' / ') || '—', size: 120 },
-    { id: 'protected', header: 'Protected', accessorFn: cluster => topology.summaries[cluster.id]?.protectedApps || 0, size: 130, meta: { kind: 'number' } },
-    { id: 'nodes', header: () => <span className="cluster-nodes-heading">Nodes</span>, accessorKey: 'nodes', size: 175, meta: { kind: 'number' }, cell: info => <button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'nodes' })}><NodeCounts nodes={info.row.original.nodes} workerNodes={info.row.original.workerNodes} /></button> },
-    { id: 'namespaces', header: 'Namespaces', accessorKey: 'applications', size: 120, meta: { kind: 'number' }, cell: info => <button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'namespaces' })}>{info.row.original.applications}</button> },
+    { id: 'protected', header: 'Protected', accessorFn: cluster => topology.summaries[cluster.id]?.protectedApps || 0, size: 130, meta: { kind: 'number' }, cell: info => <button aria-label={`Protected: ${info.getValue()}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'protection' })}>{info.getValue<number>()}</button> },
+    { id: 'nodes', header: () => <span className="cluster-nodes-heading">Nodes</span>, accessorKey: 'nodes', size: 175, meta: { kind: 'number' }, cell: info => <button aria-label={`Nodes: ${info.row.original.nodes ?? 'Unknown'}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'nodes' })}><NodeCounts nodes={info.row.original.nodes} workerNodes={info.row.original.workerNodes} /></button> },
+    { id: 'namespaces', header: 'Namespaces', accessorKey: 'applications', size: 120, meta: { kind: 'number' }, cell: info => <button aria-label={`Namespaces: ${info.row.original.applications}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'namespaces' })}>{info.row.original.applications}</button> },
     { id: 'agent', header: 'Comm-agent', accessorKey: 'agentVersion', size: 420, minSize: 320, meta: { kind: 'code' }, cell: info => renderComponentVersion(info.row.original, 'agent') },
     { id: 'velero', header: 'Velero-agent', accessorKey: 'veleroVersion', size: 420, minSize: 320, meta: { kind: 'code' }, cell: info => renderComponentVersion(info.row.original, 'velero') },
     { id: 'lastSeen', header: 'Last seen', accessorFn: cluster => { const timestamp = Date.parse(cluster.lastSeenAt || ''); return Number.isFinite(timestamp) ? timestamp : 0; }, size: 115, meta: { kind: 'code', title: cluster => cluster.lastSeenAt || 'Unknown' }, cell: info => <span>{formatLastSeen(info.row.original.lastSeenAt)}</span> },
@@ -867,7 +882,7 @@ export default function ClusterPage(props: {
               <div className="cluster-metrics-grid grid grid-cols-3 gap-2 border-t border-slate-50 pt-2 text-xs">
                 <Metric label="Nodes" value={<NodeCounts nodes={cluster.nodes} workerNodes={cluster.workerNodes} />} onClick={() => setClusterResourceDetail({ cluster, type: 'nodes' })} />
                 <Metric label="Namespaces" value={cluster.applications} onClick={() => setClusterResourceDetail({ cluster, type: 'namespaces' })} />
-                <Metric label="Protected" value={topology.summaries[cluster.id]?.protectedApps || 0} success={(topology.summaries[cluster.id]?.protectedApps || 0) > 0} />
+                <Metric label="Protected" value={topology.summaries[cluster.id]?.protectedApps || 0} success={(topology.summaries[cluster.id]?.protectedApps || 0) > 0} onClick={() => setClusterResourceDetail({ cluster, type: 'protection' })} />
               </div>
               <button type="button" onClick={() => { setSelectedCluster(cluster); openDashboard(); }} className="cluster-entry-bar mt-2 flex w-full items-center justify-between rounded-md border border-transparent bg-slate-50/70 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-500 transition-all hover:border-blue-100 hover:bg-blue-50/80 hover:text-blue-700">
                 <span>DR Workspace</span><span className="flex items-center gap-1">Enter <ChevronRight size={13} /></span>
@@ -912,21 +927,20 @@ export default function ClusterPage(props: {
 
       <AnimatePresence>
         {clusterResourceDetail && (() => {
-          const isNamespaces = clusterResourceDetail.type === 'namespaces';
-          const isStorageClasses = clusterResourceDetail.type === 'storageClasses';
-          const isNodes = clusterResourceDetail.type === 'nodes';
           const cluster = clusterResourceDetail.cluster;
           const loadedNamespaceDetails = namespaceDetails?.clusterId === cluster.id ? namespaceDetails : undefined;
-          const namespaceRows = loadedNamespaceDetails && !loadedNamespaceDetails.loading && !loadedNamespaceDetails.error ? loadedNamespaceDetails.rows : namespaceRowsForCluster(cluster);
+          const namespaceDetailsReady = loadedNamespaceDetails && !loadedNamespaceDetails.loading && !loadedNamespaceDetails.error;
+          const namespaceRows = namespaceDetailsReady ? loadedNamespaceDetails.rows : namespaceRowsForCluster(cluster);
+          const namespaceCount = namespaceDetailsReady ? namespaceRows.length : cluster.namespaces;
           const nodeRows = nodeRowsForCluster(clusterResourceDetail.cluster);
           const storageClassRows = storageClassRowsForCluster(clusterResourceDetail.cluster);
           const hasNodeInventory = cluster.nodes !== null;
-          const protectedCount = getProtectedAppCount(cluster);
+          const protectedCount = getProtectedAppCount({ apps: cluster.apps.filter(app => !isDRInternalNamespace(app, [], cluster)) });
           const readiness = agentReadiness(cluster);
           return (
             <>
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hbdr-filter-drawer-backdrop" onClick={() => setClusterResourceDetail(null)} />
-              <motion.div initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 34 }} transition={{ duration: 0.18, ease: 'easeOut' }} className={`hbdr-filter-drawer hbdr-cluster-detail-drawer ${isNodes ? 'has-node-resources' : ''}`}>
+              <motion.div initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 34 }} transition={{ duration: 0.18, ease: 'easeOut' }} className="hbdr-filter-drawer hbdr-cluster-detail-drawer" role="dialog" aria-modal="true" aria-label="Cluster Details">
                 <div className="hbdr-filter-drawer-head hbdr-cluster-detail-drawer-head">
                   <div>
                     <strong>Cluster Details</strong>
@@ -940,8 +954,8 @@ export default function ClusterPage(props: {
                   </div>
                   <button type="button" onClick={() => setClusterResourceDetail(null)} aria-label="Close details"><X size={18} /></button>
                 </div>
-                <div className="hbdr-filter-drawer-body hbdr-cluster-detail-drawer-body">
-                  <section className="hbdr-cluster-detail-section hbdr-cluster-detail-overview">
+                <div className="hbdr-filter-drawer-body hbdr-cluster-detail-drawer-body" ref={detailBodyRef}>
+                  <section className="hbdr-cluster-detail-section hbdr-cluster-detail-overview" data-detail-section="overview">
                     <div className="hbdr-cluster-detail-section-head">
                       <h4>Overview</h4>
                     </div>
@@ -949,15 +963,14 @@ export default function ClusterPage(props: {
                       <div><span>Cluster Type</span><strong>{cluster.clusterType === 'huaweicloud-cce' ? 'Huawei Cloud CCE' : cluster.clusterType === 'openshift' ? 'OpenShift' : 'Native Kubernetes'}</strong></div>
                       <div><span>Cloud Region</span><strong>{cluster.cloudRegion || 'N/A'}</strong></div>
                       <div><span>Nodes</span><strong>{cluster.nodes ?? '—'}</strong></div>
-                      <div><span>Namespaces</span><strong>{cluster.namespaces}</strong></div>
+                      <div><span>Namespaces</span><strong>{namespaceCount}</strong></div>
                       <div><span>Storage Classes</span><strong>{(cluster.storageClasses || []).length}</strong></div>
-                      <div><span>Namespaces</span><strong>{cluster.applications}</strong></div>
                       <div><span>Protected</span><strong>{protectedCount}</strong></div>
                       <div><span>Restore Status</span><strong>{cluster.veleroStatus || 'Unknown'}</strong></div>
                     </div>
                   </section>
 
-                  <section className={`hbdr-cluster-detail-section ${isNodes ? 'is-active' : ''}`}>
+                  <section className="hbdr-cluster-detail-section" data-detail-section="nodes">
                     <div className="hbdr-cluster-detail-section-head">
                       <div>
                         <h4>Nodes</h4>
@@ -981,11 +994,11 @@ export default function ClusterPage(props: {
                     )}
                   </section>
 
-                  <section className={`hbdr-cluster-detail-section ${isNamespaces ? 'is-active' : ''}`}>
+                  <section className="hbdr-cluster-detail-section" data-detail-section="namespaces">
                     <div className="hbdr-cluster-detail-section-head">
                       <div>
                         <h4>Namespaces</h4>
-                        <p>{loadedNamespaceDetails && !loadedNamespaceDetails.loading && !loadedNamespaceDetails.error ? namespaceRows.length : namespaceRows.length || cluster.namespaces} total</p>
+                        <p>{namespaceCount} total</p>
                       </div>
                       <span>kubectl get namespaces</span>
                     </div>
@@ -1000,7 +1013,7 @@ export default function ClusterPage(props: {
                     {loadedNamespaceDetails?.error && namespaceRows.length > 0 && <p role="alert" className="hbdr-cluster-resource-note">{loadedNamespaceDetails.error}</p>}
                   </section>
 
-                  <section className={`hbdr-cluster-detail-section ${isStorageClasses ? 'is-active' : ''}`}>
+                  <section className="hbdr-cluster-detail-section">
                     <div className="hbdr-cluster-detail-section-head">
                       <div>
                         <h4>Storage Classes</h4>
@@ -1036,14 +1049,14 @@ export default function ClusterPage(props: {
                     </div>
                   </section>
 
-                  <section className="hbdr-cluster-detail-section">
+                  <section className="hbdr-cluster-detail-section" data-detail-section="protection">
                     <div className="hbdr-cluster-detail-section-head">
                       <h4>Protection</h4>
                     </div>
                     <div className="hbdr-cluster-key-values">
                       <div><span>Protected Namespaces</span><strong>{protectedCount}</strong></div>
-                      <div><span>Unprotected Namespaces</span><strong>{Math.max(0, cluster.apps.length - protectedCount)}</strong></div>
-                      <div><span>Protection State</span><strong>{isClusterProtected(cluster) ? 'Protected' : 'Unprotected'}</strong></div>
+                      <div><span>Unprotected Namespaces</span><strong>{Math.max(0, namespaceCount - protectedCount)}</strong></div>
+                      <div><span>Protection State</span><strong>{protectedCount > 0 ? 'Protected' : 'Unprotected'}</strong></div>
                     </div>
                   </section>
                 </div>

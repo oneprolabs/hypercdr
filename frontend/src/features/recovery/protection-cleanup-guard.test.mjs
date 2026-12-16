@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { protectionCleanupBlockingTasks, forceAbortableTasks, forceAbortCandidates, forceAbortBlockedReason } from './protection-cleanup-guard.ts';
 
 const cleanupPage = readFileSync(new URL('../applications/application-dr-page.tsx', import.meta.url), 'utf8');
-const pollingCode = cleanupPage.slice(cleanupPage.indexOf('    const pollCleanup = () => {'), cleanupPage.indexOf('    void refreshPlatformData();', cleanupPage.indexOf('    const pollCleanup = () => {')));
+const pollingCode = cleanupPage.slice(cleanupPage.indexOf('    let pendingPlanIds = new Set(planIds);'), cleanupPage.indexOf('    void refreshPlatformData();', cleanupPage.indexOf('    let pendingPlanIds = new Set(planIds);')));
 
 function cleanupPollingHarness(readPlans) {
   const timers = [];

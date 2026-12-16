@@ -245,3 +245,26 @@ func TestDynamicManifestApplierReadsVeleroStatus(t *testing.T) {
 		t.Fatalf("unexpected status: %#v", status)
 	}
 }
+
+func TestNamespaceRemainingObjectsUsesControllerCounts(t *testing.T) {
+	for _, tc := range []struct {
+		status, message string
+		count           int
+		known           bool
+	}{
+		{"True", "Some resources are remaining: pods. has 4 resource instances, persistentvolumeclaims. has 2 resource instances", 6, true},
+		{"True", "Some resources are remaining: pods. has 1 resource instance", 1, true},
+		{"True", "Resource discovery has not completed", 0, false},
+		{"False", "All content successfully removed", 0, true},
+	} {
+		ns := &unstructured.Unstructured{Object: map[string]any{
+			"status": map[string]any{"conditions": []any{
+				map[string]any{"type": "NamespaceContentRemaining", "status": tc.status, "message": tc.message},
+			}},
+		}}
+		count, known := namespaceRemainingObjects(ns)
+		if count != tc.count || known != tc.known {
+			t.Errorf("%q: got (%d, %v), want (%d, %v)", tc.message, count, known, tc.count, tc.known)
+		}
+	}
+}

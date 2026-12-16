@@ -538,6 +538,29 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 				}
 				continue
 			}
+			cleanupMode := stringPayload(existingTask.Payload, "cleanupMode")
+			if existingTask.Type == "protection-cleanup" && cleanupMode != "drill" && cleanupMode != "takeover" {
+				patch["cleanupAgentCompleted"] = true
+				task, _, err := r.store.UpdateTaskStatus(store.TaskStatusInput{
+					TaskID: existingTask.ID, Status: "finalizing", Progress: 95, Payload: patch,
+				})
+				if err != nil {
+					r.logger.Error("failed to record agent cleanup completion", "task_id", existingTask.ID, "error", err)
+					if completed.Payload.AckRequired {
+						_ = r.writeEventError(conn, clusterID, completed.AgentID, completed.MessageID, completed.Type, existingTask.ID, completed.Payload.CommandID, "TASK_FINALIZE_FAILED", err.Error(), true)
+					}
+					continue
+				}
+				_ = r.addTaskEventIfChanged(store.TaskEventInput{
+					TaskID: task.ID, Level: "info", Reason: "cleanup_agent_completed",
+					Message: completed.Payload.Message, Payload: map[string]any{"velero": completed.Payload.Velero},
+				})
+				if completed.Payload.AckRequired {
+					_ = r.writeEventAck(conn, clusterID, completed.AgentID, completed.MessageID, completed.Type, task.ID, completed.Payload.CommandID)
+				}
+				r.startWorker(func() { r.finishProtectionCleanupTask(task) })
+				continue
+			}
 			var pendingCacheCleanup *store.Task
 			if existingTask.Type == "cache-settings" {
 				cleanupPaths := stringSlicePayload(existingTask.Payload, "cleanupPaths")
@@ -633,9 +656,6 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 			}
 			if task.Type == "retention-cleanup" {
 				r.finishRetentionCleanupTask(task, completed.Payload.Velero)
-			}
-			if task.Type == "protection-cleanup" {
-				r.finishProtectionCleanupTask(task, completed.Payload.Velero)
 			}
 			if pendingCacheCleanup != nil && pendingCacheCleanup.Status == "queued" {
 				cleanupTask := *pendingCacheCleanup

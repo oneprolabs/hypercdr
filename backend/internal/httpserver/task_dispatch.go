@@ -386,6 +386,7 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 		}
 		payload.ScheduleSync = command
 	case "backup":
+		payload.Deadline = time.Time{}
 		sourceNamespace := stringPayload(task.Payload, "sourceNamespace")
 		sourceNamespaces := stringSlicePayload(task.Payload, "sourceNamespaces")
 		if len(sourceNamespaces) == 0 && sourceNamespace != "" {
@@ -447,7 +448,7 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 		if len(command.RestorePoints) == 0 {
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("retention cleanup has no restore points")
 		}
-		payload.Deadline = time.Now().UTC().Add(30 * time.Minute)
+		payload.Deadline = time.Time{}
 		payload.RetentionCleanup = command
 	case "protection-cleanup":
 		command := protectionCleanupCommandFromPayload(task.Payload)
@@ -460,7 +461,7 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 		if command.PlanID == "" {
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("protection cleanup plan id is required")
 		}
-		payload.Deadline = time.Now().UTC().Add(30 * time.Minute)
+		payload.Deadline = time.Time{}
 		payload.ProtectionCleanup = command
 	case "agent-upgrade":
 		payload.Deadline = time.Now().UTC().Add(10 * time.Minute)
@@ -546,9 +547,7 @@ func (r *Router) buildStoredTaskDispatch(task store.Task) (protocol.Message[prot
 			return protocol.Message[protocol.TaskDispatchPayload]{}, errors.New("velero upgrade image is required")
 		}
 	case "restore", "drill", "takeover":
-		if task.Type == "drill" {
-			payload.Deadline = time.Time{}
-		}
+		payload.Deadline = time.Time{}
 		sourceNamespace := stringPayload(task.Payload, "sourceNamespace")
 		sourceNamespaces := stringSlicePayload(task.Payload, "sourceNamespaces")
 		if len(sourceNamespaces) == 0 && sourceNamespace != "" {

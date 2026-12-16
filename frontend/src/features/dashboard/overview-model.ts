@@ -1,3 +1,4 @@
+import { isDRInternalNamespace } from '../applications/dr-namespace-visibility.ts';
 import type { AppItem, Cluster } from '../clusters/types.ts';
 import type { ApiApplication, ApiPolicy, ApiProtectionPlan, ApiRestorePointView, ApiTask, StorageRepo } from '../recovery/types.ts';
 import { selectPointedPlanTask } from '../recovery/plan-task-selection.ts';
@@ -99,7 +100,7 @@ export function buildOverviewModel(input: {
 }) {
   const { cluster, clusters, storage, tasks, restorePoints, policies, protectionPlans, applications } = input;
   const now = input.now ?? Date.now();
-  const apps = cluster?.apps || [];
+  const apps = (cluster?.apps || []).filter(app => !isDRInternalNamespace(app, clusters, cluster));
   const plans = cluster ? protectionPlans.filter(plan => planSourceId(plan, applications) === cluster.id) : [];
   const planIds = new Set(plans.map(plan => plan.id));
   const points = cluster ? restorePoints.filter(point => point.sourceClusterId === cluster.id && availablePoint(point, now)) : [];

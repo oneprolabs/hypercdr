@@ -33,6 +33,7 @@ export type ApiCluster = {
     count: number;
   }>;
   namespaceCount: number;
+  visibleNamespaceCount?: number;
   applicationCount: number;
   complianceScore?: number;
   agentVersion: string;

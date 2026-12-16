@@ -181,23 +181,11 @@ func (r *Router) createProtectionPlan(w http.ResponseWriter, req *http.Request) 
 	if input.DataProtection.Mode == "snapshot-crash-consistent" {
 		r.snapshotPlanMu.Lock()
 		defer r.snapshotPlanMu.Unlock()
-		id := req.PathValue("id")
-		requiresCheck := id == ""
-		if id != "" {
-			previous, found, err := r.store.GetProtectionPlan(id)
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "load_protection_plan_failed"})
-				return
-			}
-			requiresCheck = found && (previous.DataProtection.Mode != "snapshot-crash-consistent" || previous.DataProtection.SnapshotStorageRequired)
+		if err := r.validateProtectionSnapshotStorage(req.Context(), input, selectedNamespaces); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_not_ready", "message": err.Error()})
+			return
 		}
-		if requiresCheck {
-			if err := r.validateProtectionSnapshotStorage(req.Context(), input, selectedNamespaces); err != nil {
-				writeJSON(w, http.StatusConflict, map[string]any{"error": "snapshot_storage_not_ready", "message": err.Error()})
-				return
-			}
-			input.DataProtection.SnapshotStorageRequired = true
-		}
+		input.DataProtection.SnapshotStorageRequired = true
 	}
 	input.Status = "activating_storage"
 	var item store.ProtectionPlan
@@ -509,7 +497,7 @@ func (r *Router) deleteProtectionPlan(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "protection_plan_not_found"})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id})
 		return
 	}
 	if force && !r.hub.supportsForceCleanup(plan.SourceClusterID) {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"hypercdr-platform/agent/comm-agent/pkg/protocol"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,27 +98,82 @@ func (a *DynamicManifestApplier) DeleteOwnedRecoveryNamespace(ctx context.Contex
 	if err := resource.Delete(ctx, proof.Namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
+	return a.waitRecoveryNamespaceGone(ctx, proof.Namespace, proof.UID)
+}
+
+func (a *DynamicManifestApplier) waitRecoveryNamespaceGone(ctx context.Context, namespace, uid string) error {
+	resource := a.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"})
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	timer := time.NewTimer(5 * time.Minute)
+	const namespaceDeletionInactivity = 10 * time.Minute
+	timer := time.NewTimer(namespaceDeletionInactivity)
 	defer timer.Stop()
+	lastFinalizerCount := -1
+	lastRemainingObjects := -1
 	for {
-		current, err := resource.Get(ctx, proof.Namespace, metav1.GetOptions{})
+		readCtx, cancelRead := context.WithTimeout(ctx, 20*time.Second)
+		current, err := resource.Get(readCtx, namespace, metav1.GetOptions{})
+		cancelRead()
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if string(current.GetUID()) != proof.UID {
-			return fmt.Errorf("namespace %q was recreated during cleanup; replacement was not deleted", proof.Namespace)
+		if uid == "" || string(current.GetUID()) != uid {
+			return fmt.Errorf("namespace %q was recreated during cleanup; replacement was not deleted", namespace)
+		}
+		remaining := len(current.GetFinalizers())
+		// The namespace controller publishes remaining resources and
+		// finalizers as status conditions. Reset only when those counts
+		// actually decrease; repeated watches alone are not progress.
+		if value, found, _ := unstructured.NestedStringSlice(current.Object, "spec", "finalizers"); found {
+			remaining += len(value)
+		}
+		progressed := lastFinalizerCount < 0 || remaining < lastFinalizerCount
+		if progressed {
+			lastFinalizerCount = remaining
+		}
+		if objects, known := namespaceRemainingObjects(current); known && (lastRemainingObjects < 0 || objects < lastRemainingObjects) {
+			lastRemainingObjects = objects
+			progressed = true
+		}
+		if progressed {
+			timer.Reset(namespaceDeletionInactivity)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			return fmt.Errorf("timed out waiting for owned namespace %q deletion", proof.Namespace)
+			return fmt.Errorf("no observable resource or finalizer progress deleting owned namespace %q", namespace)
 		case <-ticker.C:
 		}
 	}
+}
+
+var namespaceDeletionCount = regexp.MustCompile(`has ([0-9]+) resource instances?`)
+
+func namespaceRemainingObjects(namespace *unstructured.Unstructured) (int, bool) {
+	conditions, _, _ := unstructured.NestedSlice(namespace.Object, "status", "conditions")
+	for _, condition := range conditions {
+		entry, ok := condition.(map[string]any)
+		if !ok || entry["type"] != "NamespaceContentRemaining" {
+			continue
+		}
+		if entry["status"] == "False" {
+			return 0, true
+		}
+		message, _ := entry["message"].(string)
+		matches := namespaceDeletionCount.FindAllStringSubmatch(message, -1)
+		total := 0
+		for _, match := range matches {
+			count, err := strconv.Atoi(match[1])
+			if err != nil || count > int(^uint(0)>>1)-total {
+				return 0, false
+			}
+			total += count
+		}
+		return total, len(matches) > 0
+	}
+	return 0, false
 }

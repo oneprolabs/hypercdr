@@ -461,12 +461,19 @@ if ! command -v curl >/dev/null 2>&1; then
   fail "curl is required but was not found in PATH"
 fi
 run_before_install_deadline() {
-  if [[ -z "${HCDR_INSTALL_DEADLINE:-}" || "${INSTALL_CLEANING:-false}" == true ]]; then
-    command "$@"
-    # In an EXIT trap, bare return can reuse the pre-trap status.
-    return "$?"
+  local remaining=120
+  # Explicit rollout watches set a server-side duration. Allow the watch
+  # to return its result, while also bounding a broken API connection.
+  local arg
+  for arg in "$@"; do
+    if [[ "$arg" =~ ^--timeout=([0-9]{1,6})s$ ]]; then
+      remaining=$((10#${BASH_REMATCH[1]} + 10))
+    fi
+  done
+  if [[ -n "${HCDR_INSTALL_DEADLINE:-}" && "${INSTALL_CLEANING:-false}" != true ]]; then
+    local budget=$((HCDR_INSTALL_DEADLINE - $(date +%s)))
+    if (( budget < remaining )); then remaining=$budget; fi
   fi
-  local remaining=$((HCDR_INSTALL_DEADLINE - $(date +%s)))
   (( remaining > 0 )) || return 124
   timeout --foreground --kill-after=2s "${remaining}s" "$@"
 }
@@ -845,7 +852,7 @@ wait_timeout_seconds() {
   elif [[ "$WAIT_TIMEOUT" =~ ^([0-9]+)m$ ]]; then
     echo $(( BASH_REMATCH[1] * 60 ))
   else
-    echo "$HCDR_INSTALL_TIMEOUT_SECONDS"
+    echo 600
   fi
 }
 
@@ -855,7 +862,7 @@ print_retry_guidance() {
   log_error "2. Verify the control plane: kubectl get --raw='/readyz?verbose'"
   log_error "3. Verify install resources: kubectl -n ${NAMESPACE} get pods,pvc"
   log_error "4. If this cluster is already Online in HyperCDR, do not register it again."
-  log_error "5. If the network is slow, rerun with a larger --timeout-minutes value."
+  log_error "5. For slow readiness, increase --wait-timeout. Use --timeout-minutes only to set an overall limit."
   log_error "6. If the token is expired or already used, generate a new registration command in HyperCDR before retrying."
 }
 
@@ -900,20 +907,43 @@ diagnose_rollout_failure() {
   print_retry_guidance
 }
 
+rollout_has_unobservable_image_pull() {
+  local selector="$1" pods uid phase waiting pulling=false
+  pods="$(kubectl -n "$NAMESPACE" get pods -l "$selector" --request-timeout=10s \
+    -o 'jsonpath={range .items[*]}{.metadata.uid}{"|"}{.status.phase}{"|"}{range .status.initContainerStatuses[*]}{.state.waiting.reason}{","}{end}{range .status.containerStatuses[*]}{.state.waiting.reason}{","}{end}{"\n"}{end}' 2>/dev/null)" || return 1
+  while IFS='|' read -r uid phase waiting; do
+    [[ -n "$uid" ]] || continue
+    case ",$waiting" in
+      *,ErrImagePull,*|*,ImagePullBackOff,*|*,InvalidImageName,*|*,CreateContainerConfigError,*)
+        return 1
+        ;;
+    esac
+    if [[ "$phase" == "Pending" && "$waiting" == *ContainerCreating* ]] &&
+        preflight_image_pull_observation "$NAMESPACE" "$uid"; then
+      pulling=true
+    fi
+  done <<< "$pods"
+  [[ "$pulling" == true ]]
+}
+
 wait_for_rollout() {
   local workload_kind="$1"
   local workload_name="$2"
   local selector="$3"
   local display_name="$4"
-  local timeout_seconds deadline next_update status_output pod_status pvc_status
+  local timeout_seconds deadline next_update status_output pod_status pvc_status ready_pods bound_claims completed_init
+  local best_ready=0 best_bound=0 best_init=0 next_pull_update=0
   timeout_seconds="$(wait_timeout_seconds)"
   if ! [[ "$timeout_seconds" =~ ^[0-9]+$ ]]; then
     timeout_seconds=300
   fi
   deadline=$((SECONDS + timeout_seconds))
   next_update=$SECONDS
-  log_info "Waiting up to ${timeout_seconds}s for ${display_name} to become ready"
-  while [[ $SECONDS -lt $deadline ]]; do
+  log_info "Waiting for ${display_name}; inactivity limit is ${timeout_seconds}s"
+  while true; do
+    if [[ -n "${HCDR_INSTALL_DEADLINE:-}" ]] && (( $(date +%s) >= HCDR_INSTALL_DEADLINE )); then
+      return 124
+    fi
     if status_output="$(kubectl -n "$NAMESPACE" rollout status "${workload_kind}/${workload_name}" --timeout=2s 2>&1)"; then
       log_ok "${display_name} is ready"
       return 0
@@ -924,9 +954,27 @@ wait_for_rollout() {
       else
         pod_status="$(kubectl -n "$NAMESPACE" get pods -l "$selector" --no-headers 2>/dev/null | awk '{print $1 "=" $2 "/" $3}' | paste -sd ', ' - || true)"
         pvc_status="$(kubectl -n "$NAMESPACE" get pvc --no-headers 2>/dev/null | awk '{print $1 "=" $2}' | paste -sd ', ' - || true)"
+        ready_pods="$(printf '%s\n' "$pod_status" | tr ',' '\n' | awk -F'[/=]' 'NF >= 4 && $2 + 0 > 0 && $2 + 0 == $3 + 0 && $4 ~ /Running/ {n++} END {print n+0}')"
+        bound_claims="$(printf '%s\n' "$pvc_status" | tr ',' '\n' | awk '/=Bound$/ {n++} END {print n+0}')"
+        completed_init="$(printf '%s\n' "$pod_status" | tr ',' '\n' | awk -F'[:/]' '/Init:[0-9]+\/[0-9]+$/ {n+=$(NF-1)} END {print n+0}')"
+        if (( ready_pods > best_ready || bound_claims > best_bound || completed_init > best_init )); then
+          (( ready_pods > best_ready )) && best_ready=$ready_pods
+          (( bound_claims > best_bound )) && best_bound=$bound_claims
+          (( completed_init > best_init )) && best_init=$completed_init
+          deadline=$((SECONDS + timeout_seconds))
+        fi
         log_info "${display_name}: ${pod_status:-no matching pod}; PVC: ${pvc_status:-none}"
       fi
       next_update=$((SECONDS + 15))
+    fi
+    if (( SECONDS >= deadline )); then
+      if [[ -n "$WAIT_TIMEOUT" ]] || ! rollout_has_unobservable_image_pull "$selector"; then
+        break
+      fi
+      if (( SECONDS >= next_pull_update )); then
+        log_info "${display_name}: Kubelet is pulling an image; byte progress is unavailable."
+        next_pull_update=$((SECONDS + 30))
+      fi
     fi
     sleep 3
   done
@@ -936,7 +984,7 @@ wait_for_rollout() {
     log_ok "${display_name} is ready"
     return 0
   fi
-  log_error "${display_name} did not become ready within the readiness timeout"
+  log_error "${display_name} did not become ready and reported no readiness progress within ${timeout_seconds}s"
   diagnose_rollout_failure "$workload_kind" "$workload_name" "$selector"
   return 1
 }
@@ -1049,6 +1097,18 @@ preflight_image_pull() {
   done
 }
 
+# Kubelet exposes image pull transitions but usually no byte counter. A
+# Pulling event means progress is unobservable until Kubelet reports an outcome.
+# UID scope keeps events from a previous probe or pod replacement out of the decision.
+preflight_image_pull_observation() {
+  local target_namespace="$1" uid="$2" reasons
+  [[ -n "$uid" ]] || return 1
+  reasons="$(kubectl -n "$target_namespace" get events --field-selector "involvedObject.uid=$uid" \
+    --sort-by=.metadata.creationTimestamp --request-timeout=10s -o 'jsonpath={range .items[*]}{.reason}{"\n"}{end}' 2>/dev/null)" || return 2
+  reasons="$(printf '%s\n' "$reasons" | awk '/^(Pulling|Pulled|Failed|BackOff)$/ {last=$0} END {print last}')"
+  [[ "$reasons" == "Pulling" ]]
+}
+
 preflight_image_pull_attempt() {
   local name="$1" image="$2" command_yaml="$3" target_namespace="$4"
   cat <<YAML | kubectl_apply_retry >/dev/null || return 1
@@ -1084,12 +1144,14 @@ ${IMAGE_PULL_SECRETS_BLOCK}
         runAsUser: 1000
 ${command_yaml}
 YAML
-  # Keep a stalled probe from consuming the entire installation deadline.
-  local deadline=$((SECONDS + 120))
-  local state node phase waiting terminated message
-  while [[ $SECONDS -lt $deadline ]]; do
-    state="$(kubectl -n "$target_namespace" get pod "$name" --request-timeout=10s -o jsonpath='{.spec.nodeName}{"|"}{.status.phase}{"|"}{.status.containerStatuses[0].state.waiting.reason}{"|"}{.status.containerStatuses[0].state.terminated.reason}{"|"}{.status.containerStatuses[0].state.waiting.message}' 2>/dev/null || true)"
-    IFS='|' read -r node phase waiting terminated message <<< "$state"
+  local deadline=$((SECONDS + 120)) next_update=0
+  local state uid node phase waiting terminated message observation
+  while true; do
+    if [[ -n "${HCDR_INSTALL_DEADLINE:-}" ]] && (( $(date +%s) >= HCDR_INSTALL_DEADLINE )); then
+      return 124
+    fi
+    state="$(kubectl -n "$target_namespace" get pod "$name" --request-timeout=10s -o jsonpath='{.metadata.uid}{"|"}{.spec.nodeName}{"|"}{.status.phase}{"|"}{.status.containerStatuses[0].state.waiting.reason}{"|"}{.status.containerStatuses[0].state.terminated.reason}{"|"}{.status.containerStatuses[0].state.waiting.message}' 2>/dev/null || true)"
+    IFS='|' read -r uid node phase waiting terminated message <<< "$state"
     case "$waiting" in
       ErrImagePull|ImagePullBackOff)
         log_warn "Image pull failed on node ${node:-unknown}: ${waiting}: ${message}"
@@ -1107,10 +1169,22 @@ YAML
       log_error "Image preflight pod failed on node ${node:-unknown}"
       return 1
     fi
+    if (( SECONDS >= deadline )); then
+      observation=1
+      if [[ -n "$node" ]]; then
+        preflight_image_pull_observation "$target_namespace" "$uid" && observation=0 || observation=$?
+      fi
+      if (( observation != 0 )); then
+        log_warn "Image preflight stalled on node ${node:-not scheduled}; check scheduling or Kubelet image pull events."
+        return 2
+      fi
+      if (( SECONDS >= next_update )); then
+        log_info "Kubelet is pulling the image on ${node}; byte progress is unavailable."
+        next_update=$((SECONDS + 30))
+      fi
+    fi
     sleep 3
   done
-  log_warn "Image preflight timed out on node ${node:-not scheduled}; check scheduling and image pull events."
-  return 2
 }
 
 check_existing_velero_installation() {

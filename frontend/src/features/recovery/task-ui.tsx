@@ -750,11 +750,58 @@ function taskFailureSolution(code: string, details: string[], fallback: string):
   return productTaskMessage(fallback);
 }
 
+function ProtectionCleanupTimeline({ task, events }: { task: ApiTask; events: ApiTaskEvent[] }) {
+  const failed = isFailedStatus(task.status);
+  const succeeded = task.status === 'succeeded';
+  const finalizing = Boolean(task.payload?.cleanupAgentCompleted);
+  const preparing = !formatLocalDateTime(task.acceptedAt) && !formatLocalDateTime(task.startedAt) && !finalizing && !succeeded;
+  const preparationReasons = new Set(['protection_cleanup_requested', 'requested', 'queued', 'dispatched', 'accepted', 'started']);
+  const preparation = events.filter(event => preparationReasons.has(event.reason));
+  const finalization = events.filter(event => ['cleanup_finalizing', 'PROTECTION_CLEANUP_PLATFORM_FAILED'].includes(event.reason));
+  const resources = events.filter(event => !preparation.includes(event) && !finalization.includes(event) && event.reason !== 'finalizing');
+  return (
+    <div className="hbdr-task-stage-groups" aria-label="Cleanup stages" aria-live="polite">
+      <TimelineItem title="Preparing Cleanup" status={preparing ? failed ? 'failed' : 'in_progress' : 'completed'} className="hbdr-task-stage-group">
+        {preparation.length > 0 && <div className="hbdr-task-detail-events" aria-label="Cleanup preparation events">
+          {preparation.map(event => <TaskStageEvent key={event.id} event={event} current={false} />)}
+        </div>}
+      </TimelineItem>
+      {(!preparing || resources.length > 0) && (
+        <TimelineItem title="Cleaning Up Resources" status={finalizing || succeeded ? 'completed' : failed ? 'failed' : 'in_progress'} className="hbdr-task-stage-group">
+          {resources.length > 0 && <div className="hbdr-task-detail-events" aria-label="Resource cleanup events">
+            {resources.map(event => {
+              const result = event.payload?.velero;
+              const prefix = typeof result?.prefix === 'string' && typeof result?.deletedObjects === 'number' ? result.prefix : '';
+              if (!prefix) return <TaskStageEvent key={event.id} event={event} current={false} />;
+              const [category, name] = prefix.split('/').filter(Boolean).slice(-2);
+              const label = category === 'restores' ? 'restore' : category === 'kopia' ? 'Kopia' : category === 'backups' ? 'backup' : 'storage';
+              const count = result.deletedObjects;
+              const summary = `Deleted ${count} ${label} ${count === 1 ? 'object' : 'objects'} · ${name}`;
+              return <TaskStageEvent key={event.id} event={event} current={false} summary={summary} technicalDetail={prefix} />;
+            })}
+          </div>}
+        </TimelineItem>
+      )}
+      {finalizing && (
+        <TimelineItem title="Finalizing Cleanup" status={succeeded ? 'completed' : failed ? 'failed' : 'in_progress'} className="hbdr-task-stage-group">
+          {finalization.length > 0 ? <div className="hbdr-task-detail-events" aria-label="Cleanup finalization events">
+            {finalization.map(event => <TaskStageEvent key={event.id} event={event} current={!failed && !succeeded}
+              summary={succeeded && event.reason === 'cleanup_finalizing' ? 'Historical tasks and protection plan records deleted.' : undefined} />)}
+          </div> : <p className="hbdr-task-detail-empty">Waiting for resource cleanup to finish across the plan.</p>}
+        </TimelineItem>
+      )}
+    </div>
+  );
+}
+
 export function TaskProcessTimeline({ task, events, onTaskChange, progressStale = false }: { task: ApiTask; events: ApiTaskEvent[]; onTaskChange?: (task: ApiTask) => void; progressStale?: boolean }) {
   const timelineRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (timelineRef.current) return followTimeline(timelineRef.current);
   }, [task.id]);
+  if (task.type === 'protection-cleanup' && !['drill', 'takeover'].includes(task.payload?.cleanupMode)) {
+    return <div className="hbdr-task-detail-section" ref={timelineRef}><ProtectionCleanupTimeline task={task} events={events} /></div>;
+  }
   const terminal = !isActiveTaskStatus(task.status);
   const abortPending = taskAbortPending(task);
   const abortUnconfirmed = taskAbortUnconfirmed(task);
@@ -844,7 +891,7 @@ function WorkloadReadinessEvent({ event }: { event: WorkloadTimelineEvent }) {
   </TimelineItem>;
 }
 
-function TaskStageEvent({ event, current }: { event: ApiTaskEvent; current: boolean }) {
+function TaskStageEvent({ event, current, summary, technicalDetail }: { event: ApiTaskEvent; current: boolean; summary?: string; technicalDetail?: string }) {
   const errors = eventRestoreResultErrors(event);
   const presentation = taskEventPresentation(event);
   const level = String(event.level || '').toLowerCase();
@@ -858,10 +905,11 @@ function TaskStageEvent({ event, current }: { event: ApiTaskEvent; current: bool
   return (
     <TimelineItem
       status={pointState}
-      title={<><time>[{formatLocalDateTime(event.createdAt) || '-'}]</time><span>{presentation.summary}</span></>}
+      title={<><time>[{formatLocalDateTime(event.createdAt) || '-'}]</time><span>{summary ?? presentation.summary}</span></>}
       className="hbdr-task-log-entry"
     >
       {presentation.detail && <p className="hbdr-task-log-detail">{presentation.detail}</p>}
+      {technicalDetail && <details className="hbdr-task-log-detail"><summary>Object storage path</summary><p className="break-all"><code>{technicalDetail}</code></p></details>}
       {errors.length > 0 && <ul>{errors.map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>}
     </TimelineItem>
   );
@@ -1056,7 +1104,9 @@ export function TaskFinalResult({ task, events }: { task: ApiTask; events: ApiTa
   const lastPresentation = lastEvent ? taskEventPresentation(lastEvent) : null;
   const message = failed || warning
     ? failure?.description || task.errorMessage || lastPresentation?.summary || 'The task did not complete successfully.'
-    : lastPresentation?.summary || 'All task stages completed successfully.';
+    : task.type === 'protection-cleanup' && task.payload?.cleanupAgentCompleted
+      ? 'Protection resources and historical records were cleared.'
+      : lastPresentation?.summary || 'All task stages completed successfully.';
   return (
     <div className={`hbdr-task-final-result ${failed ? 'is-failed' : warning ? 'is-warning' : 'is-succeeded'}`}>
       <small>Final result</small>
