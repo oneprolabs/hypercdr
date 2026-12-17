@@ -168,6 +168,14 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 		if _, ok := responses["default"]; !ok {
 			t.Fatalf("error contract absent: %s", route.Pattern)
 		}
+		if route.Pattern == "POST /api/v1/auth/session/renew" {
+			response, ok := responses["200"].(map[string]any)
+			if !ok {
+				t.Fatal("session renewal is missing its success response")
+			}
+			schema := response["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+			validateWireObject(t, map[string]any{"expiresAt": "2026-12-17T04:00:00Z"}, schema)
+		}
 		if route.Pattern == "POST /api/v1/tasks/{id}/retry-temporary-cleanup" {
 			if route.Scope != "tenant" || route.Resource != "task" {
 				t.Fatalf("cleanup retry must enforce task tenancy: %+v", route)
@@ -180,7 +188,7 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 			validateWireObject(t, map[string]any{"status": "submitted"}, schema)
 		}
 	}
-	if count != 138 {
+	if count != 139 {
 		t.Fatalf("route count changed (%d); review new route payload/security coverage", count)
 	}
 }
