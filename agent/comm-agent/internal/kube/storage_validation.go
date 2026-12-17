@@ -166,8 +166,8 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			if err != nil {
 				return err
 			}
-			if !eligibleExistingSnapshotClass(temporary, source, driver) && !ownedSnapshotBackupClass(temporary, class) {
-				return fmt.Errorf("backup StorageClass %s must use CSI driver %s and Delete reclaim policy", temporary.Name, driver)
+			if !eligibleExistingSnapshotClass(temporary, class, driver) {
+				return fmt.Errorf("backup StorageClass %s must match the source provisioner %s or CSI driver %s and use Delete reclaim policy", temporary.Name, class.Provisioner, driver)
 			}
 			result.TemporaryStorageClass = temporary.Name
 			result.TemporaryFingerprint = temporaryStorageFingerprint(temporary)

@@ -19,16 +19,17 @@ import (
 )
 
 func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
-	for _, scenario := range []string{"passed", "source-only", "explicit-everest", "explicit-test-driver-mismatch", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
+	for _, scenario := range []string{"passed", "source-only", "explicit-everest", "explicit-everest-existing", "explicit-restored-driver-mismatch", "explicit-test-driver-mismatch", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
 		t.Run(scenario, func(t *testing.T) {
 			explicit := strings.HasPrefix(scenario, "explicit-")
+			useExisting := scenario == "explicit-everest-existing" || scenario == "explicit-restored-driver-mismatch"
 			provisioner := "generic.csi"
 			if explicit {
 				provisioner = "everest-csi-provisioner"
 			}
 			client := fake.NewSimpleClientset(
 				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "source"}, Provisioner: provisioner},
-				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "temporary"}, Provisioner: provisioner},
+				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "temporary", UID: "temporary-uid"}, Provisioner: provisioner},
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "node-agent-config", Namespace: "hypercdr-agent"}, Data: map[string]string{"node-agent-config.json": `{"backupPVC":{"source":{"storageClass":"temporary","readOnly":true}}}`}},
 			)
 			var testNamespace string
@@ -36,6 +37,9 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				client.PrependReactor("get", "persistentvolumeclaims", func(action clienttesting.Action) (bool, runtime.Object, error) {
 					get := action.(clienttesting.GetAction)
 					source := "source"
+					if get.GetName() == "restored" && useExisting {
+						source = "temporary"
+					}
 					return true, &corev1.PersistentVolumeClaim{
 						ObjectMeta: metav1.ObjectMeta{Name: get.GetName(), Namespace: get.GetNamespace(), UID: types.UID(get.GetName())},
 						Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &source, VolumeName: get.GetName() + "-pv"},
@@ -45,6 +49,13 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				client.PrependReactor("get", "persistentvolumes", func(action clienttesting.Action) (bool, runtime.Object, error) {
 					name := action.(clienttesting.GetAction).GetName()
 					claim, namespace, driver := "data", "app", "disk.csi.everest.io"
+					storage := "source"
+					if name == "restored-pv" {
+						claim, namespace, storage = "restored", testNamespace, "temporary"
+						if scenario == "explicit-restored-driver-mismatch" {
+							driver = "unexpected.csi"
+						}
+					}
 					if name == "source-pv" {
 						claim = "source"
 						namespace = testNamespace
@@ -54,7 +65,7 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 					}
 					return true, &corev1.PersistentVolume{
 						ObjectMeta: metav1.ObjectMeta{Name: name},
-						Spec: corev1.PersistentVolumeSpec{StorageClassName: "source",
+						Spec: corev1.PersistentVolumeSpec{StorageClassName: storage,
 							ClaimRef:               &corev1.ObjectReference{Name: claim, Namespace: namespace, UID: types.UID(claim)},
 							PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: driver}},
 						},
@@ -108,8 +119,13 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 			var result StorageValidationResult
 			expectedClass, expectedMode := "temporary", corev1.ReadOnlyMany
 			if explicit {
-				result = reader.ValidateSnapshotStorage(context.Background(), "hypercdr-agent", "source", "everest", "busybox:1.37.0", SnapshotStorageSelection{Namespace: "app", PVC: "data", SnapshotClass: "snapshot"}, nil)
+				selection := SnapshotStorageSelection{Namespace: "app", PVC: "data", SnapshotClass: "snapshot"}
 				expectedClass, expectedMode = "source", corev1.ReadWriteOnce
+				if useExisting {
+					selection.ExistingTemporaryClass = "temporary"
+					expectedClass = "temporary"
+				}
+				result = reader.ValidateSnapshotStorage(context.Background(), "hypercdr-agent", "source", "everest", "busybox:1.37.0", selection, nil)
 				if result.Driver != "disk.csi.everest.io" || result.SnapshotClass != "snapshot" || result.Fingerprint == "" {
 					t.Fatalf("explicit selection ignored: %+v", result)
 				}
@@ -123,7 +139,7 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				result = reader.ValidateStorageClass(context.Background(), "hypercdr-agent", "source", "run", "busybox:1.37.0")
 			}
 			expected := "failed"
-			if scenario == "passed" || scenario == "source-only" || scenario == "explicit-everest" {
+			if scenario == "passed" || scenario == "source-only" || scenario == "explicit-everest" || scenario == "explicit-everest-existing" {
 				expected = "passed"
 			}
 			if result.Status != expected || result.CompletedAt.IsZero() || result.TemporaryStorageClass != expectedClass || (scenario != "source-only" && !explicit && !result.ReadOnly) {

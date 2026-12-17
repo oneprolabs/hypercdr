@@ -46,9 +46,6 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 	items := make([]NamedCapability, 0, len(claims.Items))
 	for _, claim := range claims.Items {
 		fields := map[string]string{"namespace": namespace, "uid": string(claim.UID), "status": "unknown", "reasonCode": "pvc-not-ready", "reason": "PVC is not bound or is being deleted", "verification": "read-only-prerequisites"}
-		if claim.Spec.StorageClassName != nil {
-			fields["storageClass"] = *claim.Spec.StorageClassName
-		}
 		item := NamedCapability{Type: "CSISnapshotVolumePrerequisite", Name: claim.Name, Fields: fields}
 		if claim.UID != "" && claim.DeletionTimestamp == nil && claim.Status.Phase == corev1.ClaimBound && claim.Spec.VolumeName != "" {
 			volume, err := r.clientset.CoreV1().PersistentVolumes().Get(ctx, claim.Spec.VolumeName, metav1.GetOptions{})
@@ -64,6 +61,7 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 				fields["status"], fields["reason"] = "unsupported", "Bound PV is not CSI-backed"
 			default:
 				item.Driver = volume.Spec.CSI.Driver
+				fields["storageClass"] = volume.Spec.StorageClassName
 				switch {
 				case apierrors.IsNotFound(classErr):
 					fields["reasonCode"] = "snapshot-api-missing"
@@ -82,7 +80,7 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 					}
 					sort.Strings(matches)
 					candidates := map[string]string{}
-					if storage := fields["storageClass"]; storage != "" && volume.Spec.StorageClassName == storage {
+					if storage := volume.Spec.StorageClassName; storage != "" {
 						storageClass := storageClasses[storage]
 						if storageClass != nil && storageClass.DeletionTimestamp == nil && (storageClass.ReclaimPolicy == nil || *storageClass.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete) {
 							fields["provisioner"] = storageClass.Provisioner
@@ -96,7 +94,7 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 								CreatedAt  metav1.Time       `json:"createdAt"`
 							}{}
 							for _, candidate := range storageClasses {
-								if eligibleExistingSnapshotClass(candidate, storage, item.Driver) || ownedSnapshotBackupClass(candidate, storageClass) {
+								if eligibleExistingSnapshotClass(candidate, storageClass, item.Driver) {
 									existing[candidate.Name] = temporaryStorageFingerprint(candidate)
 									temporary[candidate.Name] = existing[candidate.Name]
 									backupDetails[candidate.Name] = struct {
@@ -145,6 +143,9 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 					}
 				}
 			}
+		}
+		if item.Driver == "" && claim.Spec.StorageClassName != nil {
+			fields["storageClass"] = *claim.Spec.StorageClassName
 		}
 		items = append(items, item)
 	}

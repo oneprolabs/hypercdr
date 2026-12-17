@@ -72,20 +72,30 @@ func TestSnapshotStorageFingerprintOnlyChangesWithRelevantConfiguration(t *testi
 	}
 }
 
-func TestExistingBackupStorageClassRequiresActualCSIDriverAndDeletePolicy(t *testing.T) {
+func TestExistingBackupStorageClassMatchesSourceProvisionerOrDriverAndDeletePolicy(t *testing.T) {
 	const driver = "driver.longhorn.io"
+	source := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "longhorn"}, Provisioner: driver}
 	class := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "longhorn-backup", UID: "backup-id"}, Provisioner: driver}
-	if !eligibleExistingSnapshotClass(class, "longhorn", driver) {
+	if !eligibleExistingSnapshotClass(class, source, driver) {
 		t.Fatal("same-driver backup class was rejected")
 	}
+	everestSource := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "cce-disk"}, Provisioner: "everest-csi-provisioner"}
+	everestBackup := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "cce-backup", UID: "cce-backup-id"}, Provisioner: everestSource.Provisioner}
+	if !eligibleExistingSnapshotClass(everestBackup, everestSource, "disk.csi.everest.io") {
+		t.Fatal("same-provisioner Everest backup class was rejected")
+	}
+	everestBackup.Provisioner = "disk.csi.everest.io"
+	if !eligibleExistingSnapshotClass(everestBackup, everestSource, "disk.csi.everest.io") {
+		t.Fatal("backup class named for the actual CSI driver was rejected")
+	}
 	class.Provisioner = "cephfs.csi.ceph.com"
-	if eligibleExistingSnapshotClass(class, "longhorn", driver) {
+	if eligibleExistingSnapshotClass(class, source, driver) {
 		t.Fatal("CephFS was accepted for a Longhorn volume")
 	}
 	class.Provisioner = driver
 	retain := corev1.PersistentVolumeReclaimRetain
 	class.ReclaimPolicy = &retain
-	if eligibleExistingSnapshotClass(class, "longhorn", driver) {
+	if eligibleExistingSnapshotClass(class, source, driver) {
 		t.Fatal("Retain reclaim policy would leave a test volume behind")
 	}
 }

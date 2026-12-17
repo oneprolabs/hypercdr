@@ -2,10 +2,12 @@ package kube
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -19,7 +21,7 @@ import (
 func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 	resource := schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}
 	for _, scenario := range []struct{ name, status string }{
-		{"configured", "configured"}, {"unbound", "unknown"}, {"stale-owner", "unknown"},
+		{"configured", "configured"}, {"aggregated-provisioner", "configured"}, {"unbound", "unknown"}, {"stale-owner", "unknown"},
 		{"non-csi", "unsupported"}, {"no-class", "unsupported"}, {"wrong-override", "unsupported"},
 		{"forbidden", "error"}, {"missing-api", "unsupported"}, {"ambiguous", "unknown"}, {"pv-read-failed", "error"},
 	} {
@@ -28,7 +30,7 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 			storageClass := "existing-csi-storage"
 			claim.Spec.StorageClassName = &storageClass
 			volume := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv"}, Spec: corev1.PersistentVolumeSpec{ClaimRef: &corev1.ObjectReference{Namespace: claim.Namespace, Name: claim.Name, UID: claim.UID}, PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "test.csi"}}}}
-			class := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotClass", "metadata": map[string]any{"name": "snapshots"}, "driver": "test.csi"}}
+			class := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotClass", "metadata": map[string]any{"name": "snapshots"}, "driver": "test.csi", "deletionPolicy": "Delete"}}
 			objects := []runtime.Object{class}
 			switch scenario.name {
 			case "unbound":
@@ -56,7 +58,17 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 				}
 				return false, nil, nil
 			})
+			volume.Spec.StorageClassName = storageClass
 			client := fake.NewSimpleClientset(claim, volume)
+			if scenario.name == "aggregated-provisioner" {
+				staleClaimClass := "old-claim-class"
+				claim.Spec.StorageClassName = &staleClaimClass
+				client = fake.NewSimpleClientset(claim, volume,
+					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: storageClass, UID: "business"}, Provisioner: "aggregated-provisioner"},
+					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "same-provisioner", UID: "backup"}, Provisioner: "aggregated-provisioner"},
+					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "other-driver", UID: "other"}, Provisioner: "unrelated.csi"},
+				)
+			}
 			if scenario.name == "pv-read-failed" {
 				client.PrependReactor("get", "persistentvolumes", func(clienttesting.Action) (bool, runtime.Object, error) {
 					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "persistentvolumes"}, "pv", fmt.Errorf("denied"))
@@ -73,9 +85,18 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 			if items[0].Fields["status"] != scenario.status || items[0].Fields["uid"] != string(claim.UID) || items[0].Fields["namespace"] != claim.Namespace {
 				t.Fatalf("wrong status or identity: %+v", items[0])
 			}
-			expectedCodes := map[string]string{"configured": "prerequisites-configured", "unbound": "pvc-not-ready", "stale-owner": "pv-identity-mismatch", "non-csi": "non-csi-volume", "no-class": "snapshot-class-missing", "wrong-override": "snapshot-class-missing", "forbidden": "snapshot-class-read-failed", "missing-api": "snapshot-api-missing", "ambiguous": "snapshot-class-ambiguous", "pv-read-failed": "pv-read-failed"}
+			expectedCodes := map[string]string{"configured": "prerequisites-configured", "aggregated-provisioner": "prerequisites-configured", "unbound": "pvc-not-ready", "stale-owner": "pv-identity-mismatch", "non-csi": "non-csi-volume", "no-class": "snapshot-class-missing", "wrong-override": "snapshot-class-missing", "forbidden": "snapshot-class-read-failed", "missing-api": "snapshot-api-missing", "ambiguous": "snapshot-class-ambiguous", "pv-read-failed": "pv-read-failed"}
 			if items[0].Fields["reasonCode"] != expectedCodes[scenario.name] {
 				t.Fatalf("wrong actionable reason code: %+v", items[0])
+			}
+			if scenario.name == "aggregated-provisioner" {
+				var classes map[string]string
+				if err := json.Unmarshal([]byte(items[0].Fields["existingTemporaryClasses"]), &classes); err != nil || len(classes) != 1 || classes["same-provisioner"] == "" {
+					t.Fatalf("unexpected backup storage candidates: %v, %v", classes, err)
+				}
+				if items[0].Fields["snapshotStorageCandidates"] == "{}" {
+					t.Fatal("expected a snapshot class for the actual CSI driver")
+				}
 			}
 			for _, action := range append(client.Actions(), dynamicClient.Actions()...) {
 				if action.GetVerb() != "get" && action.GetVerb() != "list" {

@@ -118,8 +118,11 @@ func (r *KubernetesClusterReader) prepareSnapshotTemporaryStorageFrom(ctx contex
 	return class, nil
 }
 
-func eligibleExistingSnapshotClass(class *storagev1.StorageClass, source, driver string) bool {
-	return class.Name != source && class.UID != "" && class.DeletionTimestamp == nil && class.Provisioner == driver &&
+func eligibleExistingSnapshotClass(class, source *storagev1.StorageClass, driver string) bool {
+	// Aggregating provisioners can use a different name from the bound PV's CSI driver.
+	// The storage probe verifies the actual driver after provisioning the temporary PVC.
+	matchesProvisioner := class.Provisioner != "" && (class.Provisioner == source.Provisioner || class.Provisioner == driver)
+	return class.Name != source.Name && class.UID != "" && class.DeletionTimestamp == nil && matchesProvisioner &&
 		(class.ReclaimPolicy == nil || *class.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete)
 }
 
@@ -145,8 +148,8 @@ func (r *KubernetesClusterReader) CreateSnapshotBackupStorage(ctx context.Contex
 		if err != nil {
 			return result, err
 		}
-		if !eligibleExistingSnapshotClass(template, source, driver) && !ownedSnapshotBackupClass(template, class) {
-			return result, fmt.Errorf("StorageClass %s is not compatible with CSI driver %s", name, driver)
+		if !eligibleExistingSnapshotClass(template, class, driver) {
+			return result, fmt.Errorf("StorageClass %s must match the source provisioner %s or CSI driver %s and use Delete reclaim policy", name, class.Provisioner, driver)
 		}
 	}
 	created, err := r.prepareSnapshotTemporaryStorageFrom(ctx, class, template, *selection.TemporaryParameters, selection.NewTemporaryClass)

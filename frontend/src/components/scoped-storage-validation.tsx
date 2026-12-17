@@ -336,6 +336,9 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
   const countLabel = (count: number) => `${count} storage configuration${count === 1 ? '' : 's'}`;
   const ready = rows.length > 0 && pending.length === 0 && !conflict;
   const rowChoices = (row: Row) => Object.keys(row.candidates).sort();
+  const backupClassChoices = (row: Row) => Object.keys(row.existing)
+    .filter(name => row.backupDetails[name]?.owned)
+    .sort();
   const currentStage = storage.active?.payload?.storageValidation?.currentStage;
   const hasPendingProof = (row: Row) => row.canSave && dismissedChecks[row.key] !== row.latest?.id;
   const selectClass = (row: Row) => {
@@ -598,7 +601,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
             setTemporaryError('');
           }}>
             <option value={editorSource.storageClass}>{editorSource.storageClass} (business class)</option>
-            {Object.keys(editorSource.existing).filter(name => Object.hasOwn(editorSource.backupDetails, name)).sort().map(name => <option key={name} value={name}>{name}{editorSource.backupDetails[name]?.owned ? ' (HyperCDR created)' : ''}</option>)}
+            {backupClassChoices(editorSource).map(name => <option key={name} value={name}>{name} (HyperCDR created)</option>)}
           </select>
         </label>
         <label className="hbdr-snapshot-storage-parameters"><span>StorageClass name</span>
@@ -784,8 +787,8 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
                 setTemporaryDrafts(previous => ({ ...previous, [row.key]: { enabled: false, parameters: '', existing: event.target.value || undefined } }));
               }}><option value="">{row.storageClass} (business class)</option>
                 {selection.temporaryParameters && <option value="__saved_parameters__" disabled>{row.savedResult?.temporaryStorageClass || 'Dedicated class'}</option>}
-                {backupName && !Object.hasOwn(row.existing, backupName) && <option value={backupName}>{backupName}</option>}
-                {Object.keys(row.existing).sort().map(name => <option key={name} value={name}>{name}{row.backupDetails[name]?.owned ? ' (HyperCDR created)' : ''}</option>)}
+                {backupName && !backupClassChoices(row).includes(backupName) && <option value={backupName} disabled>{backupName} (Previous selection)</option>}
+                {backupClassChoices(row).map(name => <option key={name} value={name}>{name} (HyperCDR created)</option>)}
               </select></td>
               <td><span className="hbdr-prepare-config-status" aria-live="polite"
                 data-state={applying ? 'applying' : draftChanged || row.changed ? 'pending' : row.ready ? 'ready' : 'empty'}
@@ -895,7 +898,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
                   dismissCheck(row);
                   const existing = event.target.value || undefined;
                   setTemporaryDrafts(previous => ({ ...previous, [row.key]: { enabled: false, parameters: '', existing } }));
-                }}><option value="">{row.storageClass} (business class)</option>{currentTemporary.existingTemporaryClass && !Object.hasOwn(row.existing, currentTemporary.existingTemporaryClass) && <option value={currentTemporary.existingTemporaryClass}>{currentTemporary.existingTemporaryClass}</option>}{currentTemporary.temporaryParameters && <option value={copiedClassValue} disabled>{draft?.enabled ? 'Dedicated class pending check' : dedicated}</option>}{Object.keys(row.existing).sort().map(name => <option key={name} value={name}>{name}{row.backupDetails[name]?.owned ? ' (HyperCDR created)' : ''}</option>)}</select>
+                }}><option value="">{row.storageClass} (business class)</option>{currentTemporary.existingTemporaryClass && !backupClassChoices(row).includes(currentTemporary.existingTemporaryClass) && <option value={currentTemporary.existingTemporaryClass} disabled>{currentTemporary.existingTemporaryClass} (Previous selection)</option>}{currentTemporary.temporaryParameters && <option value={copiedClassValue} disabled>{draft?.enabled ? 'Dedicated class pending check' : dedicated}</option>}{backupClassChoices(row).map(name => <option key={name} value={name}>{name} (HyperCDR created)</option>)}</select>
                   : canSave ? dedicated : draft?.enabled ? 'Dedicated class pending check' : draft?.existing || (draft ? row.storageClass : dedicated || 'Unavailable')}
                 {editable && !row.supportsExisting && !!currentTemporary.temporaryParameters && <button className="hbdr-sv-refresh" type="button" disabled={disabled} onClick={() => setTemporaryDrafts(previous => ({ ...previous, [row.key]: { enabled: false, parameters: '' } }))}>Use business class</button>}
                 <button className="hbdr-sv-refresh" type="button" disabled={disabled} onClick={() => setManagingClasses(true)}>Manage classes</button>
