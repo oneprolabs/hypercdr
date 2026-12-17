@@ -1,3 +1,4 @@
+import { PRESERVE_SESSION_DRAFT_EVENT, rememberDRSessionDraft, restoreDRSessionDraft } from '../../auth/dr-session-draft';
 import { useDrTaskEvents } from './use-dr-task-events';
 import { takeoverPresentation } from '../recovery/takeover-lifecycle-model';
 import { isDRInternalNamespace } from './dr-namespace-visibility';
@@ -79,6 +80,7 @@ const RecoveryWizardModal = lazyWithUpgradeRecovery(() => import('../../recovery
 const drDialogModules = [ProtectApplicationsWizard, DrConfigurationModal, RecoveryWizardModal];
 
 export default function ApplicationDrPage(props: {
+  draftOwner?: string;
   apps: AppItem[];
   clusters: Cluster[];
   currentCluster: Cluster | null;
@@ -2806,6 +2808,33 @@ export default function ApplicationDrPage(props: {
       return { ...prev, [type]: list };
     });
   };
+
+  useEffect(() => {
+    const owner = props.draftOwner;
+    if (!owner || !currentClusterId || !protectWizardOpen || protectWizardMode === 'prepare') return;
+    const applications = protectWizardMode === 'modify' ? selectedRunApps : selectedConfigApps;
+    const preserve = () => {
+      if (protectSubmittingRef.current || applications.length === 0) return;
+      rememberDRSessionDraft({ owner, clusterId: currentClusterId, mode: protectWizardMode,
+        step: protectWizardStep, applications, config: protectConfig });
+    };
+    window.addEventListener(PRESERVE_SESSION_DRAFT_EVENT, preserve);
+    return () => window.removeEventListener(PRESERVE_SESSION_DRAFT_EVENT, preserve);
+  }, [currentClusterId, props.draftOwner, protectConfig, protectWizardMode, protectWizardOpen, protectWizardStep, selectedConfigApps, selectedRunApps]);
+
+  useEffect(() => {
+    if (!props.draftOwner || !currentClusterId || !configurationCatalogReady || protectWizardOpen) return;
+    const names = [...apps.map(app => app.name), ...protectionPlans.map(plan => `plan:${plan.id}`)];
+    const draft = restoreDRSessionDraft(props.draftOwner, currentClusterId, names);
+    if (!draft) return;
+    if (draft.mode === 'modify') setSelectedRunApps(draft.applications);
+    else setSelectedConfigApps(draft.applications);
+    setStage(draft.mode === 'modify' ? 'run' : 'config');
+    setProtectConfig(draft.config);
+    setProtectWizardMode(draft.mode);
+    setProtectWizardStep(draft.step);
+    setProtectWizardOpen(true);
+  }, [apps, configurationCatalogReady, currentClusterId, props.draftOwner, protectWizardOpen, protectionPlans, setStage]);
 
   const editedNamespaces = protectWizardMode === 'modify' ? [...new Set(selectedRunRows.flatMap(unitNamespaces))] : [];
   const protectWizardProps: DrWizardProps = {

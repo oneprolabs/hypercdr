@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -162,18 +163,36 @@ func (s *PostgresStore) CreatePlatformSession(userID string, ttl time.Duration) 
 
 func (s *PostgresStore) AuthenticatePlatformSession(token string) (User, bool, error) {
 	var u User
-	err := s.db.QueryRow(`select u.id,u.tenant_id,t.name,u.username,coalesce(u.email,''),u.email_verified_at,coalesce(u.display_name,''),u.role,u.status,u.auth_provider,coalesce(u.time_zone,''),u.theme,u.is_system_admin,u.must_change_password from platform_sessions s join users u on u.id=s.user_id join resource_scopes t on t.id=u.tenant_id where s.token_hash=$1 and s.expires_at>now() and u.status='active' and (u.is_system_admin or t.status='active')`, resetTokenDigest(token)).Scan(&u.ID, &u.TenantID, &u.TenantName, &u.Username, &u.Email, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.Status, &u.AuthProvider, &u.TimeZone, &u.Theme, &u.SystemAdmin, &u.MustChangePassword)
+	err := s.db.QueryRow(`select u.id,u.tenant_id,t.name,u.username,coalesce(u.email,''),u.email_verified_at,coalesce(u.display_name,''),u.role,u.status,u.auth_provider,coalesce(u.time_zone,''),u.theme,u.is_system_admin,u.must_change_password from platform_sessions s join users u on u.id=s.user_id join resource_scopes t on t.id=u.tenant_id where s.token_hash=$1 and s.expires_at>now() and s.created_at + interval '8 hours' > now() and u.status='active' and (u.is_system_admin or t.status='active')`, resetTokenDigest(token)).Scan(&u.ID, &u.TenantID, &u.TenantName, &u.Username, &u.Email, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.Status, &u.AuthProvider, &u.TimeZone, &u.Theme, &u.SystemAdmin, &u.MustChangePassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, false, nil
 	}
 	if err != nil {
 		return User{}, false, err
 	}
-	_, _ = s.db.Exec(`update platform_sessions set last_seen_at=now() where token_hash=$1`, resetTokenDigest(token))
 	if err := s.populateUserAccess(&u); err != nil {
 		return User{}, false, err
 	}
 	return u, true, nil
+}
+
+// RenewPlatformSession only extends an active session on explicit browser activity.
+func (s *PostgresStore) RenewPlatformSession(ctx context.Context, token string) (time.Time, bool, error) {
+	var expires time.Time
+	err := s.db.QueryRowContext(ctx, `
+		update platform_sessions s
+		set expires_at = least(s.created_at + interval '8 hours', greatest(s.expires_at, now() + interval '1 hour')),
+		    last_seen_at = now()
+		from users u join resource_scopes t on t.id = u.tenant_id
+		where s.user_id = u.id and s.token_hash = $1 and s.expires_at > now()
+		  and s.created_at + interval '8 hours' > now()
+		  and u.status = 'active' and (u.is_system_admin or t.status = 'active')
+		  and not u.must_change_password
+		returning s.expires_at`, resetTokenDigest(token)).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	return expires, err == nil, err
 }
 
 func (s *PostgresStore) DeletePlatformSession(token string) error {

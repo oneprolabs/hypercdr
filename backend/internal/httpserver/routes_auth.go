@@ -8,6 +8,7 @@ func (r *Router) mountAuthRoutes() {
 	r.handleRoute("GET /api/v1/auth/config", r.authConfig)
 	r.handleRoute("GET /api/v1/auth/turnstile/config", r.authTurnstileConfig)
 	r.handleRoute("POST /api/v1/auth/logout", r.logout)
+	r.handleRoute("POST /api/v1/auth/session/renew", r.renewSession)
 	r.handleRoute("GET /api/v1/auth/me", r.currentUser)
 	r.handleRoute("PATCH /api/v1/auth/me", r.updateCurrentUser)
 	r.handleRoute("PATCH /api/v1/auth/me/theme", r.updateCurrentUserTheme)

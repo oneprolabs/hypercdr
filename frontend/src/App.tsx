@@ -2,6 +2,8 @@ import { resolveAvailableNavigationView } from './app/extensions';
 import { HyperCDRMark } from './components/hypercdr-mark';
 import { clearBillingReturn } from './features/saas/billing-return';
 import { BusinessAccessProvider, userHasBusinessPermission } from './auth/business-access';
+import { clearDRSessionDraft, PRESERVE_SESSION_DRAFT_EVENT, sessionDraftOwner } from './auth/dr-session-draft';
+import { useSessionLifetime } from './auth/use-session-lifetime';
 import { sessionMutationScope } from './app/session-mutation';
 import { replaceApplicationTags } from './api/applications';
 import { listTasks, listTaskEvents } from './api/tasks';
@@ -798,13 +800,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
   );
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => readStoredAuthSession());
   bindRequestSession(authSession?.session.token || '');
-  useEffect(() => {
-    const synchronize = () => { window.location.reload(); };
-    const storage = (event: StorageEvent) => { if ((event.key === AUTH_SESSION_KEY || event.key === null) && (readStoredAuthSession()?.session.token || '') !== (authSession?.session.token || '')) synchronize(); };
-    window.addEventListener('storage', storage);
-    window.addEventListener(AUTH_CHANGED_EVENT, synchronize);
-    return () => { window.removeEventListener('storage', storage); window.removeEventListener(AUTH_CHANGED_EVENT, synchronize); };
-  }, [authSession?.session.token]);
   const [productInfo, setProductInfo] = useState<ApiProductInfo | null>(null);
   const [productCapabilities, setProductCapabilities] = useState<Record<string, { enabled?: boolean }>>({});
   const canReadDiagnostics = authSession?.user.systemAdmin === true || authSession?.user.role === 'admin';
@@ -1238,26 +1233,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     void refreshLoginCaptcha(false);
   }, [authSession, authFlow, authConfig.challengeMode, refreshLoginCaptcha, view]);
 
-  useEffect(() => {
-    if (!authSession) return;
-    const expiresAt = Date.parse(authSession.session.expiresAt);
-    const delay = expiresAt - Date.now();
-    if (delay <= 0) {
-      clearStoredAuthSession();
-      setAuthSession(null);
-      setView('login');
-      setLoginError('Your session has expired. Sign in again.');
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      clearStoredAuthSession();
-      setAuthSession(null);
-      setView('login');
-      setLoginError('Your session has expired. Sign in again.');
-    }, Math.min(delay, 2147483647));
-    return () => window.clearTimeout(timer);
-  }, [authSession]);
-
   const submitLogin = useCallback(async () => {
     if (loginSubmitting || !authConfig.challengeMode) return;
     const turnstile = authConfig.challengeMode === 'turnstile';
@@ -1285,6 +1260,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
         ...response,
         signedInAt: new Date().toISOString(),
       };
+      clearDRSessionDraft(sessionDraftOwner(nextSession.user));
       setAuthSession(nextSession);
       writeStoredAuthSession(nextSession);
       setTheme(nextSession.user.theme === 'dark' ? 'dark' : 'light');
@@ -1402,6 +1378,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
   const signOut = useCallback(() => {
     void apiPost('/api/v1/auth/logout', {}).catch(() => undefined);
+    clearDRSessionDraft();
     setAccountMenuOpen(false);
     resourceSessionOwnerRef.current = '';
     clearTenantResourceState();
@@ -1434,21 +1411,65 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
     }
   };
 
-  useEffect(() => {
-    const expireSession = () => {
-      clearStoredAuthSession();
-      setAccountMenuOpen(false);
-      resourceSessionOwnerRef.current = '';
-      clearTenantResourceState();
-      setAuthSession(null);
-      setLoginPassword('');
-      setLoginCaptchaCode('');
-      setLoginError('Your session has expired. Sign in again.');
-      setView('login');
-    };
-    window.addEventListener(AUTH_EXPIRED_EVENT, expireSession);
-    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, expireSession);
+  const finishSession = useCallback(() => {
+    window.dispatchEvent(new Event(PRESERVE_SESSION_DRAFT_EVENT));
+    clearStoredAuthSession();
+    setAccountMenuOpen(false);
+    resourceSessionOwnerRef.current = '';
+    clearTenantResourceState();
+    setAuthSession(null);
+    setLoginPassword('');
+    setLoginCaptchaCode('');
+    setLoginError('Your session has expired. Sign in again.');
+    setView('login');
   }, [clearTenantResourceState]);
+  const acceptRenewal = useCallback((token: string, expiresAt: string) => {
+    const current = readStoredAuthSession();
+    if (!current || current.session.token !== token || !(Date.parse(expiresAt) > Date.parse(current.session.expiresAt))) return;
+    const renewed = { ...current, session: { ...current.session, expiresAt } };
+    writeStoredAuthSession(renewed);
+    setAuthSession(previous => previous?.session.token === token ? { ...previous, session: renewed.session } : previous);
+  }, []);
+  const expireSession = useCallback((token: string) => {
+    if (resourceSessionOwnerRef.current !== token) return;
+    const stored = readStoredAuthSession();
+    if (stored) {
+      if (stored.session.token === token) {
+        setAuthSession(current => current?.session.token === token ? { ...current, session: stored.session } : current);
+      }
+      return;
+    }
+    finishSession();
+  }, [finishSession]);
+  const sessionExpiresSoon = useSessionLifetime(authSession, acceptRenewal, expireSession);
+  useEffect(() => {
+    window.addEventListener(AUTH_EXPIRED_EVENT, finishSession);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, finishSession);
+  }, [finishSession]);
+
+  useEffect(() => {
+    const synchronize = () => {
+      if (authSession && Date.parse(authSession.session.expiresAt) <= Date.now() && !readStoredAuthSession()) {
+        finishSession();
+      } else {
+        window.location.reload();
+      }
+    };
+    const storage = (event: StorageEvent) => {
+      if (event.key !== AUTH_SESSION_KEY && event.key !== null) return;
+      const stored = readStoredAuthSession();
+      if ((stored?.session.token || '') !== (authSession?.session.token || '')) {
+        synchronize();
+      } else if (stored) {
+        setAuthSession(current => current?.session.token === stored.session.token &&
+          Date.parse(stored.session.expiresAt) > Date.parse(current.session.expiresAt)
+          ? { ...current, session: stored.session } : current);
+      }
+    };
+    window.addEventListener('storage', storage);
+    window.addEventListener(AUTH_CHANGED_EVENT, synchronize);
+    return () => { window.removeEventListener('storage', storage); window.removeEventListener(AUTH_CHANGED_EVENT, synchronize); };
+  }, [authSession, finishSession]);
 
   const [clusterTaskLogs, setClusterTaskLogs] = useState<Record<string, ClusterTaskLog[]>>({});
   const [activeClusterTaskIds, setActiveClusterTaskIds] = useState<Set<string>>(new Set());
@@ -2105,6 +2126,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                   )}
                   <PageModule pageName="Application DR"><LazyApplicationDrPage
                     key={drWorkspaceCluster?.id || 'no-dr-cluster'}
+                    draftOwner={authSession ? sessionDraftOwner(authSession.user) : undefined}
                     apps={drActiveApps}
                     clusters={drClusters}
                     currentCluster={drWorkspaceCluster}
@@ -2301,6 +2323,11 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
       <ReleaseNotesModal open={releaseNotesOpen} isAdmin={releaseNotesAdminAudience} onClose={() => setReleaseNotesOpen(false)} />
 
+      {sessionExpiresSoon && (
+        <div className="hbdr-toast fixed bottom-5 right-5 rounded border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 shadow-xl" role="status">
+          Your session expires in less than 5 minutes. Save your work before signing in again.
+        </div>
+      )}
       {toast && (
         <div className="hbdr-toast fixed right-5 top-20 rounded border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 shadow-xl" role="status" aria-live="polite">
           {toast}

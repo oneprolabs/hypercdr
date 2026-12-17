@@ -166,6 +166,27 @@ func (r *Router) logout(w http.ResponseWriter, req *http.Request) {
 	_ = r.identityProvider.DeleteSession(req.Context(), bearerToken(req))
 	writeJSON(w, http.StatusOK, logoutResponse{LoggedOut: true})
 }
+func (r *Router) renewSession(w http.ResponseWriter, req *http.Request) {
+	provider, ok := r.identityProvider.(interface {
+		RenewSession(context.Context, string) (time.Time, bool, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "session_renewal_unavailable"})
+		return
+	}
+	expiresAt, found, err := provider.RenewSession(req.Context(), bearerToken(req))
+	if err != nil {
+		r.logger.Error("session renewal failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "session_renewal_failed"})
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "session_expired", "message": "Your session has expired. Sign in again."})
+		return
+	}
+	writeJSON(w, http.StatusOK, renewSessionResponse{ExpiresAt: expiresAt.UTC().Format(time.RFC3339)})
+}
+
 func (r *Router) currentUser(w http.ResponseWriter, req *http.Request) {
 	u, ok := requestUser(req)
 	if !ok {

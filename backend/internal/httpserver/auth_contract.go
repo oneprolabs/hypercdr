@@ -45,6 +45,9 @@ type loginResponse struct {
 	User    EditionIdentity      `json:"user"`
 	Session loginSessionResponse `json:"session"`
 }
+type renewSessionResponse struct {
+	ExpiresAt string `json:"expiresAt" format:"date-time"`
+}
 type logoutResponse struct {
 	LoggedOut bool `json:"loggedOut"`
 }
@@ -82,6 +85,7 @@ func authPayloadContract(pattern string) (payloadContract, bool) {
 	contracts := map[string]payloadContract{
 		"GET /api/v1/auth/captcha":          {Response: reflect.TypeFor[captchaResponse]()},
 		"POST /api/v1/auth/login":           {Request: reflect.TypeFor[loginRequest](), Response: reflect.TypeFor[loginResponse](), Required: []string{"email", "password"}},
+		"POST /api/v1/auth/session/renew":   {Response: reflect.TypeFor[renewSessionResponse]()},
 		"POST /api/v1/auth/logout":          {Response: reflect.TypeFor[logoutResponse]()},
 		"GET /api/v1/auth/me":               {Response: reflect.TypeFor[store.User]()},
 		"PATCH /api/v1/auth/me":             {Request: reflect.TypeFor[profileRequest](), Response: reflect.TypeFor[EditionIdentity]()},

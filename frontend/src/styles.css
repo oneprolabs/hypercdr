@@ -29265,9 +29265,22 @@ html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-resource-invento
 #root .hbdr-dashboard-scoped .hbdr-dashboard-design-header { margin-bottom:16px; }
 #root .hbdr-dashboard-scoped .hbdr-dashboard-scope-columns { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); align-items:stretch; gap:20px; }
 #root .hbdr-dashboard-scoped .hbdr-dashboard-platform-column,
-#root .hbdr-dashboard-scoped .hbdr-dashboard-cluster-column { display:flex; flex-direction:column; gap:16px; min-width:0; }
-#root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:48px; margin:0; }
-#root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading h2 { margin:0; color:var(--hc-text); font-size:14px; font-weight:600; }
+#root .hbdr-dashboard-scoped .hbdr-dashboard-cluster-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--hc-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--hc-surface) 65%, var(--hc-bg));
+}
+#root .hbdr-dashboard-scoped .hbdr-dashboard-cluster-column {
+  background: color-mix(in srgb, var(--hc-primary-solid) 5%, var(--hc-surface));
+  border-color: color-mix(in srgb, var(--hc-accent) 12%, var(--hc-border));
+}
+#root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:54px; margin:0; padding-bottom:10px; border-bottom:1px solid var(--hc-border); }
+#root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading h2 { margin:0; color:var(--hc-text); font-size:15px; font-weight:600; }
 #root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading p,
 #root .hbdr-dashboard-scoped .hbdr-dashboard-scope-caption { margin:4px 0 0; color:var(--hc-text-3); font-size:12px; }
 #root .hbdr-dashboard-scoped .hbdr-dashboard-scope-heading .hbdr-dashboard-design-cluster { flex:0 1 280px; min-width:0; width:auto !important; max-width:45%; }

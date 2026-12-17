@@ -52,3 +52,19 @@ the existing plan enters Configuring until activation completes.
 Protection plan saves acquire foreign-key locks on the referenced clusters before locking applications. Agent inventory also locks the cluster before updating applications, which keeps concurrent saves and inventory refreshes from waiting on one another in reverse order.
 
 Cluster list responses expose `visibleNamespaceCount` for the same application inventory used by Application DR, Dashboard coverage, and Cluster Details. Application list responses mark internal namespaces with `drInternalNamespace`. The two fields share a PostgreSQL visibility predicate. Raw inventory and its reported counts remain available for cluster management.
+
+### Interactive sessions
+
+The built-in identity provider issues one-hour sessions for password login and
+SaaS automatic sign-in. The authenticated `POST /api/v1/auth/session/renew`
+endpoint extends an active session by one hour, capped at eight hours from
+creation. It does not rotate the bearer token or revive an expired or revoked
+session. The browser only requests renewal on trusted pointer, keyboard or
+scroll input in a visible tab, throttled to one request every 30 seconds.
+Background reads and task polling do not extend the session.
+
+The browser warns within five minutes of expiry. Tabs with the same account
+and token synchronize newer expiration times. A new sign-in restores the last
+page. An unsubmitted DR configuration can be restored in the same tab and
+account from memory. Explicit logout, another account or reload discards
+that draft. Backend task execution is independent of the browser session.

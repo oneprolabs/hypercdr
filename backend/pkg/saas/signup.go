@@ -252,7 +252,7 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user stri
 		}
 		internal(w)
 	}
-	sess, e := s.identity.CreateSession(r.Context(), user, 8*time.Hour)
+	sess, e := s.identity.CreateSession(r.Context(), user, time.Hour)
 	if e != nil {
 		failed()
 		return

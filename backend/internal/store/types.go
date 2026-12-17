@@ -113,6 +113,7 @@ type IdentityRepository interface {
 	SetUserPassword(id string, password string, mustChangePassword bool) (User, bool, error)
 	CreatePlatformSession(userID string, ttl time.Duration) (PlatformSession, error)
 	AuthenticatePlatformSession(token string) (User, bool, error)
+	RenewPlatformSession(ctx context.Context, token string) (time.Time, bool, error)
 	DeletePlatformSession(token string) error
 	CreatePasswordResetToken(email string, ttl time.Duration) (string, bool, error)
 	ResetPassword(token string, password string) (User, error)

@@ -36,6 +36,9 @@ func (p storeIdentityProvider) AuthenticateSession(_ context.Context, token stri
 	user, found, err := p.store.AuthenticatePlatformSession(token)
 	return identityFromStore(user), found, err
 }
+func (p storeIdentityProvider) RenewSession(ctx context.Context, token string) (time.Time, bool, error) {
+	return p.store.RenewPlatformSession(ctx, token)
+}
 func (p storeIdentityProvider) DeleteSession(_ context.Context, token string) error {
 	return p.store.DeletePlatformSession(token)
 }

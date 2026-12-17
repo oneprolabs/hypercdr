@@ -29,7 +29,11 @@ export function readStoredAuthSession(): AuthSession | null {
 
 export function writeStoredAuthSession(session: AuthSession) {
   try {
-    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+    const current = readStoredAuthSession();
+    const expiry = current?.session.token === session.session.token &&
+      Date.parse(current.session.expiresAt) > Date.parse(session.session.expiresAt)
+      ? current.session.expiresAt : session.session.expiresAt;
+    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ ...session, session: { ...session.session, expiresAt: expiry } }));
   } catch {
     // The in-memory session still keeps the current tab signed in.
   }
