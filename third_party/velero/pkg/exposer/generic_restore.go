@@ -468,6 +468,18 @@ func (e *genericRestoreExposer) rebindVolume(ctx context.Context, ownerObject co
 		}
 		claim, err := kube.CreatePreboundRestorePVC(ctx, e.kubeClient.CoreV1(), released, template)
 		if err != nil {
+			if apierrors.IsAlreadyExists(err) {
+				actual, getErr := e.kubeClient.CoreV1().PersistentVolumeClaims(targetNamespace).Get(ctx, targetPVCName, metav1.GetOptions{})
+				// The target claim won the race. Remove the reservation made on
+				// the restored PV so the existing claim remains untouched.
+				if clearErr := clearRestorePVReservation(ctx, e.kubeClient, released.Name, targetNamespace, targetPVCName); clearErr != nil {
+					return errors.Wrapf(clearErr, "target PVC %s/%s already exists with expected PV %q; failed to clear restore PV reservation", targetNamespace, targetPVCName, released.Name)
+				}
+				if getErr == nil {
+					return errors.Errorf("target PVC %s/%s already exists with PV %q; expected restored PV %q", targetNamespace, targetPVCName, actual.Spec.VolumeName, released.Name)
+				}
+				return errors.Wrapf(getErr, "target PVC %s/%s already exists; expected restored PV %q", targetNamespace, targetPVCName, released.Name)
+			}
 			return err
 		}
 		if err := kube.WaitPreboundRestorePVC(ctx, e.kubeClient.CoreV1(), claim, timeout); err != nil {
@@ -516,6 +528,20 @@ func (e *genericRestoreExposer) rebindVolume(ctx context.Context, ownerObject co
 	}
 
 	return nil
+}
+
+func clearRestorePVReservation(ctx context.Context, client kubernetes.Interface, pvName, namespace, claimName string) error {
+	pv, err := client.CoreV1().PersistentVolumes().Get(ctx, pvName, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if pv.Spec.ClaimRef == nil || pv.Spec.ClaimRef.Namespace != namespace || pv.Spec.ClaimRef.Name != claimName {
+		return nil
+	}
+	updated := pv.DeepCopy()
+	updated.Spec.ClaimRef = nil
+	_, err = client.CoreV1().PersistentVolumes().Update(ctx, updated, metav1.UpdateOptions{})
+	return err
 }
 
 func (e *genericRestoreExposer) createRestorePod(
