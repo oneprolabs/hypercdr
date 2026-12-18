@@ -31,10 +31,11 @@ func (failure *StripeError) Error() string {
 var stripeErrorField = regexp.MustCompile(`^[a-zA-Z0-9_.\[\]-]{1,120}$`)
 
 type StripeConfig struct {
-	Mode          string
-	SecretKey     string
-	WebhookSecret string
-	Prices        map[string]string
+	Mode                  string
+	SecretKey             string
+	WebhookSecret         string
+	PortalConfigurationID string
+	Prices                map[string]string
 }
 
 func (config StripeConfig) BillingMode() string {
@@ -70,6 +71,7 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 	allowed := map[string]bool{"HCDR_STRIPE_MODE": true, "HCDR_STRIPE_SECRET_KEY": true, "HCDR_STRIPE_WEBHOOK_SECRET": true, "HCDR_STRIPE_STANDARD_PRICE_ID": true, "HCDR_STRIPE_BUSINESS_PRICE_ID": true}
 	allowed["HCDR_STRIPE_FLEX_MONTHLY_PRICE_ID"] = true
 	allowed["HCDR_STRIPE_FLEX_ANNUAL_PRICE_ID"] = true
+	allowed["HCDR_STRIPE_PORTAL_CONFIGURATION"] = true
 	for _, line := range strings.Split(string(body), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -99,6 +101,10 @@ func LoadStripeConfig(path string) (StripeConfig, error) {
 	}
 	config.SecretKey = values["HCDR_STRIPE_SECRET_KEY"]
 	config.WebhookSecret = values["HCDR_STRIPE_WEBHOOK_SECRET"]
+	config.PortalConfigurationID = values["HCDR_STRIPE_PORTAL_CONFIGURATION"]
+	if config.PortalConfigurationID != "" && !strings.HasPrefix(config.PortalConfigurationID, "bpc_") {
+		return config, errors.New("Stripe portal configuration ID is invalid")
+	}
 	if config.WebhookSecret != "" && !strings.HasPrefix(config.WebhookSecret, "whsec_") {
 		return config, errors.New("Stripe webhook secret is invalid")
 	}
