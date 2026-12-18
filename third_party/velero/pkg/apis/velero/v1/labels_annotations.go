@@ -168,6 +168,12 @@ const (
 	// DynamicPVRestoreLabel is the label key for dynamic PV restore
 	DynamicPVRestoreLabel = "velero.io/dynamic-pv-restore"
 
+	// RestoreTargetClaimAnnotation carries the deferred PVC template on a DataDownload.
+	RestoreTargetClaimAnnotation = "hypercdr.io/restore-target-claim"
+
+	// DeferredRestoreClaimsAnnotation selects explicit PVC creation after data restore.
+	DeferredRestoreClaimsAnnotation = "hypercdr.io/deferred-restore-claims"
+
 	// DataUploadNameAnnotation is the label key for the DataUpload name
 	DataUploadNameAnnotation = "velero.io/data-upload-name"
 

@@ -211,7 +211,11 @@ func (s *Service) subscriptionPortal(w http.ResponseWriter, r *http.Request, pri
 				return
 			}
 		}
-		err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where stripe_billing_settings.billing_mode=stripe_active_mode() and singleton`).Scan(&config.ID)
+		if s.cfg.Stripe.PortalConfigurationID != "" {
+			config.ID = s.cfg.Stripe.PortalConfigurationID
+		} else {
+			err = s.db.QueryRowContext(ctx, `select portal_configuration_id from stripe_billing_settings where stripe_billing_settings.billing_mode=stripe_active_mode() and singleton`).Scan(&config.ID)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			err = s.stripe.Request(ctx, "POST", "/billing_portal/configurations", "hcdr-"+s.stripeKeyMode()+"-portal-config-"+instance+"-v1", url.Values{"features[customer_update][enabled]": {"true"}, "features[customer_update][allowed_updates][0]": {"email"}, "features[invoice_history][enabled]": {"true"}, "features[payment_method_update][enabled]": {"true"}, "features[subscription_cancel][enabled]": {"true"}, "features[subscription_cancel][mode]": {"at_period_end"}, "features[subscription_update][enabled]": {"false"}}, &config)
 			if err == nil && config.ID != "" {

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -481,9 +482,20 @@ func (r *DataDownloadReconciler) OnDataDownloadCompleted(ctx context.Context, na
 	}
 
 	objRef := getDataDownloadOwnerObject(&dd)
-	err := r.restoreExposer.RebindVolume(ctx, objRef, dd.Spec.TargetVolume.PVC, dd.Spec.TargetVolume.Namespace, dd.Spec.OperationTimeout.Duration)
+	template, err := restoreTargetClaimTemplate(&dd)
+	if err == nil {
+		if template == nil {
+			err = r.restoreExposer.RebindVolume(ctx, objRef, dd.Spec.TargetVolume.PVC, dd.Spec.TargetVolume.Namespace, dd.Spec.OperationTimeout.Duration)
+		} else if exposer, ok := r.restoreExposer.(interface {
+			BindRestoredVolume(context.Context, corev1api.ObjectReference, *corev1api.PersistentVolumeClaim, time.Duration) error
+		}); ok {
+			err = exposer.BindRestoredVolume(ctx, objRef, template, dd.Spec.OperationTimeout.Duration)
+		} else {
+			err = errors.New("restore exposer does not support deferred target claims")
+		}
+	}
 	if err != nil {
-		log.WithError(err).Error("Failed to rebind PV to target PVC on completion")
+		_, _ = r.errorOut(ctx, &dd, err, "restored volume could not be bound to the target PVC", log)
 		return
 	}
 
@@ -865,6 +877,21 @@ func (r *DataDownloadReconciler) closeDataPath(ctx context.Context, ddName strin
 	r.dataPathMgr.RemoveAsyncBR(ddName)
 }
 
+func restoreTargetClaimTemplate(dd *velerov2alpha1api.DataDownload) (*corev1api.PersistentVolumeClaim, error) {
+	raw := dd.Annotations[velerov1api.RestoreTargetClaimAnnotation]
+	if raw == "" {
+		return nil, nil
+	}
+	var claim corev1api.PersistentVolumeClaim
+	if err := json.Unmarshal([]byte(raw), &claim); err != nil {
+		return nil, errors.Wrap(err, "decode deferred target claim")
+	}
+	if claim.Name != dd.Spec.TargetVolume.PVC || claim.Namespace != dd.Spec.TargetVolume.Namespace {
+		return nil, errors.New("deferred claim template does not match the DataDownload target")
+	}
+	return &claim, nil
+}
+
 func (r *DataDownloadReconciler) setupExposeParam(dd *velerov2alpha1api.DataDownload) (exposer.GenericRestoreExposeParam, error) {
 	log := r.logger.WithField("datadownload", dd.Name)
 
@@ -936,7 +963,13 @@ func (r *DataDownloadReconciler) setupExposeParam(dd *velerov2alpha1api.DataDown
 		}
 	}
 
+	template, err := restoreTargetClaimTemplate(dd)
+	if err != nil {
+		return exposer.GenericRestoreExposeParam{}, err
+	}
+
 	return exposer.GenericRestoreExposeParam{
+		TargetClaimTemplate:   template,
 		TargetPVCName:         dd.Spec.TargetVolume.PVC,
 		TargetNamespace:       dd.Spec.TargetVolume.Namespace,
 		HostingPodLabels:      hostingPodLabels,

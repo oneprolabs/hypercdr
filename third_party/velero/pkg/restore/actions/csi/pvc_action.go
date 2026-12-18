@@ -90,7 +90,7 @@ func (p *pvcRestoreItemAction) Execute(
 	logger.Info("Starting PVCRestoreItemAction for PVC")
 
 	// If PVC already exists, returns early.
-	if p.isResourceExist(pvc, *input.Restore) {
+	if input.Restore.Annotations[velerov1api.DeferredRestoreClaimsAnnotation] != "true" && p.isResourceExist(pvc, *input.Restore) {
 		logger.Warnf("PVC already exists. Skip restore this PVC.")
 		return &velero.RestoreItemActionExecuteOutput{
 			UpdatedItem: input.Item,
@@ -106,6 +106,7 @@ func (p *pvcRestoreItemAction) Execute(
 	}
 
 	operationID := ""
+	deferredClaim := false
 
 	additionalItems := []velero.ResourceIdentifier{}
 	if boolptr.IsSetToFalse(input.Restore.Spec.RestorePVs) {
@@ -154,6 +155,7 @@ func (p *pvcRestoreItemAction) Execute(
 			}
 			logger.Infof("DataDownload %s/%s is created successfully.",
 				dataDownload.Namespace, dataDownload.Name)
+			deferredClaim = input.Restore.Annotations[velerov1api.DeferredRestoreClaimsAnnotation] == "true"
 		} else {
 			//CSI restore
 			vsName, nameOK := pvcFromBackup.Annotations[velerov1api.VolumeSnapshotLabel]
@@ -188,6 +190,7 @@ func (p *pvcRestoreItemAction) Execute(
 	return &velero.RestoreItemActionExecuteOutput{
 		UpdatedItem:     &unstructured.Unstructured{Object: pvcMap},
 		OperationID:     operationID,
+		SkipRestore:     deferredClaim,
 		AdditionalItems: additionalItems,
 	}, nil
 }
@@ -457,24 +460,39 @@ func restoreFromDataUploadResult(
 			restore.Name)
 	}
 	pvc.Spec.VolumeName = ""
-	if pvc.Spec.Selector == nil {
-		pvc.Spec.Selector = &metav1.LabelSelector{}
+	dataDownload := newDataDownload(restore, backup, dataUploadResult, pvc, newNamespace, operationID)
+	if restore.Annotations[velerov1api.DeferredRestoreClaimsAnnotation] == "true" {
+		template := corev1api.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Namespace: newNamespace, Name: pvc.Name, Labels: pvc.Labels},
+			Spec:       *pvc.Spec.DeepCopy(),
+		}
+		if raw := restore.Annotations["hypercdr.io/restore-storage-mappings"]; raw != "" && template.Spec.StorageClassName != nil {
+			var mappings map[string]string
+			if err := json.Unmarshal([]byte(raw), &mappings); err != nil {
+				return nil, errors.Wrap(err, "decode deferred restore storage mappings")
+			}
+			if mapped, ok := mappings[*template.Spec.StorageClassName]; ok {
+				template.Spec.StorageClassName = &mapped
+			}
+		}
+		template.Spec.DataSource = nil
+		template.Spec.DataSourceRef = nil
+		raw, err := json.Marshal(template)
+		if err != nil {
+			return nil, errors.Wrap(err, "encode deferred target claim")
+		}
+		dataDownload.Annotations = map[string]string{velerov1api.RestoreTargetClaimAnnotation: string(raw)}
+	} else {
+		if pvc.Spec.Selector == nil {
+			pvc.Spec.Selector = &metav1.LabelSelector{}
+		}
+		if pvc.Spec.Selector.MatchLabels == nil {
+			pvc.Spec.Selector.MatchLabels = make(map[string]string)
+		}
+		pvc.Spec.Selector.MatchLabels[velerov1api.DynamicPVRestoreLabel] = label.
+			GetValidName(fmt.Sprintf("%s.%s.%s", newNamespace, pvc.Name, utilrand.String(GenerateNameRandomLength)))
 	}
-	if pvc.Spec.Selector.MatchLabels == nil {
-		pvc.Spec.Selector.MatchLabels = make(map[string]string)
-	}
-	pvc.Spec.Selector.MatchLabels[velerov1api.DynamicPVRestoreLabel] = label.
-		GetValidName(fmt.Sprintf("%s.%s.%s", newNamespace,
-			pvc.Name, utilrand.String(GenerateNameRandomLength)))
 
-	dataDownload := newDataDownload(
-		restore,
-		backup,
-		dataUploadResult,
-		pvc,
-		newNamespace,
-		operationID,
-	)
 	err = crClient.Create(ctx, dataDownload)
 	if err != nil {
 		return nil, errors.Wrapf(err, "fail to create DataDownload")

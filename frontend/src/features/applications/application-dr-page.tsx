@@ -488,8 +488,8 @@ export default function ApplicationDrPage(props: {
 	if (cleaningPlanIds.includes(app.protectionPlanId) && plan?.status !== 'cleanup_failed') {
 		return { ...(plan || { id: app.protectionPlanId }), status: 'cleaning' } as ApiProtectionPlan;
 	}
-	if (plan && ['pending_activation', 'configuring', 'activating_storage', 'activating_schedule'].includes(plan.status || '') && (configuringPlanIds.includes(app.protectionPlanId) || unitMembers(app).some(member => configuringAppNames.includes(member.name)))) {
-		return { ...(plan || { id: app.protectionPlanId }), status: 'configuring' } as ApiProtectionPlan;
+	if (!plan?.status && configuringPlanIds.includes(app.protectionPlanId)) {
+		return { ...plan, id: app.protectionPlanId, status: 'configuring' } as ApiProtectionPlan;
 	}
 	return plan;
   };
@@ -3246,12 +3246,17 @@ export default function ApplicationDrPage(props: {
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSyncTaskDetail(null)} className="absolute inset-0 bg-slate-900/15" />
             <motion.aside initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 34 }} transition={{ duration: 0.18, ease: 'easeOut' }} className="hbdr-filter-drawer hbdr-dr-task-log-drawer" role="dialog" aria-modal="true" aria-labelledby="dr-config-error-title">
               <div className="hbdr-filter-drawer-head">
-                <div><strong id="dr-config-error-title">{syncTaskDetail.task.type === 'storage-sync' ? 'DR Configuration Details' : syncTaskDetail.task.type === 'drill' ? 'Drill Details' : syncTaskDetail.task.type === 'takeover' ? 'Takeover Details' : syncTaskDetail.task.type === 'backup' ? 'Sync Details' : syncTaskDetail.task.type === 'protection-cleanup' ? 'DR Cleanup Details' : 'Task Details'}</strong><span>Plan: {unitNamespaces(syncTaskDetail.app).join(', ') || 'Unavailable'}</span></div>
+                <div><strong id="dr-config-error-title">{['storage-sync', 'schedule-sync'].includes(syncTaskDetail.task.type) ? 'DR Configuration Details' : syncTaskDetail.task.type === 'drill' ? 'Drill Details' : syncTaskDetail.task.type === 'takeover' ? 'Takeover Details' : syncTaskDetail.task.type === 'backup' ? 'Sync Details' : syncTaskDetail.task.type === 'protection-cleanup' ? 'DR Cleanup Details' : 'Task Details'}</strong><span>Plan: {unitNamespaces(syncTaskDetail.app).join(', ') || 'Unavailable'}</span></div>
                 <button type="button" onClick={() => setSyncTaskDetail(null)} aria-label="Close task details"><X size={18} /></button>
               </div>
               <div className="hbdr-filter-drawer-body">
             {(() => {
               const events = drTaskEvents[syncTaskDetail.task.id] || [];
+              const isConfiguration = ['storage-sync', 'schedule-sync'].includes(syncTaskDetail.task.type);
+              const plan = isConfiguration ? protectionPlanForApp(syncTaskDetail.app) : undefined;
+              const configurationStatus = drStatusForPlan(plan?.status);
+              const configurationReady = isProtectionPlanReady(plan?.status);
+              const configurationFailed = configurationStatus.tone === 'warn' && !configurationReady;
               const failure = syncTaskDetail.failure || taskFailureSummary(syncTaskDetail.task, events);
               const details = taskFailureDetails(syncTaskDetail.task, events);
               const showError = isFailedStatus(syncTaskDetail.task.status) || taskHasWarning(syncTaskDetail.task);
@@ -3268,7 +3273,16 @@ export default function ApplicationDrPage(props: {
                     updateSyncTaskDetail(previous => previous?.task.id === latest.id ? { ...previous, task: preferTaskSnapshot(previous.task, latest) } : previous);
                   }} />
                   {showError && <TaskErrorDetailBlock failure={failure} details={details} />}
-                  <TaskFinalResult task={syncTaskDetail.task} events={events} />
+                  {isConfiguration ? (
+                    <div
+                      className={`hbdr-task-final-result${configurationFailed ? ' is-failed' : configurationStatus.tone === 'warn' ? ' is-warning' : configurationReady ? ' is-succeeded' : ' is-running'}`}
+                      role="status"
+                    >
+                      <small>{configurationReady || configurationFailed ? 'Final result' : 'DR configuration status'}</small>
+                      <strong>{configurationStatus.label}</strong>
+                      <span>{configurationStatus.title}</span>
+                    </div>
+                  ) : <TaskFinalResult task={syncTaskDetail.task} events={events} />}
                 </div>
               );
             })()}
@@ -3276,7 +3290,7 @@ export default function ApplicationDrPage(props: {
               <div className="hbdr-filter-drawer-actions">
                 {(() => {
                   const plan = protectionPlanForApp(syncTaskDetail.app);
-                  const retryable = syncTaskDetail.task.type === 'storage-sync' && canRetryDrActivation(plan?.status);
+                  const retryable = ['storage-sync', 'schedule-sync'].includes(syncTaskDetail.task.type) && canRetryDrActivation(plan?.status);
                   return retryable ? (
                     <button type="button" onClick={() => {
                       const app = syncTaskDetail.app;

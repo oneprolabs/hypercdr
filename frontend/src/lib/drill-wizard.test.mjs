@@ -93,9 +93,9 @@ test('application activity polling includes restore points for live row updates'
   assert.match(page, /completedSyncTaskKey, loadApplicationRecoveryData/);
 });
 
-test('removed plans never fall back to configuring and cleanup clears activation hints', () => {
+test('only known submissions fall back to configuring and cleanup clears activation hints', () => {
   const page = readFileSync(new URL('../features/applications/application-dr-page.tsx', import.meta.url), 'utf8');
-  assert.match(page, /if \(plan && \['pending_activation', 'configuring', 'activating_storage', 'activating_schedule'\]\.includes/);
+  assert.match(page, /if \(!plan\?\.status && configuringPlanIds\.includes\(app\.protectionPlanId\)\)/);
   const cleanup = page.slice(page.indexOf('const deleteDrConfiguration ='), page.indexOf('const cleanupDrillResources ='));
   assert.match(cleanup, /setConfiguringPlanIds\(previous => previous\.filter/);
   assert.match(cleanup, /setConfiguringAppNames\(previous => previous\.filter/);

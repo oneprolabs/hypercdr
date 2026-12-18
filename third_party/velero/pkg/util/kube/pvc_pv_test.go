@@ -2049,3 +2049,52 @@ func TestGetVolumeTopology(t *testing.T) {
 		})
 	}
 }
+
+func TestCreatePreboundRestorePVC(t *testing.T) {
+	ctx := t.Context()
+	pv := &corev1api.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: "restored-pv", ResourceVersion: "7"},
+		Spec: corev1api.PersistentVolumeSpec{
+			PersistentVolumeReclaimPolicy: corev1api.PersistentVolumeReclaimRetain,
+			ClaimRef:                      &corev1api.ObjectReference{Namespace: "velero", Name: "temporary", UID: "old-uid"},
+		},
+	}
+	target := &corev1api.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "drill", Name: "data-mysql-0"},
+	}
+	client := fake.NewSimpleClientset(pv)
+	created, err := CreatePreboundRestorePVC(ctx, client.CoreV1(), pv, target)
+	require.NoError(t, err)
+	require.Len(t, client.Actions(), 2)
+	reservation, ok := client.Actions()[0].(clientTesting.UpdateAction)
+	require.True(t, ok)
+	reserved := reservation.GetObject().(*corev1api.PersistentVolume)
+	assert.Equal(t, "7", reserved.ResourceVersion)
+	assert.Equal(t, target.Namespace, reserved.Spec.ClaimRef.Namespace)
+	assert.Equal(t, target.Name, reserved.Spec.ClaimRef.Name)
+	assert.Empty(t, reserved.Spec.ClaimRef.UID)
+	assert.Equal(t, pv.Name, created.Spec.VolumeName)
+	assert.Empty(t, target.Spec.VolumeName)
+}
+
+func TestWaitPreboundRestorePVCChecksClaimIdentity(t *testing.T) {
+	ctx := t.Context()
+	claim := &corev1api.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "drill", Name: "data-mysql-0", UID: "current"},
+		Spec:       corev1api.PersistentVolumeClaimSpec{VolumeName: "restored-pv"},
+		Status:     corev1api.PersistentVolumeClaimStatus{Phase: corev1api.ClaimBound},
+	}
+	pv := &corev1api.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: claim.Spec.VolumeName},
+		Spec: corev1api.PersistentVolumeSpec{
+			ClaimRef: &corev1api.ObjectReference{Namespace: claim.Namespace, Name: claim.Name, UID: "old"},
+		},
+		Status: corev1api.PersistentVolumeStatus{Phase: corev1api.VolumeBound},
+	}
+	client := fake.NewSimpleClientset(claim, pv)
+	require.ErrorContains(t, WaitPreboundRestorePVC(ctx, client.CoreV1(), claim, time.Second), "references unexpected PVC")
+	pv.Spec.ClaimRef.UID = claim.UID
+	_, err := client.CoreV1().PersistentVolumes().Update(ctx, pv, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, WaitPreboundRestorePVC(ctx, client.CoreV1(), claim, time.Second))
+}
