@@ -32,7 +32,7 @@ const SYNC_STAGE_DEFINITIONS = [
 const STORAGE_SYNC_STAGE_DEFINITIONS = [
   { id: 'preparing_storage', name: 'Preparing Storage Configuration' },
   { id: 'validating_storage', name: 'Validating Object Storage' },
-  { id: 'finalizing_storage', name: 'Completing DR Configuration' },
+  { id: 'finalizing_storage', name: 'Completing Storage Setup' },
 ];
 
 export function keyTaskEvents(events: ApiTaskEvent[]): ApiTaskEvent[] {

@@ -44,6 +44,11 @@ func TestOnDemandStoragePreparationRequiresFreshAcknowledgement(t *testing.T) {
 					}
 				}
 				current.SetAnnotations(annotations)
+				if failure == "validate" {
+					if err := unstructured.SetNestedField(current.Object, "dial tcp: lookup bucket.example on 10.0.0.10:53: no such host", "status", "message"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				return true, current, nil
 			})
 			runtimeManager := NewDynamicManifestApplierWithClient(cli)
@@ -70,8 +75,13 @@ func TestOnDemandStoragePreparationRequiresFreshAcknowledgement(t *testing.T) {
 			if failure == "timeout" && (!errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "Velero storage validation")) {
 				t.Fatalf("expected a validation-specific deadline error, got %v", err)
 			}
-			if failure == "validate" && strings.Contains(strings.Join(operations, ","), "sync") {
-				t.Fatal("sync started after validation failed")
+			if failure == "validate" {
+				if strings.Contains(strings.Join(operations, ","), "sync") {
+					t.Fatal("sync started after validation failed")
+				}
+				if !strings.Contains(err.Error(), "Object storage DNS lookup failed for bucket.example.") {
+					t.Fatalf("validation failure did not retain the endpoint diagnostic: %v", err)
+				}
 			}
 			stored, err := cli.Resource(storageLocationResource).Namespace("agent").Get(t.Context(), "store", metav1.GetOptions{})
 			if err != nil {
@@ -104,5 +114,19 @@ func TestOnDemandStorageRejectsDowngradedManagedLocation(t *testing.T) {
 	}
 	if err := applier.PrepareObjectStorage(t.Context(), "agent", "store", ""); err != nil {
 		t.Fatalf("legacy unmanaged storage compatibility failed: %v", err)
+	}
+}
+
+func TestStorageValidationDiagnostic(t *testing.T) {
+	for _, tc := range []struct{ message, want string }{
+		{`Get "https://bucket.example/?X-Amz-Signature=secret": dial tcp: lookup bucket.example on 10.0.0.10:53: no such host`, "Object storage DNS lookup failed for bucket.example."},
+		{"dial tcp: lookup bucket.example: no such host", "Object storage DNS lookup failed for bucket.example."},
+		{"operation error S3: ListObjectsV2, StatusCode: 403, api error AccessDenied", "Object storage denied access (AccessDenied or HTTP 403)."},
+		{"Get endpoint: x509: certificate signed by unknown authority", "Object storage TLS verification or handshake failed."},
+		{`unknown provider error with https://example/?X-Amz-Signature=secret`, ""},
+	} {
+		if got := storageValidationDiagnostic(tc.message); got != tc.want {
+			t.Errorf("storageValidationDiagnostic() = %q, want %q", got, tc.want)
+		}
 	}
 }

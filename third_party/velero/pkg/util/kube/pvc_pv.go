@@ -223,6 +223,67 @@ func RebindPVC(ctx context.Context, pvcGetter corev1client.CoreV1Interface,
 	return updated, nil
 }
 
+// CreatePreboundRestorePVC assigns a retained restore PV to the target claim
+// before creating the claim, so dynamic provisioning cannot win the binding.
+func CreatePreboundRestorePVC(ctx context.Context, client corev1client.CoreV1Interface,
+	pv *corev1api.PersistentVolume, target *corev1api.PersistentVolumeClaim) (*corev1api.PersistentVolumeClaim, error) {
+	if pv.Spec.PersistentVolumeReclaimPolicy != corev1api.PersistentVolumeReclaimRetain {
+		return nil, errors.Errorf("restore PV %s must be retained before handoff", pv.Name)
+	}
+
+	reserved := pv.DeepCopy()
+	reserved.Spec.ClaimRef = &corev1api.ObjectReference{
+		APIVersion: "v1",
+		Kind:       "PersistentVolumeClaim",
+		Namespace:  target.Namespace,
+		Name:       target.Name,
+	}
+	delete(reserved.Annotations, KubeAnnBoundByController)
+	if _, err := client.PersistentVolumes().Update(ctx, reserved, metav1.UpdateOptions{}); err != nil {
+		return nil, errors.Wrapf(err, "reserve restore PV %s for %s/%s", pv.Name, target.Namespace, target.Name)
+	}
+
+	claim := target.DeepCopy()
+	claim.Spec.VolumeName = pv.Name
+	delete(claim.Annotations, KubeAnnBindCompleted)
+	delete(claim.Annotations, KubeAnnBoundByController)
+	delete(claim.Annotations, KubeAnnSelectedNode)
+	created, err := client.PersistentVolumeClaims(claim.Namespace).Create(ctx, claim, metav1.CreateOptions{})
+	if err != nil {
+		return nil, errors.Wrapf(err, "create target PVC %s/%s prebound to PV %s", claim.Namespace, claim.Name, pv.Name)
+	}
+	return created, nil
+}
+
+// WaitPreboundRestorePVC confirms both sides of the handoff, including the
+// claim UID, before a restore can release its workload.
+func WaitPreboundRestorePVC(ctx context.Context, client corev1client.CoreV1Interface,
+	claim *corev1api.PersistentVolumeClaim, timeout time.Duration) error {
+	return wait.PollUntilContextTimeout(ctx, waitInternal, timeout, true, func(ctx context.Context) (bool, error) {
+		current, err := client.PersistentVolumeClaims(claim.Namespace).Get(ctx, claim.Name, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		if current.UID != claim.UID || current.Spec.VolumeName != claim.Spec.VolumeName {
+			return false, errors.Errorf("target PVC %s/%s changed during restore handoff: current PV %q, expected PV %q",
+				claim.Namespace, claim.Name, current.Spec.VolumeName, claim.Spec.VolumeName)
+		}
+		pv, err := client.PersistentVolumes().Get(ctx, claim.Spec.VolumeName, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		ref := pv.Spec.ClaimRef
+		if ref == nil {
+			return false, nil
+		}
+		if ref.Name != claim.Name || ref.Namespace != claim.Namespace || (ref.UID != "" && ref.UID != claim.UID) {
+			return false, errors.Errorf("restore PV %s references unexpected PVC %s/%s (UID %s)",
+				pv.Name, ref.Namespace, ref.Name, ref.UID)
+		}
+		return ref.UID != "" && current.Status.Phase == corev1api.ClaimBound && pv.Status.Phase == corev1api.VolumeBound, nil
+	})
+}
+
 // ResetPVBinding resets the binding info of a PV and adds the required labels so as to make it ready for binding
 func ResetPVBinding(ctx context.Context, pvGetter corev1client.CoreV1Interface, pv *corev1api.PersistentVolume,
 	labels map[string]string, pvc *corev1api.PersistentVolumeClaim) (*corev1api.PersistentVolume, error) {

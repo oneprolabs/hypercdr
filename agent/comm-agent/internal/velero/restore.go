@@ -115,6 +115,17 @@ func BuildRestoreManifest(input RestoreBuildInput) (RestoreManifest, error) {
 		StorageClassMappings: input.Command.StorageClassMappings,
 		ImageMappings:        input.Command.ImageMappings,
 	}
+	if input.TaskType == "drill" {
+		mappings, err := json.Marshal(input.Command.StorageClassMappings)
+		if err != nil {
+			return RestoreManifest{}, fmt.Errorf("encode deferred restore storage mappings: %w", err)
+		}
+		manifest.Metadata.Annotations = map[string]string{
+			"hypercdr.io/deferred-restore-claims":  "true",
+			"hypercdr.io/restore-storage-mappings": string(mappings),
+		}
+	}
+
 	manifest.Spec.ResourceModifier = &TypedLocalObjectReference{
 		APIGroup: stringPtr(""),
 		Kind:     "configmap",

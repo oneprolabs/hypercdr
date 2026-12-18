@@ -29812,6 +29812,12 @@ html[data-theme='dark'] #root .premium-app.hbdr-workspace .hbdr-task-status-inli
 #root .hbdr-dr-task-log-drawer .hbdr-task-detail-events .hbdr-timeline-title { font-weight: 400; }
 #root .hbdr-dr-task-log-drawer .hbdr-task-final-result strong { font-weight: 600; }
 #root .hbdr-dr-task-log-drawer .hbdr-task-final-result span { font-weight: 400; }
+#root .hbdr-dr-task-log-drawer .hbdr-task-final-result.is-running {
+  background: var(--hc-surface);
+  border-color: var(--hc-border-strong);
+  border-left-color: var(--hc-accent);
+}
+#root .hbdr-dr-task-log-drawer .hbdr-task-final-result.is-running :is(strong, span) { color: var(--hc-text); }
 html[data-theme='dark'] #root .hbdr-dr-task-log-drawer .hbdr-task-detail-section {
   background: var(--hc-surface); border-color: var(--hc-border-strong);
 }
