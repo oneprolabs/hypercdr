@@ -158,6 +158,35 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
         </div>
       </section>
 
+      <!-- 订阅价格 -->
+      <section id="pricing" class="section-shell section pricing-section">
+        <div class="section-intro">
+          <p class="kicker">{{ copy.pricing.kicker }}</p>
+          <h2>{{ copy.pricing.title }}</h2>
+          <p>{{ copy.pricing.description }}</p>
+        </div>
+        <div class="pricing-grid">
+          <article v-for="plan in copy.pricing.plans" :key="plan.name" class="pricing-card" :class="{ 'is-featured': plan.featured }">
+            <div class="pricing-card-head">
+              <div>
+                <h3>{{ plan.name }}</h3>
+                <p>{{ plan.summary }}</p>
+              </div>
+              <span v-if="plan.featured" class="pricing-badge">{{ locale === 'zh' ? '推荐' : 'Recommended' }}</span>
+            </div>
+            <div class="pricing-values">
+              <strong>{{ plan.monthly }}</strong>
+              <span v-if="plan.annual">{{ plan.annual }}</span>
+              <small v-if="plan.billing">{{ plan.billing }}</small>
+            </div>
+            <ul>
+              <li v-for="feature in plan.features" :key="feature"><span aria-hidden="true">✓</span>{{ feature }}</li>
+            </ul>
+            <a class="pricing-action" :class="{ 'is-primary': plan.featured }" :href="plan.href" :target="plan.href.startsWith('http') ? '_blank' : undefined" :rel="plan.href.startsWith('http') ? 'noopener noreferrer' : undefined">{{ plan.action }}</a>
+          </article>
+        </div>
+      </section>
+
       <!-- 开源与安装 -->
       <section id="open-source" class="section-shell section install-section">
         <div>
