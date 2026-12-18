@@ -134,6 +134,7 @@ const GITHUB = 'https://github.com/oneprolabs/hypercdr'
 const RELEASES = 'https://github.com/oneprolabs/hypercdr/releases'
 const ISSUES = 'https://github.com/oneprolabs/hypercdr/issues'
 const LOGIN = 'https://app.hypercdr.com/login'
+const CONTACT = 'https://app.hypercdr.com/contact'
 const INSTALL_CMD_TAIL = `curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh | sudo bash -s -- --base-url https://your-host:12443 --install-dir /var/lib/hypercdr --yes`
 const INSTALL_COMMAND_ZH = `# 安装最新版本\n$ ${INSTALL_CMD_TAIL}`
 const INSTALL_COMMAND_EN = `# Install the latest release\n$ ${INSTALL_CMD_TAIL}`
@@ -292,8 +293,8 @@ const zh: HomeCopy = {
         monthly: '定制价格',
         billing: '按合同约定',
         features: ['按合同约定节点容量', '定制服务条款', '联系销售团队获取方案'],
-        action: '联系销售',
-        href: 'mailto:oneprolabs@oneprocloud.com',
+        action: '联系我们',
+        href: CONTACT,
       },
     ],
   },
@@ -323,8 +324,8 @@ const zh: HomeCopy = {
       {
         title: '企业部署',
         description: '正在规划组织内的私有部署？我们可以一起确定平台范围。',
-        linkLabel: '发邮件给我们 ↗',
-        href: 'mailto:oneprolabs@oneprocloud.com',
+        linkLabel: '联系我们 ↗',
+        href: CONTACT,
       },
       {
         title: '技术支持',
@@ -520,8 +521,8 @@ const en: HomeCopy = {
         monthly: 'Custom pricing',
         billing: 'By agreement',
         features: ['Contract-based node capacity', 'Customized service terms', 'Talk to our sales team'],
-        action: 'Contact sales',
-        href: 'mailto:oneprolabs@oneprocloud.com',
+        action: 'Contact us',
+        href: CONTACT,
       },
     ],
   },
@@ -551,8 +552,8 @@ const en: HomeCopy = {
       {
         title: 'Enterprise deployment',
         description: 'Planning a private deployment for your organization? We can help scope the platform.',
-        linkLabel: 'Email us ↗',
-        href: 'mailto:oneprolabs@oneprocloud.com',
+        linkLabel: 'Contact us ↗',
+        href: CONTACT,
       },
       {
         title: 'Technical support',
