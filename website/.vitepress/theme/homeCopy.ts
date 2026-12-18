@@ -83,6 +83,22 @@ export interface HomeCopy {
     description: string
     steps: StepCopy[]
   }
+  pricing: {
+    kicker: string
+    title: string
+    description: string
+    plans: {
+      name: string
+      summary: string
+      monthly: string
+      annual?: string
+      billing?: string
+      features: string[]
+      action: string
+      href: string
+      featured?: boolean
+    }[]
+  }
   openSource: {
     kicker: string
     title: string
@@ -127,6 +143,7 @@ const zh: HomeCopy = {
     { label: '产品能力', href: '#capabilities' },
     { label: '应用场景', href: '#use-cases' },
     { label: '工作原理', href: '#how-it-works' },
+    { label: '订阅价格', href: '#pricing' },
     { label: '文档', href: '/docs/' },
     { label: '开源', href: '#open-source' },
     { label: '联系我们', href: '#contact' },
@@ -244,6 +261,42 @@ const zh: HomeCopy = {
       { title: '目标集群', description: '经过验证的恢复' },
     ],
   },
+  pricing: {
+    kicker: '订阅价格',
+    title: '从免费开始，按集群规模灵活扩展',
+    description: '选择适合当前规模的方案。所有方案都使用同一套 HyperCDR 控制台和容灾工作流。',
+    plans: [
+      {
+        name: 'Free',
+        summary: '适合小型环境和评估使用',
+        monthly: '$0',
+        billing: '永久免费',
+        features: ['最多 2 个 Worker 节点', '无需信用卡', '开源版可直接用于生产'],
+        action: '免费试用',
+        href: LOGIN,
+      },
+      {
+        name: 'Flex',
+        summary: '按 Worker 节点数量计费',
+        monthly: '$49 / 节点 / 月',
+        annual: '$490 / 节点 / 年',
+        billing: '年付相当于 10 个月价格',
+        features: ['覆盖所有已订阅节点', '支持预留扩容容量', '30 天超额宽限期'],
+        action: '订阅 Flex',
+        href: LOGIN,
+        featured: true,
+      },
+      {
+        name: 'Enterprise',
+        summary: '面向大型组织的定制方案',
+        monthly: '定制价格',
+        billing: '按合同约定',
+        features: ['按合同约定节点容量', '定制服务条款', '联系销售团队获取方案'],
+        action: '联系销售',
+        href: 'mailto:oneprolabs@oneprocloud.com',
+      },
+    ],
+  },
   openSource: {
     kicker: '社区',
     title: '开源版可以直接用于生产',
@@ -315,6 +368,7 @@ const en: HomeCopy = {
     { label: 'Capabilities', href: '#capabilities' },
     { label: 'Use cases', href: '#use-cases' },
     { label: 'How it works', href: '#how-it-works' },
+    { label: 'Pricing', href: '#pricing' },
     { label: 'Docs', href: '/en/docs/' },
     { label: 'Open source', href: '#open-source' },
     { label: 'Contact', href: '#contact' },
@@ -433,6 +487,42 @@ const en: HomeCopy = {
       { title: 'HyperCDR Agent', description: 'Secure execution' },
       { title: 'Object storage', description: 'S3-compatible backups' },
       { title: 'Target cluster', description: 'Verified recovery' },
+    ],
+  },
+  pricing: {
+    kicker: 'Pricing',
+    title: 'Start free, then scale with your clusters',
+    description: 'Choose the plan that fits your current footprint. Every plan uses the same HyperCDR console and recovery workflows.',
+    plans: [
+      {
+        name: 'Free',
+        summary: 'For small environments and evaluation',
+        monthly: '$0',
+        billing: 'Forever free',
+        features: ['Up to 2 worker nodes', 'No credit card required', 'Open source edition ready for production'],
+        action: 'Try free',
+        href: LOGIN,
+      },
+      {
+        name: 'Flex',
+        summary: 'Node-based pricing for growing teams',
+        monthly: '$49 / node / month',
+        annual: '$490 / node / year',
+        billing: 'Annual billing is 10 monthly payments',
+        features: ['All subscribed nodes included', 'Reserve capacity for expansion', '30-day over-quota grace period'],
+        action: 'Subscribe to Flex',
+        href: LOGIN,
+        featured: true,
+      },
+      {
+        name: 'Enterprise',
+        summary: 'Tailored for larger organizations',
+        monthly: 'Custom pricing',
+        billing: 'By agreement',
+        features: ['Contract-based node capacity', 'Customized service terms', 'Talk to our sales team'],
+        action: 'Contact sales',
+        href: 'mailto:oneprolabs@oneprocloud.com',
+      },
     ],
   },
   openSource: {
