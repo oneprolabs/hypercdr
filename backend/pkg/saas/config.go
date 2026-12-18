@@ -148,6 +148,7 @@ func (s *Service) Routes() []platform.Route {
 		}})
 	}
 	public("GET "+auth+"/config", (*Service).configuration)
+	public("POST /api/v1/saas/contact", (*Service).contactRequest)
 	public("POST "+auth+"/email/verify", (*Service).verifyBoundEmail)
 	private("GET /api/v1/saas/account/email", (*Service).boundEmail)
 	private("POST /api/v1/saas/account/email", (*Service).requestBoundEmail)

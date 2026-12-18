@@ -19,6 +19,7 @@ import { RequiredPasswordChange, PasswordChangeSuccess, PasswordRecoveryPage } f
 import PageTitleBar from './components/page-title-bar';
 import { PageModule } from './components/page-module';
 import { StorageWorkspace } from './features/storage/storage-workspace';
+import ContactUsPage from './features/saas/contact-us-page';
 import './features/management/management-surfaces.css';
 import './components/workspace-sidebar.css';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1746,6 +1747,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
 
   if (passwordChangeCompleted) {
     return <PasswordChangeSuccess onContinue={() => { setPasswordChangeCompleted(false); setView('login'); }} />;
+  }
+
+  if (window.location.pathname === '/contact' || window.location.pathname === '/contact/') {
+    return <ContactUsPage />;
   }
 
   if (authSession?.user.mustChangePassword) {

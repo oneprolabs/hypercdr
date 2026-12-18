@@ -2,6 +2,7 @@ package saas
 
 import (
 	"hypercdr-platform/platform/backend/pkg/billing"
+	"hypercdr-platform/platform/backend/pkg/platform"
 	"testing"
 )
 
@@ -35,6 +36,19 @@ func TestEnterprisePricingRequestDoesNotSubscribe(t *testing.T) {
 		if response := call(t, service, "POST", "/api/v1/saas/subscription/sales-request", invalid, principal(owner)); response.Code != 400 {
 			t.Fatalf("invalid request: %d", response.Code)
 		}
+	}
+}
+
+func TestPublicContactRequestIsRecordedWithoutSession(t *testing.T) {
+	service, _ := newTestService(t)
+	body := map[string]any{"inquiryType": "Enterprise plan", "name": "A buyer", "company": "Example Co", "email": "buyer@example.test", "country": "CN", "message": "Need a private deployment."}
+	response := call(t, service, "POST", "/api/v1/saas/contact", body, platform.Principal{})
+	if response.Code != 201 {
+		t.Fatalf("contact request: %d %s", response.Code, response.Body.String())
+	}
+	var company, email string
+	if err := service.db.QueryRow(`select company,email from contact_requests`).Scan(&company, &email); err != nil || company != "Example Co" || email != "buyer@example.test" {
+		t.Fatalf("contact request was not recorded: %s %s %v", company, email, err)
 	}
 }
 
