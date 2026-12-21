@@ -387,11 +387,25 @@ body {
 }
 
 .premium-login button.bg-blue-600.hbdr-login-submit {
-  background: linear-gradient(180deg, #68a5d7, #4685bf) !important;
+  border-color: #7869e8 !important;
+  background: linear-gradient(135deg, #5967f2 0%, #755bd8 52%, #9864d7 100%) !important;
+  box-shadow: 0 14px 30px rgba(94, 82, 214, 0.34) !important;
 }
 
 .premium-login button.bg-blue-600.hbdr-login-submit:hover {
-  background: #bebdff !important;
+  border-color: #b9b2ff !important;
+  background: linear-gradient(135deg, #8c8bff 0%, #a07de9 52%, #c18bf0 100%) !important;
+  box-shadow: 0 16px 34px rgba(133, 113, 230, 0.42) !important;
+}
+
+.premium-login button.bg-blue-600.hbdr-login-submit:active {
+  background: linear-gradient(135deg, #4d5be0 0%, #654cc6 52%, #8656c7 100%) !important;
+  box-shadow: 0 8px 18px rgba(83, 69, 191, 0.32) !important;
+}
+
+.premium-login button.bg-blue-600.hbdr-login-submit:focus-visible {
+  outline: 2px solid rgba(190, 189, 255, 0.92) !important;
+  outline-offset: 3px;
 }
 
 .premium-app {
