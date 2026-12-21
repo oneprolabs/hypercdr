@@ -333,7 +333,8 @@ func (r *Router) mountExtensionRoutes() {
 		if route.Public {
 			parts := strings.Split(route.Pattern, " ")
 			webhook := route.Pattern == "POST /api/v1/saas/subscription/webhook"
-			if len(parts) != 2 || (parts[0] != "GET" && parts[0] != "POST") || !(webhook || strings.HasPrefix(parts[1], "/api/v1/enterprise/auth/") || strings.HasPrefix(parts[1], "/api/v1/saas/auth/")) || strings.ContainsAny(parts[1], "{}?*\t\r\n") {
+			contact := route.Pattern == "POST /api/v1/saas/contact"
+			if len(parts) != 2 || (parts[0] != "GET" && parts[0] != "POST") || !(webhook || contact || strings.HasPrefix(parts[1], "/api/v1/enterprise/auth/") || strings.HasPrefix(parts[1], "/api/v1/saas/auth/")) || strings.ContainsAny(parts[1], "{}?*\t\r\n") {
 				panic("public edition routes must be exact GET/POST identity auth endpoints")
 			}
 			scope = "public"

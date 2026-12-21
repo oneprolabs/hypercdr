@@ -6,7 +6,6 @@ import type { FrontendModuleContext } from '../../app/extensions';
 import { formatLocalDateTime } from '../../lib/date-time';
 import { SettingsHeader } from './organization-settings';
 import { LicensePage } from './license-page';
-import { EnterpriseContact } from './subscription-sales';
 import { clearBillingReturn, isBillingConfirmation, refreshBillingReturn } from './billing-return';
 import { flexAdjustmentAction, flexConfigurationDefaults, subscriptionStatusLabel, subscriptionStatusTone, workerQuotaNotice, type SubscriptionSnapshot } from './subscription-model';
 import './tenant-access.css';
@@ -31,7 +30,6 @@ export function SubscriptionPage(context: FrontendModuleContext) {
   const [subscribedNodes, setSubscribedNodes] = useState('');
   const [interval, setInterval] = useState<'month' | 'year'>('month');
   const [selected, setSelected] = useState<'flex' | null>(null);
-  const [contactOpen, setContactOpen] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
   const [cancelReductionOpen, setCancelReductionOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -168,11 +166,11 @@ export function SubscriptionPage(context: FrontendModuleContext) {
           {editingFlex && snapshot?.cancelAtPeriodEnd && <small className="hc-subscription-muted">Keep your current nodes and billing cycle. No immediate charge.</small>}
           <footer><button className="hbdr-dr-action-primary" disabled={busy || !data.canManage} aria-pressed={selected === 'flex'} onClick={event => { event.stopPropagation(); if (editingFlex && snapshot?.cancelAtPeriodEnd) { setCheckoutError(''); setResumeOpen(true); } else if (editingFlex && pendingReduction) { setCheckoutError(''); setCancelReductionOpen(true); } else setSelected('flex'); }}>{busy ? 'Opening…' : editingFlex && snapshot?.cancelAtPeriodEnd ? 'Resume auto-renewal' : editingFlex && pendingReduction ? 'Cancel node reduction' : editingFlex ? 'Adjust nodes' : 'Subscribe to Flex'}</button></footer>
         </article>
-        <article onClick={() => { if (!busy) { setSelected(null); setContactOpen(true); } }} className={`hc-subscription-plan${currentPlan === 'Enterprise' ? ' is-current' : ''}`}>
+        <article onClick={() => { if (!busy) { setSelected(null); window.open('/contact', '_blank', 'noopener,noreferrer'); } }} className={`hc-subscription-plan${currentPlan === 'Enterprise' ? ' is-current' : ''}`}>
           <div className="hc-subscription-plan-heading"><h5>Enterprise</h5>{currentPlan === 'Enterprise' && <span className="hc-subscription-label">Current plan</span>}</div>
           <p>Tailored to your organization</p><p className="hc-subscription-price">Custom Pricing</p>
           <ul><li><Check size={14} />Contract-based node capacity</li><li><Check size={14} />Customized pricing and service terms</li><li><Check size={14} />Talk to sales about your requirements</li></ul>
-          <footer><button className="hbdr-dr-action-secondary" disabled={busy} onClick={() => { setSelected(null); setContactOpen(true); }}>Contact Sales</button></footer>
+          <footer><button className="hbdr-dr-action-secondary" disabled={busy} onClick={() => { setSelected(null); window.open('/contact', '_blank', 'noopener,noreferrer'); }}>Contact us</button></footer>
         </article>
       </div>
       {selected && !(editingFlex && pendingReduction) ? <>
@@ -211,6 +209,5 @@ export function SubscriptionPage(context: FrontendModuleContext) {
       <p className="text-xs">Keep your current {snapshot?.plan.maxClusters} nodes and renewal price of {snapshot ? money(snapshot.plan.amountMinor) : '—'} / {snapshot?.plan.interval}. No immediate charge.</p>
       {checkoutError && <p className="ee-settings-error" role="alert">{checkoutError}</p>}
     </ConfirmDialog>
-    {contactOpen && <EnterpriseContact email={context.currentUser.email || ''} nodes={Math.max(1, usage?.workerNodes || 0)} canManage={!!data?.canManage} onClose={() => setContactOpen(false)} />}
   </section>;
 }

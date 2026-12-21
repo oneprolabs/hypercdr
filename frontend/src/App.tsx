@@ -1850,7 +1850,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 </label>}
               </div>
               {authFlow === 'reset' && !resetToken && <div className="hbdr-login-error">This password reset link is incomplete. Request a new link and try again.</div>}
-              {authFlow === 'login' && authConfig.challengeMode === 'turnstile' && <div className="hbdr-login-turnstile" aria-label="Cloudflare human verification">
+              {authFlow === 'login' && authConfig.challengeMode === 'turnstile' && <div className={`hbdr-login-turnstile${turnstileRendered ? ' is-ready' : ''}`} aria-label="Cloudflare human verification">
                 <div ref={turnstileRef} />
               </div>}
               {authFlow === 'login' && !authConfig.challengeMode && <div role={authConfigError ? 'alert' : 'status'} className="text-xs text-slate-500">{authConfigError || 'Loading verification…'}{authConfigError && <button type="button" onClick={() => setAuthConfigAttempt(attempt => attempt + 1)}>Retry</button>}</div>}
