@@ -25,7 +25,6 @@ import './components/workspace-sidebar.css';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DrConfigurationModal } from './dr-configuration-modal';
 import { RecoveryWizardModal, type RecoveryWizardConfig } from './recovery-wizard-modal';
-import { HyperTable, type HyperTableColumn } from './components/table';
 import { SearchBar } from './components/search-bar';
 import { EditField } from './components/edit-field';
 import ListToolbarControls from './components/list-toolbar-controls';

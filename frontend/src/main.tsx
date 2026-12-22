@@ -3,18 +3,20 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import type { HyperCDRFrontendModule } from "./app/extensions";
 import { Building2, Users, KeyRound, Globe, Shield } from 'lucide-react';
-import CommunityMigrationAuthorizationsPage from './features/migrations/community-migration-authorizations-page';
+import { lazyWithUpgradeRecovery } from './app/lazy-page';
 import "./styles.css";
 import { PublicAuthPage, SaaSLoginSupplement } from './features/saas/saas-auth';
 import { PersonalInformation, OrganizationInformation } from './features/saas/organization-settings';
-import { AccountAccess } from './features/saas/account-access';
-import { AccessLoginPage } from './features/saas/access-login-page';
-import { PlatformDirectory } from './features/saas/platform-directory';
-import { MembersPage } from './features/saas/members-page';
-import { RolesPage } from './features/saas/roles-page';
-import { SubscriptionPage } from './features/saas/subscription-page';
 
 import { VerifyBoundEmail } from './features/saas/bound-email';
+
+const CommunityMigrationAuthorizationsPage = lazyWithUpgradeRecovery(() => import('./features/migrations/community-migration-authorizations-page'));
+const AccountAccess = lazyWithUpgradeRecovery(() => import('./features/saas/account-access').then(module => ({ default: module.AccountAccess })));
+const AccessLoginPage = lazyWithUpgradeRecovery(() => import('./features/saas/access-login-page').then(module => ({ default: module.AccessLoginPage })));
+const PlatformDirectory = lazyWithUpgradeRecovery(() => import('./features/saas/platform-directory').then(module => ({ default: module.PlatformDirectory })));
+const MembersPage = lazyWithUpgradeRecovery(() => import('./features/saas/members-page').then(module => ({ default: module.MembersPage })));
+const RolesPage = lazyWithUpgradeRecovery(() => import('./features/saas/roles-page').then(module => ({ default: module.RolesPage })));
+const SubscriptionPage = lazyWithUpgradeRecovery(() => import('./features/saas/subscription-page').then(module => ({ default: module.SubscriptionPage })));
 
 const modules:HyperCDRFrontendModule[]=[
 {id:'roles',view:'extension:roles',navigation:{label:'Roles & Permissions',description:'Organization business roles and permissions',icon:Shield,order:45,group:'settings'},component:RolesPage,isVisible:({currentUser})=>currentUser.role==='admin'||currentUser.systemAdmin===true},
