@@ -22,7 +22,14 @@ const https = tlsCert && tlsKey
   : undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'hypercdr-boot-styles',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: html => html.replace(/<link rel="stylesheet"(?=[\s>])/g, '<link rel="stylesheet" media="print" data-hcdr-boot-styles onerror="this.dataset.hcdrStylesFailed=\'true\'"'),
+    },
+  }],
   build: {
     outDir,
     emptyOutDir: true,

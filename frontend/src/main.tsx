@@ -25,8 +25,26 @@ const modules:HyperCDRFrontendModule[]=[
 {id:'signin-security',view:'extension:signin-security',navigation:{label:'Sign-in & Security',description:'Password and Google sign-in',icon:KeyRound,order:20,group:'settings'},component:AccountAccess},
 {id:'organization',view:'extension:organization',navigation:{label:'Organization',description:'Your organization information',icon:Building2,order:30,group:'settings'},component:OrganizationInformation,isVisible:({currentUser})=>!currentUser.systemAdmin},
 {id:'members',view:'extension:members',navigation:{label:'Members',description:'Organization members and invitations',icon:Users,order:40,group:'settings'},component:MembersPage,isVisible:({currentUser})=>!currentUser.systemAdmin},{id:'community-migration',view:'extension:community-migration',navigation:{label:'Upgrade to Enterprise',description:'Authorize and monitor Community migration',icon:Building2,order:130,group:'settings'},component:({toast})=><CommunityMigrationAuthorizationsPage toast={toast}/>,isVisible:()=>false /* Temporarily hide the Enterprise upgrade entry. */}];
-createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    {window.location.pathname==='/verify-email'?<VerifyBoundEmail/>:['/signup','/join','/auth/complete'].includes(window.location.pathname)?<PublicAuthPage/>:<App modules={modules} profileComponent={PersonalInformation} profileLabel="Personal Information" loginSupplement={<SaaSLoginSupplement/>}/>}
-  </React.StrictMode>
-);
+async function start() {
+  const styles = [...document.querySelectorAll<HTMLLinkElement>('link[data-hcdr-boot-styles]')];
+  await Promise.all(styles.map(async link => {
+    if (link.dataset.hcdrStylesFailed) throw new Error('Console styles failed to load');
+    if (!link.sheet) {
+      await new Promise<void>((resolve, reject) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => reject(new Error('Console styles failed to load')), { once: true });
+      });
+    }
+    link.media = 'all';
+  }));
+  createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      {window.location.pathname==='/verify-email'?<VerifyBoundEmail/>:['/signup','/join','/auth/complete'].includes(window.location.pathname)?<PublicAuthPage/>:<App modules={modules} profileComponent={PersonalInformation} profileLabel="Personal Information" loginSupplement={<SaaSLoginSupplement/>}/>}
+    </React.StrictMode>
+  );
+}
+
+void start().catch(() => {
+  const status = document.querySelector('.hcdr-boot-status');
+  if (status) status.textContent = 'Could not load the console. Refresh to retry.';
+});
