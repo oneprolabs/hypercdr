@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -13,6 +15,37 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
+
+var objectStorageDNSHost = regexp.MustCompile(`(?i)\blookup ([a-z0-9][a-z0-9.-]{0,252})( on |:)`)
+
+func storageValidationDiagnostic(message string) string {
+	cause := strings.ToLower(message)
+	switch {
+	case strings.Contains(cause, "lookup "):
+		if match := objectStorageDNSHost.FindStringSubmatch(message); len(match) > 1 {
+			return "Object storage DNS lookup failed for " + match[1] + "."
+		}
+		return "Object storage DNS lookup failed."
+	case strings.Contains(cause, "x509:") || strings.Contains(cause, "tls:"):
+		return "Object storage TLS verification or handshake failed."
+	case strings.Contains(cause, "nosuchbucket"):
+		return "Object storage reported NoSuchBucket."
+	case strings.Contains(cause, "signaturedoesnotmatch"):
+		return "Object storage rejected the request signature (SignatureDoesNotMatch)."
+	case strings.Contains(cause, "invalidaccesskeyid"):
+		return "Object storage rejected the access key (InvalidAccessKeyId)."
+	case strings.Contains(cause, "accessdenied") || strings.Contains(cause, "statuscode: 403"):
+		return "Object storage denied access (AccessDenied or HTTP 403)."
+	case strings.Contains(cause, "statuscode: 401"):
+		return "Object storage rejected authentication (HTTP 401)."
+	case strings.Contains(cause, "connection refused"), strings.Contains(cause, "no route to host"):
+		return "Could not connect to the object storage endpoint."
+	case strings.Contains(cause, "timeout"), strings.Contains(cause, "deadline exceeded"):
+		return "The object storage request timed out."
+	default:
+		return ""
+	}
+}
 
 const storageAccessPolicy = "hypercdr.io/storage-access"
 
@@ -91,6 +124,13 @@ func (a *DynamicManifestApplier) requestStorageOperation(ctx context.Context, na
 			return false, nil
 		}
 		if annotations["hypercdr.io/"+operation+"-result"] != "succeeded" {
+			if operation == "validate" {
+				message, _, _ := unstructured.NestedString(object.Object, "status", "message")
+				// Provider messages may include signed URLs. Forward only the recognized diagnostic.
+				if cause := storageValidationDiagnostic(message); cause != "" {
+					return false, fmt.Errorf("object storage validation failed for %s: %s", name, cause)
+				}
+			}
 			return false, fmt.Errorf("object storage %s failed for %s; check Velero task logs", operation, name)
 		}
 		return true, nil

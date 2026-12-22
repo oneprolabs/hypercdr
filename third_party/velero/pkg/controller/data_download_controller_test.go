@@ -329,6 +329,13 @@ func TestDataDownloadReconcile(t *testing.T) {
 			expectedResult: &ctrl.Result{Requeue: true},
 		},
 		{
+			name: "deferred download starts before the target PVC exists",
+			dd: dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Annotations(map[string]string{
+				velerov1api.RestoreTargetClaimAnnotation: `{"metadata":{"name":"test-pvc","namespace":"test-ns"},"spec":{"storageClassName":"sc"}}`,
+			}).Result(),
+			expected: dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Phase(velerov2alpha1api.DataDownloadPhaseAccepted).Result(),
+		},
+		{
 			name:                     "new dd but accept failed",
 			dd:                       dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Result(),
 			targetPVC:                builder.ForPersistentVolumeClaim("test-ns", "test-pvc").Result(),
@@ -710,6 +717,7 @@ func TestOnDataDownloadCompleted(t *testing.T) {
 			isGetErr:        false,
 			rebindVolumeErr: false,
 		},
+		{name: "Rebinding failure is terminal", rebindVolumeErr: true},
 	}
 
 	for _, test := range tests {
@@ -742,7 +750,12 @@ func TestOnDataDownloadCompleted(t *testing.T) {
 				assert.True(t, updatedDD.Status.CompletionTimestamp.IsZero())
 			} else {
 				require.NoError(t, r.client.Get(ctx, types.NamespacedName{Name: ddName, Namespace: namespace}, updatedDD))
-				assert.Equal(t, velerov2alpha1api.DataDownloadPhaseCompleted, updatedDD.Status.Phase)
+				if test.rebindVolumeErr {
+					assert.Equal(t, velerov2alpha1api.DataDownloadPhaseFailed, updatedDD.Status.Phase)
+					assert.Contains(t, updatedDD.Status.Message, "Error to rebind volume")
+				} else {
+					assert.Equal(t, velerov2alpha1api.DataDownloadPhaseCompleted, updatedDD.Status.Phase)
+				}
 				assert.False(t, updatedDD.Status.CompletionTimestamp.IsZero())
 			}
 		})

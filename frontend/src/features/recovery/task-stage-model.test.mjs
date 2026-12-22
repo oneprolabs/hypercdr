@@ -201,7 +201,7 @@ test('uses storage configuration stages for storage-sync tasks', () => {
   assert.deepEqual(groups.map(group => group.name), [
     'Preparing Storage Configuration',
     'Validating Object Storage',
-    'Completing DR Configuration',
+    'Completing Storage Setup',
   ]);
   assert.equal(groups.some(group => group.name.includes('Backup') || group.name.includes('Backing Up')), false);
 });

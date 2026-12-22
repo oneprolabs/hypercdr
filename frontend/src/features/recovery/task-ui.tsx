@@ -344,8 +344,8 @@ export const ERROR_MESSAGE_CATALOG: ErrorMessageDefinition[] = [
     code: '120003',
     aliases: ['STORAGE_PREFLIGHT_FAILED'],
     title: 'Storage preflight failed',
-    description: 'The storage preflight check failed before the task was dispatched.',
-    detail: 'The platform could not verify storage readiness before dispatching the task. Check BackupStorageLocation configuration and retry storage setup.',
+    description: 'The cluster agent could not finish preparing backup storage before the backup or restore started.',
+    detail: 'Review the storage error in the task details and the Velero BackupStorageLocation status on the cluster running this task, then retry.',
   },
   {
     code: '120004',
@@ -552,11 +552,46 @@ export function taskFailureText(task: ApiTask, events?: ApiTaskEvent[]): string 
   return details.length > 0 ? summarizeTaskFailure(details[0]) : 'View details';
 }
 
+function storagePreflightDiagnostic(code: string, evidence: string) {
+  if (code !== '120003') return undefined;
+  if (/DNS lookup failed|lookup [^\s]+.*(?:no such host|server misbehaving|timeout)/i.test(evidence)) {
+    const host = evidence.match(/DNS lookup failed for ([a-z0-9.-]+?)(?=\.\s|\.$|\s|$)|\blookup ([a-z0-9.-]+)(?=\s|:)/i);
+    const endpoint = host?.[1] || host?.[2];
+    return {
+      title: 'Object storage DNS lookup failed',
+      description: endpoint ? `Velero could not resolve ${endpoint} using cluster DNS.` : 'Velero could not resolve the object storage endpoint using cluster DNS.',
+      solution: 'Retry the task. If the error recurs, check resolution of the bucket hostname from the Velero Pod and verify cluster DNS and its upstream resolvers.',
+    };
+  }
+  if (/TLS verification|x509:|tls:/i.test(evidence)) return {
+    title: 'Object storage TLS connection failed',
+    description: 'Velero could not establish a trusted TLS connection to object storage.',
+    solution: 'Check the endpoint hostname, certificate validity and trusted CA from the Velero Pod, then retry.',
+  };
+  if (/NoSuchBucket/i.test(evidence)) return {
+    title: 'Object storage bucket was not found',
+    description: 'The object storage service reported that the configured bucket does not exist.',
+    solution: 'Verify the bucket name, endpoint and region in the repository configuration, then retry.',
+  };
+  if (/AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|HTTP 40[13]/i.test(evidence)) return {
+    title: 'Object storage rejected the request',
+    description: 'The object storage service rejected the storage validation request.',
+    solution: 'Check the specific provider error below. Verify the access key, endpoint and signing region or the bucket policy and list permission, then retry.',
+  };
+  if (/Could not connect to the object storage endpoint|object storage request timed out/i.test(evidence)) return {
+    title: 'Object storage connection failed',
+    description: 'Velero could not complete the request to the object storage endpoint.',
+    solution: 'Verify connectivity from the Velero Pod to the endpoint port, including outbound firewall and network policy, then retry.',
+  };
+  return undefined;
+}
+
 export function taskFailureSummary(task: ApiTask, events?: ApiTaskEvent[]): { code: string; title: string; description: string; fullText: string } {
   const details = taskFailureDetails(task, events);
   const firstDetail = details[0] || task.errorMessage || task.errorCode || 'Task failed';
   const code = resolveErrorCode(task.errorCode, firstDetail);
   const definition = errorMessageDefinition(code);
+  const diagnostic = storagePreflightDiagnostic(code, [task.errorMessage, ...details].join(' '));
   const taskLabel = taskDetailLabel(task.type);
   const unmatched = code === '100000';
   const originalCode = String(task.errorCode || '').trim();
@@ -568,8 +603,8 @@ export function taskFailureSummary(task: ApiTask, events?: ApiTaskEvent[]): { co
   ].filter(Boolean).join('\n');
   return {
     code,
-    title: termination?.title || (unmatched ? `${taskLabel} failed` : definition.title),
-    description: termination?.detail || (unmatched
+    title: termination?.title || diagnostic?.title || (unmatched ? `${taskLabel} failed` : definition.title),
+    description: termination?.detail || diagnostic?.description || (unmatched
       ? `The ${taskLabel.toLowerCase()} task failed. Open details to review the reported cause.`
       : definition.description),
     fullText,
@@ -693,7 +728,8 @@ export function TaskErrorDetailBlock({
   const fullDetails = details && details.length > 0 ? details : failure.fullText ? [failure.fullText] : [];
   const definition = errorMessageDefinition(failure.code);
   const possibleCause = productTaskMessage(fullDetails[0] || failure.description || 'No specific cause was reported.');
-  const solution = taskFailureSolution(failure.code, fullDetails, definition.detail);
+  const solution = storagePreflightDiagnostic(failure.code, [failure.description, ...fullDetails].join(' '))?.solution
+    || taskFailureSolution(failure.code, fullDetails, definition.detail);
   const unconfirmed = failure.code === 'TASK_ABORT_FAILED' && failure.title === 'Abort not confirmed';
   return (
     <div className={`hbdr-task-detail-error${unconfirmed ? ' is-warning' : ''}`}>
@@ -841,7 +877,9 @@ export function TaskProcessTimeline({ task, events, onTaskChange, progressStale 
           const stageEvents = stage.events.filter(event => !(stage.id === 'backing_up_data' && ['progress', 'backup_progress'].includes(event.reason) && event.level !== 'error' && event.level !== 'warning' && event.level !== 'warn' && event.payload?.velero?.volumeProgress));
           const volumeTimeline = stage.id === 'backing_up_data' && stage.status !== 'not_started';
           const eventNodes = stageEvents.map(event => (
-            <TaskStageEvent key={event.id} event={event} current={!terminal && !aborting && !progressStale && event.id === stage.currentEventId} />
+            <TaskStageEvent key={event.id} event={event}
+              summary={task.type === 'storage-sync' && event.reason === 'finalizing' ? 'Finalizing backup storage setup.' : undefined}
+              current={!terminal && !aborting && !progressStale && event.id === stage.currentEventId} />
           ));
           const cleanup = cleanupNode && <TemporaryCleanupStage key={task.id} task={task} awaitingReport={backupEnded} />;
           return (
@@ -966,7 +1004,7 @@ export function taskStatusDisplay(task: ApiTask, events: ApiTaskEvent[]): TaskSt
       stage: summary.showTransfer ? 'Backing Up Data' : 'Discovering volume data',
       detail: !summary.showTransfer ? `Volumes discovered: ${summary.volumes.length}`
         : summary.percent !== undefined ? `${formatBytes(summary.bytesDone)} / ${formatBytes(summary.totalBytes)}${summary.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(summary.speedBytesPerSecond)}` : ''} · Estimated`
-        : `Processed ${formatBytes(summary.bytesDone)} · Completed ${summary.completed}/${summary.volumes.length} · ${summary.activity}`,
+        : `${summary.bytesDone > 0 ? `Processed ${formatBytes(summary.bytesDone)}` : 'Waiting for byte counts'} · Completed ${summary.completed}/${summary.volumes.length} · ${summary.activity}`,
       progress: summary.showTransfer ? summary.percent : undefined,
       dataTransfer: summary.showTransfer,
     };
