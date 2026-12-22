@@ -77,6 +77,8 @@ func clusterPayloadContract(pattern string) (payloadContract, int, bool) {
 	case "PUT /api/v1/clusters/{id}/sync-settings":
 		c.Request = reflect.TypeFor[store.ClusterSyncSettings]()
 		c.Response = reflect.TypeFor[clusterSyncSettingsResponse]()
+	case "GET /api/v1/clusters/{id}/protection-worker-quota":
+		c.Response = reflect.TypeFor[store.ProtectionWorkerQuota]()
 	case "GET /api/v1/clusters/{id}/cache-settings":
 		c.Response = reflect.TypeFor[clusterCacheResponse]()
 	case "PUT /api/v1/clusters/{id}/cache-settings":

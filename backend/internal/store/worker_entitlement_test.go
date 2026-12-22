@@ -161,7 +161,7 @@ func TestProtectedWorkerQuotaLifecycleAndConcurrency(t *testing.T) {
 	}
 	wantUsage(0)
 	quota, err := repo.ProtectionWorkerQuota(ctx, DefaultTenantID, first.ID)
-	if err != nil || quota["addedWorkers"] != 2 || quota["remainingWorkers"] != 2 || quota["allowed"] != true {
+	if err != nil || quota.AddedWorkers != 2 || quota.RemainingWorkers != 2 || quota.Allowed != true {
 		t.Fatalf("first protection preview: %+v %v", quota, err)
 	}
 
@@ -201,7 +201,7 @@ func TestProtectedWorkerQuotaLifecycleAndConcurrency(t *testing.T) {
 	}
 	wantUsage(2)
 	quota, err = repo.ProtectionWorkerQuota(ctx, DefaultTenantID, winner.TargetClusterID)
-	if err != nil || quota["protected"] != false || quota["shortfall"] != 2 || quota["allowed"] != false {
+	if err != nil || quota.Protected != false || quota.Shortfall != 2 || quota.Allowed != false {
 		t.Fatalf("target-only preview: %+v %v", quota, err)
 	}
 	checkLabels := func(sourceProtected, targetReferenced bool) {

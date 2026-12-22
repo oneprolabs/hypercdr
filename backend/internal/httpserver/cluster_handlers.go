@@ -1676,7 +1676,7 @@ func (r *Router) protectionWorkerQuota(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	reader, ok := r.store.(interface {
-		ProtectionWorkerQuota(context.Context, string, string) (map[string]any, error)
+		ProtectionWorkerQuota(context.Context, string, string) (store.ProtectionWorkerQuota, error)
 	})
 	if !ok {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "worker_quota_unavailable"})

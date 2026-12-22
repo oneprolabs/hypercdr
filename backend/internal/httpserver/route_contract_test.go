@@ -188,7 +188,7 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 			validateWireObject(t, map[string]any{"status": "submitted"}, schema)
 		}
 	}
-	if count != 139 {
+	if count != 140 {
 		t.Fatalf("route count changed (%d); review new route payload/security coverage", count)
 	}
 }

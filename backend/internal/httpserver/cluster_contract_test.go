@@ -79,7 +79,7 @@ func TestClusterContractsCoverMountedOperations(t *testing.T) {
 			t.Fatal("placeholder success remains")
 		}
 	}
-	if count != 18 {
+	if count != 19 {
 		t.Fatalf("coverage %d", count)
 	}
 }
@@ -123,6 +123,7 @@ func TestClusterActualResponsesAndForeignMutations(t *testing.T) {
 			t.Fatalf("foreign cluster in collection: %v", items)
 		}
 	}
+	run("GET /api/v1/clusters/{id}/protection-worker-quota", "/api/v1/clusters/"+own.ID+"/protection-worker-quota", "", own.ID, "", r.protectionWorkerQuota, 200)
 	run("PATCH /api/v1/clusters/{id}", "/api/v1/clusters/"+own.ID, `{"name":"renamed"}`, own.ID, "", r.updateCluster, 200)
 	run("POST /api/v1/clusters/{id}/default", "/api/v1/clusters/"+own.ID+"/default", "", own.ID, "", r.setDefaultCluster, 200)
 	run("GET /api/v1/clusters/{id}/unregister/precheck", "/api/v1/clusters/"+own.ID+"/unregister/precheck", "", own.ID, "", r.precheckUnregisterCluster, 200)

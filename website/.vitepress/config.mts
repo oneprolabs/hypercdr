@@ -88,6 +88,15 @@ export default defineConfig({
   sitemap: { hostname: 'https://hypercdr.com' },
   rewrites: (id) => (id.startsWith('zh/') ? id.slice(3) : id),
   head: [
+    ['script', {
+      async: '',
+      src: 'https://www.googletagmanager.com/gtm.js?id=GTM-MBJG6CNK',
+    }],
+    ['script', {}, `
+      window.dataLayer = window.dataLayer || [];
+      function gtag() { dataLayer.push(arguments); }
+      gtag('js', new Date());
+    `],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['meta', { name: 'theme-color', content: '#335cff' }],
     ['meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }],

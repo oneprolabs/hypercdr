@@ -97,7 +97,18 @@ func TestSubscriptionChangePortal(t *testing.T) {
 	if response.Code != 200 || provider.values.Get("flow_data[subscription_update_confirm][items][0][quantity]") != "4" || provider.configuration.Get("features[subscription_update][schedule_at_period_end][conditions][0][type]") != "decreasing_item_amount" {
 		t.Fatalf("scheduled reduction: %d %s %v", response.Code, response.Body.String(), provider.configuration)
 	}
-	if _, err := service.db.Exec(`insert into clusters(id,tenant_id,name,node_count) values($1,$2,'quota-boundary',3)`, store.NewPublicID(), owner.TenantID); err != nil {
+	clusterID := store.NewPublicID()
+	if _, err := service.db.Exec(`insert into clusters(id,tenant_id,name,node_count) values($1,$2,'quota-boundary',3)`, clusterID, owner.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.db.Exec(`
+		with app as (
+			insert into applications(id,tenant_id,cluster_id,namespace,name,status)
+			values($1,$2,$3,'demo','demo','active') returning id
+		)
+		insert into protection_plans(id,tenant_id,source_cluster_id,app_id,scope_type)
+		select $4,$2,$3,id,'all' from app
+	`, store.NewPublicID(), owner.TenantID, clusterID, store.NewPublicID()); err != nil {
 		t.Fatal(err)
 	}
 	response = call(t, service, "POST", "/api/v1/saas/subscription/portal", map[string]any{"action": "cancel"}, principal(owner))

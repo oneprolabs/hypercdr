@@ -231,11 +231,20 @@ func ActivateTenantLicense(ctx context.Context, db *sql.DB, verified licensing.V
 	return true, tx.Commit()
 }
 
+type ProtectionWorkerQuota struct {
+	Protected        bool `json:"protected"`
+	AddedWorkers     int  `json:"addedWorkers"`
+	RemainingWorkers int  `json:"remainingWorkers"`
+	Shortfall        int  `json:"shortfall"`
+	Unlimited        bool `json:"unlimited"`
+	Allowed          bool `json:"allowed"`
+}
+
 // ProtectionWorkerQuota reports the incremental subscription usage of a source cluster.
-func (s *PostgresStore) ProtectionWorkerQuota(ctx context.Context, tenantID, clusterID string) (map[string]any, error) {
+func (s *PostgresStore) ProtectionWorkerQuota(ctx context.Context, tenantID, clusterID string) (ProtectionWorkerQuota, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return ProtectionWorkerQuota{}, err
 	}
 	defer tx.Rollback()
 
@@ -247,23 +256,23 @@ func (s *PostgresStore) ProtectionWorkerQuota(ctx context.Context, tenantID, clu
 		)
 		from clusters c where c.tenant_id=$1 and c.id=$2
 	`, tenantID, clusterID).Scan(&count, &protected); err != nil {
-		return nil, err
+		return ProtectionWorkerQuota{}, err
 	}
 	usage, err := ReadTenantLicenseUsage(ctx, tx, tenantID)
 	if err != nil {
-		return nil, err
+		return ProtectionWorkerQuota{}, err
 	}
 	if protected {
 		count = 0
 	}
 	unlimited := usage.Unlimited || !s.workerNodeEntitlements
 	remaining := max(0, usage.MaxWorkerNodes-usage.WorkerNodes)
-	return map[string]any{
-		"protected":        protected,
-		"addedWorkers":     count,
-		"remainingWorkers": remaining,
-		"shortfall":        max(0, count-remaining),
-		"unlimited":        unlimited,
-		"allowed":          unlimited || count <= remaining,
+	return ProtectionWorkerQuota{
+		Protected:        protected,
+		AddedWorkers:     count,
+		RemainingWorkers: remaining,
+		Shortfall:        max(0, count-remaining),
+		Unlimited:        unlimited,
+		Allowed:          unlimited || count <= remaining,
 	}, nil
 }
