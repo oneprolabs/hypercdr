@@ -257,9 +257,13 @@ func (r *DataDownloadReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{Requeue: true, RequeueAfter: time.Second * 5}, nil
 		}
 
-		if _, err := r.getTargetPVC(ctx, dd); err != nil {
-			log.WithField("error", err).Debugf("Cannot find target PVC for DataDownload yet. Retry later.")
-			return ctrl.Result{Requeue: true}, nil
+		// Deferred restores provision a temporary volume from the claim template.
+		// Their target PVC is only created after the downloaded PV is ready.
+		if dd.Annotations[velerov1api.RestoreTargetClaimAnnotation] == "" {
+			if _, err := r.getTargetPVC(ctx, dd); err != nil {
+				log.WithField("error", err).Debugf("Cannot find target PVC for DataDownload yet. Retry later.")
+				return ctrl.Result{Requeue: true}, nil
+			}
 		}
 
 		log.Info("Data download starting")

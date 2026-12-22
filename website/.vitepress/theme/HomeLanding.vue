@@ -226,7 +226,7 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
           <article v-for="item in copy.contact.items" :key="item.title">
             <h3>{{ item.title }}</h3>
             <p>{{ item.description }}</p>
-            <a :href="item.href">{{ item.linkLabel }}</a>
+            <a :href="item.href" :target="item.href.startsWith('http') ? '_blank' : undefined" :rel="item.href.startsWith('http') ? 'noopener noreferrer' : undefined">{{ item.linkLabel }}</a>
           </article>
         </div>
       </section>

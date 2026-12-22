@@ -387,11 +387,28 @@ body {
 }
 
 .premium-login button.bg-blue-600.hbdr-login-submit {
-  background: linear-gradient(180deg, #68a5d7, #4685bf) !important;
+  min-height: 46px !important;
+  height: 46px !important;
+  border-radius: 10px !important;
+  border-color: #7869e8 !important;
+  background: linear-gradient(135deg, #5967f2 0%, #755bd8 52%, #9864d7 100%) !important;
+  box-shadow: 0 14px 30px rgba(94, 82, 214, 0.34) !important;
 }
 
 .premium-login button.bg-blue-600.hbdr-login-submit:hover {
-  background: #bebdff !important;
+  border-color: #b9b2ff !important;
+  background: linear-gradient(135deg, #8c8bff 0%, #a07de9 52%, #c18bf0 100%) !important;
+  box-shadow: 0 16px 34px rgba(133, 113, 230, 0.42) !important;
+}
+
+.premium-login button.bg-blue-600.hbdr-login-submit:active {
+  background: linear-gradient(135deg, #4d5be0 0%, #654cc6 52%, #8656c7 100%) !important;
+  box-shadow: 0 8px 18px rgba(83, 69, 191, 0.32) !important;
+}
+
+.premium-login button.bg-blue-600.hbdr-login-submit:focus-visible {
+  outline: 2px solid rgba(190, 189, 255, 0.92) !important;
+  outline-offset: 3px;
 }
 
 .premium-app {
@@ -14647,7 +14664,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 /* HyperBDR — login typography (BDR reference) */
 .premium-login {
-  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif !important;
+  font-family: system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -14750,13 +14767,6 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   padding: 0 8vw 0 5vw !important;
 }
 
-.premium-login .relative.flex.min-h-screen > .w-full.max-w-md {
-  max-width: none !important;
-  width: 100% !important;
-  grid-template-columns: minmax(0, 1fr) 400px !important;
-  gap: clamp(48px, 7vw, 112px) !important;
-}
-
 .premium-login .hbdr-login-hero {
   justify-self: start !important;
   transform: none !important;
@@ -14818,9 +14828,8 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(circle at 9% 5%, rgba(40, 126, 152, 0.28), transparent 23rem),
-    radial-gradient(circle at 74% 39%, rgba(104, 32, 82, 0.34), transparent 30rem),
-    linear-gradient(135deg, #03050a 0%, #07080d 50%, #1a0717 100%) !important;
+    radial-gradient(ellipse at 30% 48%, rgba(86, 56, 118, 0.28), transparent 38rem),
+    linear-gradient(135deg, #100d1a 0%, #08080f 60%, #0a0811 100%) !important;
 }
 
 .premium-login::before {
@@ -14829,7 +14838,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(115deg, rgba(255, 255, 255, 0.035), transparent 35%),
+    repeating-radial-gradient(circle at 30% 50%, transparent 0 122px, rgba(165, 139, 217, 0.055) 123px, transparent 124px 127px),
     radial-gradient(ellipse at 50% 120%, rgba(20, 99, 169, 0.22), transparent 44%);
   opacity: 1 !important;
 }
@@ -14840,20 +14849,20 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   inset: auto -10vw -18vh 28vw;
   height: 48vh;
   pointer-events: none;
-  opacity: 0.82;
+  opacity: 0.38;
   background:
     repeating-linear-gradient(158deg, transparent 0 12px, rgba(43, 138, 220, 0.36) 13px 15px, transparent 16px 30px),
     repeating-linear-gradient(151deg, transparent 0 18px, rgba(220, 56, 178, 0.30) 19px 21px, transparent 22px 38px),
     radial-gradient(ellipse at 74% 54%, rgba(117, 229, 239, 0.58), transparent 34%);
-  filter: blur(0.2px);
+  filter: blur(2px);
   transform: rotate(-8deg);
 }
 
 .premium-login .relative.flex.min-h-screen {
   display: flex !important;
-  justify-content: stretch !important;
+  justify-content: center !important;
   align-items: center !important;
-  padding: 0 7vw 0 6vw !important;
+  padding: 0 clamp(32px, 5vw, 88px) !important;
 }
 
 .premium-login .w-full.max-w-md {
@@ -14861,54 +14870,32 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   z-index: 1;
   display: grid !important;
   width: 100% !important;
-  max-width: none !important;
-  grid-template-columns: minmax(0, 1fr) 440px !important;
-  gap: clamp(60px, 8vw, 140px) !important;
+  max-width: clamp(1120px, 76vw, 1440px) !important;
+  grid-template-columns: minmax(0, 1fr) 420px !important;
+  gap: clamp(40px, 6vw, 96px) !important;
   align-items: center !important;
-}
-
-.premium-login .w-full.max-w-md > .mb-8 {
-  position: fixed !important;
-  top: 44px !important;
-  left: 52px !important;
-  margin: 0 !important;
-}
-
-.premium-login .hbdr-login-top-brand {
-  font-size: 18px !important;
-  font-weight: 800 !important;
-  letter-spacing: 0 !important;
-}
-
-.premium-login .hbdr-login-brand-one,
-.premium-login .hbdr-login-brand-pro {
-  color: #ffffff !important;
-}
-
-.premium-login .hbdr-login-brand-pro {
-  color: #ffca3a !important;
-}
-
-.premium-login .hbdr-login-avatar,
-.premium-login .hbdr-login-float-actions {
-  display: none !important;
 }
 
 .premium-login .hbdr-login-hero {
   grid-column: 1 !important;
-  justify-self: start !important;
-  display: flex !important;
-  align-items: center !important;
-  gap: 28px !important;
-  max-width: 720px !important;
-  color: #ffffff !important;
+  justify-self: center !important;
+  display: block !important;
+  width: min(540px, 100%);
+  color: #fff;
+}
+
+.hbdr-login-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: clamp(24px, 3vw, 42px);
 }
 
 .premium-login .hbdr-login-hero-icon {
-  width: 104px !important;
-  height: 104px !important;
-  flex: 0 0 104px !important;
-  filter: drop-shadow(0 0 24px rgba(136, 95, 255, 0.62)) drop-shadow(0 18px 34px rgba(0, 0, 0, 0.56)) !important;
+  width: 64px !important;
+  height: 64px !important;
+  flex: 0 0 64px !important;
+  filter: drop-shadow(0 0 16px rgba(136, 95, 255, 0.36)) !important;
 }
 
 .premium-login .hypercdr-mark {
@@ -14919,11 +14906,11 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .premium-login .hbdr-login-hero-title {
-  margin: 0 0 8px !important;
-  color: #ffffff !important;
-  font-size: clamp(42px, 5vw, 64px) !important;
+  margin: 0 !important;
+  color: #fff !important;
+  font-size: clamp(32px, 3.4vw, 48px) !important;
   font-weight: 800 !important;
-  line-height: 0.98 !important;
+  line-height: 1 !important;
   letter-spacing: 0 !important;
 }
 
@@ -14931,61 +14918,74 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   color: #ffca3a;
 }
 
-.premium-login .hbdr-login-hero-subtitle {
-  color: rgba(255, 255, 255, 0.92) !important;
-  font-size: 18px !important;
-  font-weight: 500 !important;
-  letter-spacing: 0 !important;
+.hbdr-login-hero-message h1 {
+  margin: 0;
+  color: #f5f3fc;
+  font-size: clamp(32px, 3.2vw, 46px);
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
 }
 
-.premium-login .hbdr-login-hero-tagline {
-  margin-top: 12px !important;
-  color: #706cff !important;
-  font-size: 13px !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.03em !important;
+.hbdr-login-hero-message p {
+  max-width: 48ch;
+  margin: 24px 0 0;
+  color: #b8b1cd;
+  font-size: 17px;
+  line-height: 1.55;
 }
 
 .premium-login .premium-login-card {
   grid-column: 2 !important;
-  width: 440px !important;
-  max-width: 440px !important;
+  width: 420px !important;
+  max-width: 420px !important;
   justify-self: end !important;
-  border-radius: 4px !important;
-  border: 1px solid rgba(255, 255, 255, 0.20) !important;
-  background: rgba(46, 39, 49, 0.78) !important;
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.38) !important;
-  backdrop-filter: blur(10px);
-  padding: 40px 40px 34px !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background: linear-gradient(180deg, rgba(30, 26, 40, 0.92), rgba(20, 17, 28, 0.96)) !important;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.48), inset 0 1px rgba(255, 255, 255, 0.04) !important;
+  backdrop-filter: blur(20px);
+  padding: 30px !important;
 }
 
 .premium-login .premium-login-card h2 {
   display: flex !important;
   justify-content: space-between !important;
   align-items: center !important;
-  margin: 0 0 26px !important;
+  margin: 0 0 22px !important;
   color: #ffffff !important;
   font-size: 18px !important;
   font-weight: 800 !important;
   letter-spacing: 0 !important;
 }
 
-.premium-login .premium-login-card h2 .hbdr-language-switch {
+.premium-login .premium-login-card h2 > .hbdr-login-language {
+  display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
+  gap: 6px;
+  color: #c7c2d4;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  white-space: nowrap;
+}
+
+.premium-login .premium-login-card h2 {
+  gap: 12px;
 }
 
 .premium-login .hbdr-login-form {
   display: grid !important;
-  gap: 16px !important;
+  gap: 12px !important;
 }
 
 .premium-login .hbdr-login-field {
-  height: 40px !important;
+  height: 46px !important;
 }
 
 .premium-login input {
-  height: 40px !important;
-  border-radius: 4px !important;
+  height: 46px !important;
+  border-radius: 10px !important;
   border: 1px solid rgba(255, 255, 255, 0.11) !important;
   background: rgba(72, 65, 76, 0.82) !important;
   color: #ffffff !important;
@@ -15030,7 +15030,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 .premium-login .hbdr-login-password-field {
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 4px;
+  border-radius: 10px;
   background: rgba(72, 65, 76, 0.82);
 }
 
@@ -15056,8 +15056,8 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 .premium-login .hbdr-login-password-field .hbdr-login-eye {
   position: static !important;
   flex: 0 0 40px;
-  width: 40px !important;
-  height: 40px !important;
+  width: 46px !important;
+  height: 46px !important;
   border-radius: 0 !important;
   transform: none !important;
 }
@@ -15070,7 +15070,26 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 #root .premium-login .premium-login-card .hbdr-login-field {
-  --login-field-background: #171f28;
+  --login-field-background: #24212f;
+}
+
+.premium-login .hbdr-login-field > svg:first-child {
+  z-index: 2;
+  left: 13px;
+  pointer-events: none;
+}
+
+.premium-login .hbdr-login-eye:focus-visible {
+  outline: 2px solid #beb0ff !important;
+  outline-offset: -4px;
+}
+
+#root .premium-login .premium-login-card .hbdr-login-password-field {
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+#root .premium-login .premium-login-card .hbdr-login-password-field:focus-within {
+  border-color: rgba(111, 162, 211, 0.82);
 }
 
 #root .premium-login .premium-login-card .hbdr-login-field input,
@@ -15103,9 +15122,21 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   align-items: center;
 }
 
-.hbdr-login-turnstile { width: 100%; min-height: 68px; margin-top: 16px; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(220,228,238,.5); border-radius: 6px; overflow: hidden; }
-.hbdr-login-turnstile > div:not(.hbdr-login-turnstile-status) { width: 100%; min-height: 68px; }
-.hbdr-login-turnstile-status { position: absolute; color: #94a3b8; font-size: 12px; pointer-events: none; }
+.hbdr-login-turnstile { width: 100%; height: 65px; min-height: 65px; margin-top: 16px; position: relative; display: block; overflow: hidden; border-radius: 10px; color-scheme: only light; background: #313131; }
+.hbdr-login-turnstile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #313131;
+  pointer-events: none;
+}
+.hbdr-login-turnstile.is-ready::before {
+  opacity: 0;
+}
+.hbdr-login-turnstile.is-ready::after { content: ""; position: absolute; inset: 0; z-index: 2; border: 2px solid #313131; pointer-events: none; }
+.hbdr-login-turnstile > div { width: 100%; height: 65px; min-height: 65px; }
+.hbdr-login-turnstile iframe { display: block; width: 100% !important; max-width: 100%; border: 0 !important; background: transparent !important; }
 
 .hbdr-login-captcha-image {
   position: relative;
@@ -15242,8 +15273,17 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .hbdr-login-forgot {
-  margin-top: 14px;
+  margin-top: 8px;
   text-align: right;
+}
+
+.premium-login .hbdr-login-forgot button {
+  color: #beb0ff;
+}
+
+.premium-login .hbdr-login-forgot button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .hbdr-login-forgot button,
@@ -15310,7 +15350,9 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 }
 
 .premium-login .hbdr-login-eula {
-  margin: 12px 0 0 !important;
+  margin: 18px 0 0 !important;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
   text-align: center;
   color: rgba(255, 255, 255, 0.48) !important;
   font-size: 12px !important;
@@ -15319,7 +15361,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 @media (max-width: 980px) {
   .premium-login .relative.flex.min-h-screen {
-    padding: 96px 24px 32px !important;
+    padding: 32px 24px !important;
   }
 
   .premium-login .w-full.max-w-md {
@@ -15327,34 +15369,32 @@ div.premium-app > aside.premium-sidebar nav.hidden {
     gap: 30px !important;
   }
 
-  .premium-login .w-full.max-w-md > .mb-8 {
-    top: 28px !important;
-    left: 24px !important;
+  .premium-login .hbdr-login-hero {
+    width: min(440px, 100%) !important;
   }
 
-  .premium-login .hbdr-login-hero {
-    justify-self: center !important;
-    width: 100% !important;
-    max-width: 440px !important;
-    gap: 18px !important;
+  .hbdr-login-brand-lockup {
+    gap: 10px;
+    margin-bottom: 16px;
   }
 
   .premium-login .hbdr-login-hero-icon {
-    width: 74px !important;
-    height: 74px !important;
-    flex-basis: 74px !important;
+    width: 46px !important;
+    height: 46px !important;
+    flex-basis: 46px !important;
   }
 
   .premium-login .hbdr-login-hero-title {
-    font-size: 34px !important;
+    font-size: 28px !important;
   }
 
-  .premium-login .hbdr-login-hero-subtitle {
-    font-size: 14px !important;
+  .hbdr-login-hero-message h1 {
+    font-size: clamp(26px, 6vw, 34px);
   }
 
-  .premium-login .hbdr-login-hero-tagline {
-    font-size: 11px !important;
+  .hbdr-login-hero-message p {
+    margin-top: 12px;
+    font-size: 14px;
   }
 
   .premium-login .premium-login-card {

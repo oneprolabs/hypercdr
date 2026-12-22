@@ -93,6 +93,23 @@ docker_manifest_digest() {
       else .Descriptor.digest end) | select(test("^sha256:[0-9a-f]{64}$"))' || return 2
   else
     status=$?
+    if [[ "$response" == *"unsupported manifest format"* ]]; then
+      local manifest digest
+      manifest="$(mktemp)" || return 2
+      # Buildx can return the exact bytes of a single-image Docker v2 manifest.
+      if timeout --kill-after=10 "${HCDR_DOCKER_OPERATION_TIMEOUT_SECONDS:-60}" \
+        docker buildx imagetools inspect --raw "$reference" >"$manifest" &&
+        jq -e '.schemaVersion == 2 and
+          (.mediaType == "application/vnd.docker.distribution.manifest.v2+json" or
+           .mediaType == "application/vnd.oci.image.manifest.v1+json") and
+          (.config.digest | type == "string") and (.layers | type == "array")' "$manifest" >/dev/null &&
+        digest="$(sha256sum <"$manifest")"; then
+        rm -f "$manifest"
+        printf 'sha256:%s\n' "${digest%% *}"
+        return 0
+      fi
+      rm -f "$manifest"
+    fi
     if [[ "$status" != 124 && "$status" != 137 ]] &&
       { [[ "$response" == *"$reference: not found"* ]] ||
         printf '%s' "$response" | grep -Eiq 'manifest unknown|no such manifest'; }; then

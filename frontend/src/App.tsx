@@ -57,6 +57,7 @@ import {
   FileCog,
   Filter,
   HeartPulse,
+  Globe,
   Grid3X3,
   HardDrive,
   History,
@@ -378,7 +379,7 @@ type ApiCaptcha = {
   expiresAt: string;
 };
 type ApiAuthConfig = { challengeMode?: 'image' | 'turnstile'; turnstileSiteKey?: string };
-declare global { interface Window { turnstile?: { ready?: (callback: () => void) => void; render: (element: HTMLElement, options: { sitekey: string; language?: string; size?: 'flexible'; theme?: 'dark'; callback: (token: string) => void; 'expired-callback'?: () => void; 'error-callback'?: () => void }) => string; reset: (id?: string) => void; remove?: (id?: string) => void }; } }
+declare global { interface Window { turnstile?: { ready?: (callback: () => void) => void; render: (element: HTMLElement, options: { sitekey: string; language?: string; size?: 'flexible'; theme?: 'dark'; appearance?: 'always' | 'execute' | 'interaction-only'; retry?: 'auto' | 'never'; 'refresh-expired'?: 'auto' | 'manual' | 'never'; 'refresh-timeout'?: 'auto' | 'manual' | 'never'; 'response-field'?: boolean; 'response-field-name'?: string; action?: string; callback: (token: string) => void; 'expired-callback'?: () => void; 'error-callback'?: () => void }) => string; reset: (id?: string) => void; remove?: (id?: string) => void }; } }
 type AuthFlow = 'login' | 'forgot' | 'reset';
 
 type ClusterTaskLog = {
@@ -882,9 +883,12 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       turnstileWidget.current = window.turnstile.render(container!, {
         language: 'en', size: 'flexible', theme: 'dark',
         sitekey: authConfig.turnstileSiteKey!, callback: token => { if (!cancelled) { setTurnstileRendered(true); setTurnstileToken(token); } },
-        'expired-callback': () => { if (!cancelled) setTurnstileToken(''); }, 'error-callback': () => { if (!cancelled) setTurnstileToken(''); },
+        appearance: 'always', retry: 'never', 'refresh-expired': 'never', 'refresh-timeout': 'auto',
+        'response-field': true, 'response-field-name': 'cf-turnstile-response',
+        action: 'login',
+        'expired-callback': () => { if (!cancelled) setTurnstileToken(''); }, 'error-callback': () => { if (!cancelled) { setTurnstileRendered(true); setTurnstileToken(''); } },
       });
-      // The embedded widget owns its loading UI after rendering begins.
+      // Turnstile owns the widget DOM, including its initial verifying state.
       setTurnstileRendered(true);
       };
       if (!cancelled) (window.turnstile.ready ? window.turnstile.ready(mount) : mount());
@@ -1784,46 +1788,41 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       <div className="premium-login min-h-screen">
         <div className="relative flex min-h-screen items-center justify-center px-10">
           <div className="w-full max-w-md">
-            <div className="mb-8">
-              <div className="flex items-center justify-between gap-3">
-              <div className="hbdr-login-top-brand" aria-label="HyperCDR">
-                <span className="hbdr-login-brand-one">Hyper</span>
-                <span className="hbdr-login-brand-pro">CDR</span>
-              </div>
-              </div>
-            </div>
-
             <div className="hbdr-login-hero">
-              <div className="hbdr-login-hero-icon">
-                <HyperCDRMark />
-              </div>
-              <div className="hbdr-login-hero-copy">
+              <div className="hbdr-login-brand-lockup">
+                <div className="hbdr-login-hero-icon" aria-hidden="true"><HyperCDRMark /></div>
                 <div className="hbdr-login-hero-title"><span>Hyper</span>CDR</div>
-                <div className="hbdr-login-hero-subtitle">Container Disaster Recovery Platform</div>
-                <div className="hbdr-login-hero-tagline">RECOVER FASTER: KEEP APPLICATIONS AVAILABLE</div>
+              </div>
+              <div className="hbdr-login-hero-message">
+                <h1>Recover faster.<br />Keep applications available.</h1>
+                <p>Protect Kubernetes applications and their data. Plan, test, and run disaster recovery across clusters.</p>
               </div>
             </div>
 
             <div className="premium-login-card">
               <h2>
                 <span>{authFlow === 'login' ? 'Welcome to HyperCDR' : authFlow === 'forgot' ? 'Forgot your password?' : 'Set a new password'}</span>
-                <LanguageIndicator locale={locale} compact />
+                <span className="hbdr-login-language" aria-label={`${locales[locale].languageLabel}: ${locales[locale].name}`}>
+                  <Globe size={15} aria-hidden="true" />
+                  <span>{locales[locale].name}</span>
+                </span>
               </h2>
               {authFlow !== 'login' && <p className="hbdr-auth-description">{authFlow === 'forgot' ? 'Enter your verified bound email address and we will send a reset link.' : 'Choose a new password for your account.'}</p>}
               <div className="hbdr-login-form grid gap-4">
                 <label className="hbdr-login-field">
-                  <User size={15} />
+                  <Mail size={16} aria-hidden="true" />
                   <input
+                    aria-label={authFlow === 'login' ? 'Email or login account' : 'Bound email address'}
                     placeholder={authFlow === 'login' ? 'Email or login account' : 'Bound email address'}
                     value={loginEmail}
                     onChange={event => setLoginEmail(event.target.value)}
                     autoComplete="username"
-                    autoFocus={authFlow === 'login'}
                   />
                 </label>
                 {(authFlow === 'login' || authFlow === 'reset') && <div className="hbdr-login-field hbdr-login-password-field">
-                  <ShieldCheck size={15} />
+                  <Lock size={16} aria-hidden="true" />
                   <input
+                    aria-label={authFlow === 'reset' ? 'New password' : 'Password'}
                     placeholder={authFlow === 'reset' ? 'New Password' : 'Password'}
                     type={loginPasswordVisible ? 'text' : 'password'}
                     value={loginPassword}
@@ -1835,7 +1834,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                   />
                   <button
                     type="button"
-                    tabIndex={-1}
                     className="hbdr-login-eye"
                     aria-label={loginPasswordVisible ? 'Hide password' : 'Show password'}
                     title={loginPasswordVisible ? 'Hide password' : 'Show password'}
@@ -1850,10 +1848,11 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 </label>}
               </div>
               {authFlow === 'reset' && !resetToken && <div className="hbdr-login-error">This password reset link is incomplete. Request a new link and try again.</div>}
-              {authFlow === 'login' && authConfig.challengeMode === 'turnstile' && <div className="hbdr-login-turnstile" aria-label="Cloudflare human verification">
+              {authFlow === 'login' && (authConfig.challengeMode === 'turnstile' || !authConfig.challengeMode) && <div className={`hbdr-login-turnstile${turnstileRendered ? ' is-ready' : ''}`} aria-label="Cloudflare human verification">
+                {!turnstileRendered && !authConfigError && <span className="sr-only" role="status">Loading human verification</span>}
                 <div ref={turnstileRef} />
               </div>}
-              {authFlow === 'login' && !authConfig.challengeMode && <div role={authConfigError ? 'alert' : 'status'} className="text-xs text-slate-500">{authConfigError || 'Loading verification…'}{authConfigError && <button type="button" onClick={() => setAuthConfigAttempt(attempt => attempt + 1)}>Retry</button>}</div>}
+              {authFlow === 'login' && !authConfig.challengeMode && authConfigError && <div role="alert" className="text-xs text-slate-500">{authConfigError}<button type="button" onClick={() => setAuthConfigAttempt(attempt => attempt + 1)}>Retry</button></div>}
               {authFlow === 'login' && authConfig.challengeMode === 'image' && <div className="hbdr-login-captcha-code" aria-label="Verification code">
                 <label className="hbdr-login-field">
                   <CheckCircle2 size={15} />

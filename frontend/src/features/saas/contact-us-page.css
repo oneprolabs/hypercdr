@@ -1,7 +1,9 @@
 .hc-public-contact { min-height:100vh; padding:28px 32px 54px; color:#18212f; background:radial-gradient(circle at 12% 10%,#eef3ff 0,#f8faff 38%,#f7f9fc 100%); font-family:'DM Sans',ui-sans-serif,sans-serif; }
 .hc-public-contact-header { max-width:1120px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; }
 .hc-public-contact-header > a:first-child { display:inline-flex; align-items:center; gap:9px; color:#335cff; font:700 20px 'Space Grotesk'; text-decoration:none; }
+.hc-public-contact-logo { width:30px; height:30px; flex:0 0 30px; }
 .hc-public-contact-header > a:first-child > span { color:#18212f; }
+.hc-public-contact-header > a:first-child > span strong { color:#ffbd2e; }
 .hc-public-contact-header > a:last-child { color:#667085; font-size:13px; font-weight:600; text-decoration:none; }
 .hc-public-contact-layout { max-width:1120px; margin:76px auto 42px; display:grid; grid-template-columns:minmax(0,.82fr) minmax(480px,1.18fr); gap:64px; align-items:start; }
 .hc-public-contact-intro { padding-top:30px; }

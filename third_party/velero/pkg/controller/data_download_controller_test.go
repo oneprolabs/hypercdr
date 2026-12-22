@@ -329,6 +329,13 @@ func TestDataDownloadReconcile(t *testing.T) {
 			expectedResult: &ctrl.Result{Requeue: true},
 		},
 		{
+			name: "deferred download starts before the target PVC exists",
+			dd: dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Annotations(map[string]string{
+				velerov1api.RestoreTargetClaimAnnotation: `{"metadata":{"name":"test-pvc","namespace":"test-ns"},"spec":{"storageClassName":"sc"}}`,
+			}).Result(),
+			expected: dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Phase(velerov2alpha1api.DataDownloadPhaseAccepted).Result(),
+		},
+		{
 			name:                     "new dd but accept failed",
 			dd:                       dataDownloadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Result(),
 			targetPVC:                builder.ForPersistentVolumeClaim("test-ns", "test-pvc").Result(),
