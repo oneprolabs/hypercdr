@@ -406,8 +406,12 @@ func (e *genericRestoreExposer) rebindVolume(ctx context.Context, ownerObject co
 	})
 
 	targetPVC, err := e.kubeClient.CoreV1().PersistentVolumeClaims(targetNamespace).Get(ctx, targetPVCName, metav1.GetOptions{})
-	if err != nil && (template == nil || !apierrors.IsNotFound(err)) {
-		return errors.Wrapf(err, "error to get target PVC %s/%s", targetNamespace, targetPVCName)
+	if err != nil {
+		if template == nil || !apierrors.IsNotFound(err) {
+			return errors.Wrapf(err, "error to get target PVC %s/%s", targetNamespace, targetPVCName)
+		}
+		// The typed client may return an empty PVC alongside NotFound.
+		targetPVC = nil
 	}
 
 	restorePV, err := kube.WaitPVCBound(ctx, e.kubeClient.CoreV1(), e.kubeClient.CoreV1(), restorePVCName, ownerObject.Namespace, timeout)
