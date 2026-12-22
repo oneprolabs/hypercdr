@@ -41,6 +41,7 @@
     "@types/react": "^19.2.16",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.5",
+    "postcss": "^8.5.26",
     "typescript": "~5.8.2",
     "typescript-eslint": "^8.71.1"
   }

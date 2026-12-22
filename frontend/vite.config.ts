@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import fs from "fs";
+import { loginStylesPlugin } from "./login-styles-plugin";
 
 const backend = process.env.HCDR_API_PROXY ?? "https://127.0.0.1:18080";
 const proxyTarget = {
@@ -22,14 +23,7 @@ const https = tlsCert && tlsKey
   : undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), {
-    name: 'hypercdr-boot-styles',
-    apply: 'build',
-    transformIndexHtml: {
-      order: 'post',
-      handler: html => html.replace(/<link rel="stylesheet"(?=[\s>])/g, '<link rel="stylesheet" media="print" data-hcdr-boot-styles onerror="this.dataset.hcdrStylesFailed=\'true\'"'),
-    },
-  }],
+  plugins: [react(), tailwindcss(), loginStylesPlugin()],
   build: {
     outDir,
     emptyOutDir: true,

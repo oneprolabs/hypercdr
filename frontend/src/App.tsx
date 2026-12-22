@@ -10,6 +10,7 @@ import { listTasks, listTaskEvents } from './api/tasks';
 import { listClusterIdentities, setClusterDefault, requestClusterUnregister, upgradeClusterAgent, upgradeClusterVelero } from './api/clusters';
 import { usePlatformResources } from './app/use-platform-resources';
 import { lazyWithUpgradeRecovery } from './app/lazy-page';
+import { useConsoleStyles } from './app/console-styles';
 import { warmPageModules } from './app/module-loader';
 
 import ClusterContextCard, { ClusterScopeLabel } from './components/cluster-context-card';
@@ -808,6 +809,9 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
   const clusterRegistrationAllowed = (!hasEnterpriseAuditModule || productInfo?.license?.status === 'active') && (hasEnterpriseAuditModule || userHasBusinessPermission(authSession?.user, 'cluster.register'));
   const [passwordChangeCompleted, setPasswordChangeCompleted] = useState(false);
   const [view, setView] = useState<View>(() => { const restored=readStoredView(); const session=readStoredAuthSession(); return session ? (restored==='users'&&modules.some(m=>m.id==='platform-users') ? (session.user.systemAdmin?'extension:platform-users':'extension:members') : restored||'applications') : 'login'; });
+  const consoleView = view !== 'login' && !passwordChangeCompleted && !authSession?.user.mustChangePassword &&
+    !['/contact', '/contact/'].includes(window.location.pathname);
+  const consoleStyles = useConsoleStyles(consoleView);
   const [timeZonePreference, setTimeZonePreference] = useState(() => authSession?.user.timeZone || '');
   const [timeZoneDrawerOpen, setTimeZoneDrawerOpen] = useState(false);
   const [draftTimeZone, setDraftTimeZone] = useState(() => authSession?.user.timeZone || '');
@@ -1934,6 +1938,11 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
       </div>
     );
   }
+
+  if (consoleStyles === 'failed') {
+    return <div role="alert">Could not load the console. <button onClick={() => window.location.reload()}>Reload</button></div>;
+  }
+  if (consoleStyles !== 'ready') return <PageLoadFallback />;
 
   return (
     <BusinessAccessProvider user={hasEnterpriseAuditModule ? undefined : authSession?.user}>
