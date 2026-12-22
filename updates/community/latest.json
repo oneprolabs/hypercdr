@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "version": "ce-v0.0.100",
-  "publishedAt": "2026-12-21T10:20:27Z",
-  "manifest": "releases/ce-v0.0.100/manifest.json",
-  "manifestSha256": "5c97b0c0427f90a33744a99d6c941af11cd78b9dea4efb06339ac3ca6dce6afd",
-  "releaseUrl": "https://github.com/oneprolabs/hypercdr/releases/tag/ce-v0.0.100"
+  "version": "ce-v0.0.101",
+  "publishedAt": "2026-12-22T02:18:39Z",
+  "manifest": "releases/ce-v0.0.101/manifest.json",
+  "manifestSha256": "0e2cd263e6ece70c2ad58c5aaf9349d82d2c9157cbde3398e322b44ef0735b69",
+  "releaseUrl": "https://github.com/oneprolabs/hypercdr/releases/tag/ce-v0.0.101"
 }
