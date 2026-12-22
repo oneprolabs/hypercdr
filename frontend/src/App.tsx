@@ -1817,7 +1817,6 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                     value={loginEmail}
                     onChange={event => setLoginEmail(event.target.value)}
                     autoComplete="username"
-                    autoFocus={authFlow === 'login'}
                   />
                 </label>
                 {(authFlow === 'login' || authFlow === 'reset') && <div className="hbdr-login-field hbdr-login-password-field">
@@ -1850,10 +1849,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
               </div>
               {authFlow === 'reset' && !resetToken && <div className="hbdr-login-error">This password reset link is incomplete. Request a new link and try again.</div>}
               {authFlow === 'login' && (authConfig.challengeMode === 'turnstile' || !authConfig.challengeMode) && <div className={`hbdr-login-turnstile${turnstileRendered ? ' is-ready' : ''}`} aria-label="Cloudflare human verification">
-                {!turnstileRendered && <span className="sr-only" role="status">Loading human verification</span>}
+                {!turnstileRendered && !authConfigError && <span className="sr-only" role="status">Loading human verification</span>}
                 <div ref={turnstileRef} />
               </div>}
-              {authFlow === 'login' && !authConfig.challengeMode && <div role={authConfigError ? 'alert' : 'status'} className="text-xs text-slate-500">{authConfigError || 'Loading verification…'}{authConfigError && <button type="button" onClick={() => setAuthConfigAttempt(attempt => attempt + 1)}>Retry</button>}</div>}
+              {authFlow === 'login' && !authConfig.challengeMode && authConfigError && <div role="alert" className="text-xs text-slate-500">{authConfigError}<button type="button" onClick={() => setAuthConfigAttempt(attempt => attempt + 1)}>Retry</button></div>}
               {authFlow === 'login' && authConfig.challengeMode === 'image' && <div className="hbdr-login-captcha-code" aria-label="Verification code">
                 <label className="hbdr-login-field">
                   <CheckCircle2 size={15} />

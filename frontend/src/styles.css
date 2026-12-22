@@ -14664,7 +14664,7 @@ div.premium-app > aside.premium-sidebar nav.hidden {
 
 /* HyperBDR — login typography (BDR reference) */
 .premium-login {
-  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif !important;
+  font-family: system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -14959,14 +14959,14 @@ div.premium-app > aside.premium-sidebar nav.hidden {
   letter-spacing: 0 !important;
 }
 
-.hbdr-login-language {
+.premium-login .premium-login-card h2 > .hbdr-login-language {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
   color: #c7c2d4;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 13px !important;
+  font-weight: 500 !important;
   white-space: nowrap;
 }
 

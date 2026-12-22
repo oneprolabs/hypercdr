@@ -7,6 +7,7 @@
 .ee-google-button:disabled { opacity: .6; cursor: wait; }
 .ee-login-supplement a { color: #b7adff; text-decoration: underline; text-underline-offset: 3px; }
 .ee-login-supplement .hbdr-login-signup { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.12); color: #aaa8ba; font-size: 13px; text-align: center; }
+.ee-login-supplement .hbdr-login-signup[data-loading] { visibility: hidden; }
 .ee-public-auth { min-height: 100dvh; display: grid; place-items: center; padding: 36px 20px; background: radial-gradient(circle at 9% 5%,rgba(40,126,152,.28),transparent 23rem), radial-gradient(circle at 74% 39%,rgba(104,32,82,.34),transparent 30rem), linear-gradient(135deg,#03050a 0%,#07080d 50%,#1a0717 100%); color: #eeedf4; font-family: 'IBM Plex Sans',ui-sans-serif,system-ui,sans-serif; }
 .ee-auth-container { width: 100%; max-width: 440px; }
 .ee-auth-brand { display: flex; justify-content: center; align-items: center; gap: 10px; color: #f1f0f6; margin-bottom: 24px; font-size: 28px; font-weight: 500; text-decoration: none; }
