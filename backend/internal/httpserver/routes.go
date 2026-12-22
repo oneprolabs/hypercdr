@@ -83,6 +83,7 @@ func (r *Router) routes() {
 	r.handleRoute("PATCH /api/v1/policies/{id}", r.updatePolicy)
 	r.handleRoute("DELETE /api/v1/policies/{id}", r.deletePolicy)
 	r.handleRoute("GET /api/v1/protection-plans", r.listProtectionPlans)
+	r.handleRoute("GET /api/v1/clusters/{id}/protection-worker-quota", r.protectionWorkerQuota)
 	r.handleRoute("POST /api/v1/protection-plans", r.createProtectionPlan)
 	r.handleRoute("PUT /api/v1/protection-plans/{id}", r.createProtectionPlan)
 	r.handleRoute("POST /api/v1/protection-plans/{id}/activate", r.activateProtectionPlan)

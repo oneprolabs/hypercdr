@@ -35,3 +35,12 @@
 .cluster-nodes-heading { text-transform: none; }
 .hbdr-cluster-card-grid .cluster-node-counts { font-size: inherit; font-weight: inherit; }
 .hbdr-cluster-card-grid .cluster-node-count-label { color: var(--hc-text-3); }
+
+.hc-cluster-list-default {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  color: var(--hc-accent);
+  font-size: 11px;
+}

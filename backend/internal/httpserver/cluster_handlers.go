@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1666,4 +1667,30 @@ func releaseVersionIdentity(version string) (string, int, bool) {
 		return "enterprise", 0, true
 	}
 	return "community", 0, true
+}
+
+func (r *Router) protectionWorkerQuota(w http.ResponseWriter, req *http.Request) {
+	actor, ok := requestUser(req)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication_required"})
+		return
+	}
+	reader, ok := r.store.(interface {
+		ProtectionWorkerQuota(context.Context, string, string) (map[string]any, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "worker_quota_unavailable"})
+		return
+	}
+	quota, err := reader.ProtectionWorkerQuota(req.Context(), actor.TenantID, req.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "cluster_not_found"})
+		return
+	}
+	if err != nil {
+		r.logger.Error("failed to preview protection worker quota", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "worker_quota_unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, quota)
 }

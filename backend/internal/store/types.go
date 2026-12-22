@@ -542,6 +542,8 @@ type CommunityMigrationSession struct {
 }
 
 type Cluster struct {
+	Protected                      bool                  `json:"protected"`
+	RecoveryTarget                 bool                  `json:"recoveryTarget"`
 	ApplicationConsistencyProfiles []string              `json:"applicationConsistencyProfiles,omitempty"`
 	NodeCacheUsageSupported        bool                  `json:"nodeCacheUsageSupported,omitempty"`
 	CacheUsage                     map[string]any        `json:"cacheUsage,omitempty"`

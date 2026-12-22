@@ -23,6 +23,8 @@ const steps = [
   ['Policy', 'Schedule and retention'],
   ['Review', 'Confirm configuration'],
 ] as const;
+type ProtectionWorkerQuota = { protected: boolean; addedWorkers: number; remainingWorkers: number; shortfall: number; unlimited: boolean; allowed: boolean };
+
 type RegistrationType = 'native-kubernetes' | 'huaweicloud-cce' | 'openshift';
 type KubeconfigUpload = { id: string; contexts: Array<{ name: string; apiServer: string; isCurrent?: boolean }> };
 type Inspection = { clusterName: string; storageClasses: string[]; defaultStorageClass?: string; gates: Array<{ id: string; label: string; status: string; detail: string }> };
@@ -30,6 +32,19 @@ type RegistrationTask = { id: string; status: string; progress?: number; errorMe
 
 /** New guided flow; the existing DR configuration modal remains available separately. */
 export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: () => Promise<unknown>; preparing?: boolean }) {
+  const [workerQuota, setWorkerQuota] = useState<ProtectionWorkerQuota>();
+  const [workerQuotaError, setWorkerQuotaError] = useState(false);
+  const sourceClusterId = props.snapshotSourceClusterId;
+  useEffect(() => {
+    setWorkerQuota(undefined);
+    setWorkerQuotaError(false);
+    if (!props.open || !sourceClusterId || props.preparing) return;
+    const controller = new AbortController();
+    void apiGet<ProtectionWorkerQuota>(`/api/v1/clusters/${encodeURIComponent(sourceClusterId)}/protection-worker-quota`, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setWorkerQuota(result); })
+      .catch(() => { if (!controller.signal.aborted) setWorkerQuotaError(true); });
+    return () => controller.abort();
+  }, [props.open, sourceClusterId, props.preparing]);
   const scopeDrafts = useRef<ScopedResourceDrafts>({});
   const [noTargetSelected, setNoTargetSelected] = useState(false);
   const [fileLevelRiskAccepted, setFileLevelRiskAccepted] = useState(props.protectConfig.dataProtection?.riskAcknowledgement === 'live-filesystem-no-application-consistency-v1');
@@ -315,6 +330,16 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
             <div><dt>Policy</dt><dd>{selectedPolicy?.name || 'Manual only'}<small>{selectedPolicy ? `Schedule: ${selectedPolicy.schedule} · Retention: ${selectedPolicy.retention}` : ''}</small></dd></div>
           </dl></section></div></section>}
 
+              {!props.preparing && sourceClusterId && (workerQuotaError
+                ? <p role="status" className="text-sm">Worker quota will be checked when you save.</p>
+                : workerQuota && !workerQuota.protected
+                  ? <p role={workerQuota.allowed ? 'status' : 'alert'} className={workerQuota.allowed ? 'text-sm' : 'text-sm text-rose-600'}>
+                    This is the first protection for this cluster. Saving adds {workerQuota.addedWorkers} worker node(s) to subscription usage.
+                    {workerQuota.unlimited ? ' Your plan has unlimited capacity.' : ` ${workerQuota.remainingWorkers} node(s) available.`}
+                    {!workerQuota.allowed && ` Add ${workerQuota.shortfall} more node(s) to continue.`}
+                  </p>
+                  : null)}
+
           {props.step === 1 && <section className="hbdr-protect-backup-method hbdr-protect-settings" aria-label="Protection settings">
             <h3>Protection settings</h3>
             <p>Choose how to back up your data and which resources to protect.</p>
@@ -339,7 +364,7 @@ export function ProtectApplicationsWizard(props: Props & { onResourcesChanged: (
           </section>}
         </main>
       </div>
-      <footer className="hbdr-protect-wizard-footer"><span>Step {props.step} of 5</span><div><button type="button" disabled={snapshotCheckRunning} onClick={closeWizard}>Cancel</button><button type="button" disabled={props.step === 1} onClick={() => props.setStep((props.step - 1) as ProtectWizardStep)}>Back</button><button type="button" className="is-primary" disabled={!canNext || props.submitting || snapshotCheckRunning} onClick={goNext}>{props.step === 5 ? props.submitting ? 'Saving…' : 'Create protection' : 'Next'}<ChevronRight size={16}/></button></div></footer>
+      <footer className="hbdr-protect-wizard-footer"><span>Step {props.step} of 5</span><div><button type="button" disabled={snapshotCheckRunning} onClick={closeWizard}>Cancel</button><button type="button" disabled={props.step === 1} onClick={() => props.setStep((props.step - 1) as ProtectWizardStep)}>Back</button><button type="button" className="is-primary" disabled={!canNext || props.submitting || snapshotCheckRunning || (props.step === 5 && workerQuota?.allowed === false)} onClick={goNext}>{props.step === 5 ? props.submitting ? 'Saving…' : 'Create protection' : 'Next'}<ChevronRight size={16}/></button></div></footer>
       {inlineCreate === 'policy' && <ResourceCreateDrawer title="New DR Policy" kind="policy" onClose={() => closeInline()} actions={<><button type="button" disabled={creationBusy || !policyForm.name.trim()} onClick={() => void createResource()}>{creationBusy ? 'Saving...' : 'Save Policy'}</button><button type="button" onClick={() => closeInline()}>Cancel</button></>}><PolicyFormFields policyForm={policyForm} setPolicyForm={setPolicyForm} />{creationError && <p role="alert">{creationError}</p>}</ResourceCreateDrawer>}
       {inlineCreate === 'storage' && storageDraft && <ResourceCreateDrawer title="New Storage Repository" kind="storage" onClose={() => closeInline()} actions={<><button type="button" disabled={creationBusy || !storageReady(storageDraft)} onClick={() => void createResource()}>{creationBusy ? 'Saving...' : 'Save Storage'}</button><button type="button" onClick={() => closeInline()}>Cancel</button></>}><StorageCreateFields draft={storageDraft} setDraft={setStorageDraft} testResult={storageTestResult} testing={creationBusy} onTest={() => void testStorageDraft()} />{creationError && <p role="alert">{creationError}</p>}</ResourceCreateDrawer>}
       {inlineCreate === 'target' && <ResourceCreateDrawer title="Register New Cluster" kind="cluster" onClose={() => closeInline()} actions={registrationMode === 'command' ? <><button type="button" className="is-primary" onClick={() => closeInline(true)}>Continue in Background</button><button type="button" onClick={() => closeInline()}>Cancel</button></> : <button type="button" onClick={() => closeInline()}>Cancel</button>}>

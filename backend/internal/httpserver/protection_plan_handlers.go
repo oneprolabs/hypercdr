@@ -196,6 +196,10 @@ func (r *Router) createProtectionPlan(w http.ResponseWriter, req *http.Request) 
 		item, err = r.store.CreateProtectionPlan(input)
 	}
 	if err != nil {
+		if errors.Is(err, store.ErrWorkerNodeCapacity) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "worker_node_quota_exceeded", "message": err.Error()})
+			return
+		}
 		if errors.Is(err, store.ErrProtectionPlanBusy) || errors.Is(err, store.ErrProtectionPlanIdentity) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "protection_plan_update_conflict", "message": err.Error()})
 			return

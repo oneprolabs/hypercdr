@@ -152,10 +152,23 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 			// Summary reports contain the complete node list even when Full is
 			// false (periodic collection). Normalize both legacy and current scope.
 			// Capability-only reports must retain their summary.
+			allInOne := false
+			if len(inventory.Payload.Nodes) == 1 {
+				for _, app := range apps {
+					switch app.Namespace {
+					case "kube-system", "kube-public", "kube-node-lease", "hypercdr-agent":
+						continue
+					}
+					if app.WorkloadCount > 0 {
+						allInOne = true
+						break
+					}
+				}
+			}
 			if inventory.Payload.Scope == "" || inventory.Payload.Scope == "summary" {
 				inventory.Payload.Cluster.NodeCount = 0
 				for _, node := range inventory.Payload.Nodes {
-					if protocol.IsWorkerNodeRole(node.Role) {
+					if allInOne || protocol.IsWorkerNodeRole(node.Role) {
 						inventory.Payload.Cluster.NodeCount++
 					}
 				}
@@ -194,7 +207,7 @@ func (r *Router) readAgentMessages(conn *websocket.Conn, clusterID string) {
 			if r.editionMetering != nil && (inventory.Payload.Scope == "" || inventory.Payload.Scope == "summary") {
 				nodes := make([]EditionMeteredNode, 0, len(inventory.Payload.Nodes))
 				for _, node := range inventory.Payload.Nodes {
-					billable := protocol.IsWorkerNodeRole(node.Role)
+					billable := allInOne || protocol.IsWorkerNodeRole(node.Role)
 					nodes = append(nodes, EditionMeteredNode{Name: node.Name, Billable: billable})
 				}
 				if meterErr := r.editionMetering(r.backgroundContext(), EditionMeteringEvent{Operation: "cluster.inventory", TenantID: updated.TenantID, ClusterID: updated.ID, Nodes: nodes}); meterErr != nil {

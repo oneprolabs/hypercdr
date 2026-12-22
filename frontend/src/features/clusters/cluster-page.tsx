@@ -13,7 +13,7 @@ import { NodeCacheCell, NodeCacheRefresh, type NodeCacheReport } from './node-ca
 import { listApplications } from '../../api/applications';
 import { lazyWithUpgradeRecovery } from '../../app/lazy-page';
 import { DialogModuleFrame, preloadDialog, useDialogPreload } from '../../app/dialog-module';
-import { AlertTriangle, Check, CheckCircle2, ChevronRight, Cloud, Edit2, Eye, GitBranch, MoreVertical, Plus, PlusCircle, RefreshCw, Server, Settings2, Star, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronRight, Cloud, CreditCard, Edit2, Eye, GitBranch, MoreVertical, Plus, PlusCircle, RefreshCw, Server, Settings2, Star, Trash2, Upload, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ApiRequestError, apiGet, apiDelete, apiPatch, apiPost } from '../../api/client';
 import { SearchBar } from '../../components/search-bar';
@@ -110,6 +110,22 @@ export default function ClusterPage(props: {
   toast: (msg: string) => void;
 }) {
   const { clusters, loading, protectionPlans, onLoadTopology, canUpgrade, defaultClusterId, clusterMenuId, setClusterMenuId, setSelectedCluster, setDefaultCluster, unregisterCluster, onRenameCluster, onUpgradeCluster, onUpgradeVelero, onRegisterCluster, onRefreshRegistration, clusterTaskLogs, getAgentTokenForRegistration, prefetchAgentToken, openDashboard, registrationAllowed = true, openLicenseManagement, toast } = props;
+  const clusterOrderRef = useRef(new Map<string, number>());
+  const clusterOrderInitializedRef = useRef(false);
+  if (!clusterOrderInitializedRef.current && clusters.length > 0) {
+    const initialOrder = [...clusters].sort((a, b) => {
+      const defaultRank = Number(Boolean(b.isDefault || b.id === defaultClusterId)) - Number(Boolean(a.isDefault || a.id === defaultClusterId));
+      if (defaultRank) return defaultRank;
+      const protectedRank = Number(Boolean(b.protected)) - Number(Boolean(a.protected));
+      if (protectedRank) return protectedRank;
+      const aTime = Date.parse(a.registeredAt || '');
+      const bTime = Date.parse(b.registeredAt || '');
+      if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) return aTime - bTime;
+      return a.name.localeCompare(b.name);
+    });
+    initialOrder.forEach((cluster, index) => clusterOrderRef.current.set(cluster.id, index));
+    clusterOrderInitializedRef.current = true;
+  }
   const [registerOpen, setRegisterOpen] = useState(false);
   const [clusterView, setClusterView] = useState<ClusterView>(() => readClusterView(window.localStorage));
   const [clusterQuery, setClusterQuery] = useState('');
@@ -118,7 +134,7 @@ export default function ClusterPage(props: {
   const [queryField, setQueryField] = useState('name');
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
-  const [visibleColumns, setVisibleColumns] = useState(['name', 'id', 'type', 'kubernetes', 'connectionState', 'connection', 'roles', 'nodes', 'namespaces', 'protected', 'agent', 'velero', 'lastSeen', 'unregister']);
+  const [visibleColumns, setVisibleColumns] = useState(['name', 'default', 'type', 'kubernetes', 'connectionState', 'connection', 'roles', 'nodes', 'namespaces', 'protected', 'agent', 'velero', 'lastSeen', 'unregister']);
   const changeClusterView = (view: ClusterView) => {
     setClusterView(view);
     saveClusterView(window.localStorage, view);
@@ -637,6 +653,36 @@ export default function ClusterPage(props: {
     }
   };
 
+  const renderRenameEditor = (inList = false) => (
+    <div className={inList ? "flex min-w-0 items-center gap-1" : "mb-1 flex min-w-0 items-center gap-1.5 pr-10"}>
+      <input
+        value={renameValue}
+        onChange={event => setRenameValue(event.target.value)}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            finishRenameCluster();
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeRename();
+          }
+        }}
+        autoFocus
+        placeholder="source-cluster-01"
+        className={`h-8 min-w-0 flex-1 rounded border border-blue-200 bg-white px-2 text-slate-900 outline-none focus:border-blue-500 ${inList ? "text-xs" : "text-[1rem] font-extrabold tracking-tight"}`}
+        aria-label="Cluster display name"
+      />
+      <button type="button" disabled={renaming} onClick={(event) => { event.stopPropagation(); finishRenameCluster(); }} className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:bg-blue-300" aria-label="Save cluster name">
+        <Check size={14} />
+      </button>
+      <button type="button" disabled={renaming} onClick={(event) => { event.stopPropagation(); closeRename(); }} className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 disabled:cursor-wait disabled:opacity-60" aria-label="Cancel cluster name edit">
+        <X size={14} />
+      </button>
+    </div>
+  );
+
   const renderClusterMenu = (cluster: Cluster, inList = false) => (
               <div className={inList ? 'hc-cluster-list-menu' : 'absolute right-5 top-5 z-20'} data-cluster-menu-root>
                 <button onClick={(event) => { event.stopPropagation(); const bounds = event.currentTarget.getBoundingClientRect(); setMenuPosition({ top: Math.min(bounds.bottom + 4, window.innerHeight - 230), right: Math.max(8, window.innerWidth - bounds.right) }); setClusterMenuId(clusterMenuId === cluster.id ? null : cluster.id); }} className={inList ? 'hbdr-dr-more' : 'cluster-card-action-button flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700'} aria-label={inList ? 'More cluster actions' : `Actions for ${cluster.name}`} aria-expanded={clusterMenuId === cluster.id}>
@@ -648,8 +694,8 @@ export default function ClusterPage(props: {
                       <motion.div data-cluster-menu-root initial={{ opacity: 0, scale: 0.96, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 8 }} style={{ position: 'fixed', top: menuPosition.top, right: menuPosition.right, zIndex: 100 }} className="cluster-card-action-menu w-44 rounded-xl border border-slate-100 bg-white py-2 shadow-2xl shadow-slate-200/70 ring-1 ring-slate-950/5" onClick={(event) => event.stopPropagation()}>
                         <button onClick={(event) => { event.stopPropagation(); setClusterMenuId(null); setClusterResourceDetail({ cluster, type: 'overview' }); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Eye size={15} />View Detail</button>
                         {inList && <button onClick={() => { setClusterMenuId(null); setSelectedCluster(cluster); openDashboard(); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><ChevronRight size={15} />DR Workspace</button>}
-                        {inList && <button disabled={!canManageCluster} onClick={event => { setClusterMenuId(null); changeClusterView('cards'); openRename(cluster, event); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Edit2 size={15} />Rename</button>}
-                        {inList && !(cluster.isDefault || cluster.id === defaultClusterId) && <button disabled={!canManageCluster} onClick={event => { setClusterMenuId(null); setDefaultCluster(cluster, event); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Star size={15} />Set as default</button>}
+                        {inList && <button disabled={!canManageCluster} onClick={event => { openRename(cluster, event); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Edit2 size={15} />Rename</button>}
+                        {inList && !(cluster.isDefault || cluster.id === defaultClusterId) && <button disabled={!canManageCluster} onClick={event => { setClusterMenuId(null); setDefaultCluster(cluster, event); toast('Default cluster set'); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Star size={15} />Set as default</button>}
                         {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterCacheSettingsDrawer)} onFocus={() => preloadDialog(ClusterCacheSettingsDrawer)} onClick={() => { setClusterMenuId(null); setCacheCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Cache settings</button>}
                         {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterSyncSettingsDrawer)} onClick={() => { setClusterMenuId(null); setSyncCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Sync settings</button>}
                         {canUpgrade && <button onMouseEnter={() => preloadDialog(ClusterStorageValidationDrawer)} onClick={() => { setClusterMenuId(null); setValidationCluster(cluster); }} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"><Settings2 size={15} />Storage validation</button>}
@@ -669,13 +715,56 @@ export default function ClusterPage(props: {
     const status = isAgent ? cluster.agentUpgradeStatus : cluster.veleroUpgradeStatus;
     return <div className="hc-cluster-component"><span title={version || 'Not detected'}>{version || 'unknown'}{available && latest ? ` → ${latest}` : ''}</span>{status === 'upgrading' ? <span>Upgrading{!isAgent ? ` ${formatPercent(cluster.veleroUpgradeProgress || 0)}%` : ''}</span> : available ? canUpgrade && cluster.connectionStatus === 'online' ? <button className="cluster-component-update" onClick={event => isAgent ? openUpgrade(cluster, event) : openVeleroUpgrade(cluster, event)}>Update</button> : <span>Update available</span> : <span>{version && !['unknown', 'pending'].includes(version) ? 'Up to date' : 'Not detected'}</span>}</div>;
   };
+  const protectedNamespacesByCluster = useMemo(() => {
+    const namespaces = new Map<string, Set<string>>();
+    for (const plan of protectionPlans) {
+      if (!plan.sourceClusterId) continue;
+      const ids = namespaces.get(plan.sourceClusterId) ?? new Set<string>();
+      for (const id of [plan.appId, ...(plan.appIds ?? [])]) {
+        if (id) ids.add(id);
+      }
+      namespaces.set(plan.sourceClusterId, ids);
+    }
+    return namespaces;
+  }, [protectionPlans]);
+
   const clusterColumns: HyperTableColumn<Cluster>[] = [
     { id: 'select', header: () => <input type="checkbox" aria-label="Select all clusters" checked={visibleClusters.length > 0 && visibleClusters.every(cluster => selectedClusterIds.includes(cluster.id))} onChange={event => setSelectedClusterIds(event.target.checked ? visibleClusters.map(cluster => cluster.id) : [])} />, size: 42, enableSorting: false, cell: info => <input type="checkbox" aria-label={`Select ${info.row.original.name}`} checked={selectedClusterIds.includes(info.row.original.id)} onChange={() => toggleClusterSelection(info.row.original.id)} /> },
-    { id: 'name', header: 'Cluster', accessorKey: 'name', size: 210, meta: { kind: 'primary', title: cluster => `${cluster.name} · ${cluster.id}` }, cell: info => <div className="hc-cluster-list-name"><button onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'overview' })}>{info.row.original.name === 'unknown-cluster' ? 'Unnamed cluster' : info.row.original.name}</button>{(info.row.original.isDefault || info.row.original.id === defaultClusterId) && <Star size={12} aria-label="Default cluster" />}<button aria-label={`Rename ${info.row.original.name}`} disabled={!canManageCluster} onClick={event => { setClusterView('cards'); saveClusterView(window.localStorage, 'cards'); openRename(info.row.original, event); }}><Edit2 size={12} /></button></div> },
+    {
+      id: 'name',
+      header: 'Cluster',
+      accessorKey: 'name',
+      size: 210,
+      meta: { kind: 'primary', title: cluster => cluster.name },
+      cell: ({ row: { original: cluster } }) => renameTarget?.id === cluster.id ? renderRenameEditor(true) : (
+        <div className="hc-cluster-list-name">
+          <button onClick={() => setClusterResourceDetail({ cluster, type: 'overview' })}>{cluster.name === 'unknown-cluster' ? 'Unnamed cluster' : cluster.name}</button>
+          <button aria-label={`Rename ${cluster.name}`} disabled={!canManageCluster} onClick={event => openRename(cluster, event)}><Edit2 size={12} /></button>
+        </div>
+      ),
+    },
+    {
+      id: 'default',
+      header: 'Default',
+      accessorFn: cluster => cluster.isDefault || cluster.id === defaultClusterId ? 'Default' : '—',
+      size: 90,
+      cell: info => info.getValue<string>() === 'Default' ? <span className="hc-cluster-list-default"><Check size={12} aria-hidden="true" />Default</span> : '—',
+    },
     { id: 'connection', header: 'Status', accessorFn: cluster => agentReadiness(cluster).label, size: 105, meta: { kind: 'status' }, cell: info => <span className={agentReadiness(info.row.original).className}>{agentReadiness(info.row.original).label}</span> },
     { id: 'connectionState', header: 'Connection', accessorFn: cluster => cluster.connectionStatus === 'online' ? 'Online' : 'Offline · Reconnecting', size: 155 },
-    { id: 'roles', header: 'DR roles', accessorFn: cluster => [topology.summaries[cluster.id]?.outboundRelationships > 0 ? 'Source' : '', topology.summaries[cluster.id]?.inboundRelationships > 0 ? 'Target' : ''].filter(Boolean).join(' / ') || '—', size: 120 },
-    { id: 'protected', header: 'Protected', accessorFn: cluster => topology.summaries[cluster.id]?.protectedApps || 0, size: 130, meta: { kind: 'number' }, cell: info => <button aria-label={`Protected: ${info.getValue()}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'protection' })}>{info.getValue<number>()}</button> },
+    {
+      id: 'roles',
+      header: 'DR roles',
+      accessorFn: cluster => [cluster.protected ? 'Protected · Metered' : '', cluster.recoveryTarget ? 'Target' : ''].filter(Boolean).join(' / ') || '—',
+      size: 205,
+      cell: ({ row: { original: cluster } }) => cluster.protected || cluster.recoveryTarget ? (
+        <div className="hbdr-cluster-role-badges">
+          {cluster.protected && <span className="is-source is-metered" title="Worker nodes count toward the subscription quota"><CreditCard size={11} aria-hidden="true" />Protected · Metered</span>}
+          {cluster.recoveryTarget && <div className="cluster-target-inline">Target</div>}
+        </div>
+      ) : '—',
+    },
+    { id: 'protected', header: 'Protected namespaces', accessorFn: cluster => protectedNamespacesByCluster.get(cluster.id)?.size ?? 0, size: 165, meta: { kind: 'number' }, cell: info => <button aria-label={`Protected namespaces: ${info.getValue()}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'protection' })}>{info.getValue<number>()}</button> },
     { id: 'nodes', header: () => <span className="cluster-nodes-heading">Nodes</span>, accessorKey: 'nodes', size: 175, meta: { kind: 'number' }, cell: info => <button aria-label={`Nodes: ${info.row.original.nodes ?? 'Unknown'}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'nodes' })}><NodeCounts nodes={info.row.original.nodes} workerNodes={info.row.original.workerNodes} /></button> },
     { id: 'namespaces', header: 'Namespaces', accessorKey: 'applications', size: 120, meta: { kind: 'number' }, cell: info => <button aria-label={`Namespaces: ${info.row.original.applications}`} onClick={() => setClusterResourceDetail({ cluster: info.row.original, type: 'namespaces' })}>{info.row.original.applications}</button> },
     { id: 'agent', header: 'Comm-agent', accessorKey: 'agentVersion', size: 420, minSize: 320, meta: { kind: 'code' }, cell: info => renderComponentVersion(info.row.original, 'agent') },
@@ -683,7 +772,6 @@ export default function ClusterPage(props: {
     { id: 'lastSeen', header: 'Last seen', accessorFn: cluster => { const timestamp = Date.parse(cluster.lastSeenAt || ''); return Number.isFinite(timestamp) ? timestamp : 0; }, size: 115, meta: { kind: 'code', title: cluster => cluster.lastSeenAt || 'Unknown' }, cell: info => <span>{formatLastSeen(info.row.original.lastSeenAt)}</span> },
     { id: 'kubernetes', header: 'Kubernetes', accessorKey: 'version', size: 130, meta: { kind: 'code' } },
     { id: 'type', header: 'Type', accessorFn: cluster => clusterTypePresentation(cluster.clusterType).label, size: 150 },
-    { id: 'id', header: 'Cluster ID', accessorKey: 'id', size: 280, meta: { kind: 'code' } },
     { id: 'unregister', header: 'Unregister status', accessorFn: cluster => unregisterTask?.clusterId === cluster.id ? `${taskStatusLabel(unregisterTask.status)} ${formatPercent(unregisterTask.progress || 0)}%` : '—', size: 160 },
   ];
   const columnChoices = clusterColumns.filter(column => !['select', 'actions'].includes(column.id || '')).map(column => ({ value: column.id!, label: String(column.header), locked: column.id === 'name' }));
@@ -694,7 +782,9 @@ export default function ClusterPage(props: {
     if (column && 'accessorKey' in column) return String(cluster[column.accessorKey as keyof Cluster] ?? '');
     return '';
   };
-  const visibleClusters = clusters.filter(cluster => (!clusterQuery.trim() || clusterFieldValue(cluster, queryField).toLowerCase().includes(clusterQuery.trim().toLowerCase())) && (activeTags.length === 0 || activeTags.includes(cluster.clusterType || 'native-kubernetes')) && activeFilters.every(filter => filter.startsWith('columnFilter:') ? matchesColumnFilterToken(filter, field => clusterFieldValue(cluster, field)) : filter === (cluster.connectionStatus === 'online' ? 'online' : 'offline')));
+  const visibleClusters = clusters
+    .filter(cluster => (!clusterQuery.trim() || clusterFieldValue(cluster, queryField).toLowerCase().includes(clusterQuery.trim().toLowerCase())) && (activeTags.length === 0 || activeTags.includes(cluster.clusterType || 'native-kubernetes')) && activeFilters.every(filter => filter.startsWith('columnFilter:') ? matchesColumnFilterToken(filter, field => clusterFieldValue(cluster, field)) : filter === (cluster.connectionStatus === 'online' ? 'online' : 'offline')))
+    .sort((a, b) => (clusterOrderRef.current.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (clusterOrderRef.current.get(b.id) ?? Number.MAX_SAFE_INTEGER));
   const toggleClusterSelection = (id: string) => setSelectedClusterIds(previous => previous.includes(id) ? previous.filter(selected => selected !== id) : [...previous, id]);
   const selectedCluster = visibleClusters.filter(cluster => selectedClusterIds.includes(cluster.id));
 
@@ -743,7 +833,7 @@ export default function ClusterPage(props: {
           {clusterView === 'list' ? <HyperTable variant="page" className="hc-cluster-list" density="comfortable" columns={clusterColumns.filter(column => column.id === 'select' || visibleColumns.includes(column.id || ''))} data={visibleClusters} getRowId={cluster => cluster.id} getRowClassName={cluster => selectedClusterIds.includes(cluster.id) ? 'hbdr-dr-row-selected' : ''} selectedCount={selectedCluster.length} emptyMessage="No clusters match your filters." /> : <div className={`hbdr-cluster-card-grid ${visibleClusters.length <= 3 ? 'is-single-row' : 'is-multi-row'}`}>
             {visibleClusters.length === 0 && <p className="hc-cluster-empty" role="status">No clusters match your filters.</p>}
             {visibleClusters.map(cluster => (
-              <motion.div key={cluster.id} whileHover={{ y: -2 }} className={`cluster-card-premium ${cluster.connectionStatus !== 'online' ? 'cluster-card-offline' : ''} relative w-full cursor-default overflow-visible rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-blue-200 hover:shadow-lg md:w-[340px] group ${clusterMenuId === cluster.id ? 'z-40' : 'z-0'}`}>
+              <motion.div key={cluster.id} whileHover={{ y: -2 }} className={`cluster-card-premium ${cluster.protected ? 'cluster-card-protected' : ''} ${cluster.connectionStatus !== 'online' ? 'cluster-card-offline' : ''} relative w-full cursor-default overflow-visible rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-blue-200 hover:shadow-lg md:w-[340px] group ${clusterMenuId === cluster.id ? 'z-40' : 'z-0'}`}>
               {(() => {
                 const readiness = agentReadiness(cluster);
                 const unregisterTaskForCluster = unregisterTask?.clusterId === cluster.id ? unregisterTask : null;
@@ -761,50 +851,18 @@ export default function ClusterPage(props: {
                 <div className="cluster-card-icon rounded-lg bg-slate-50 p-2 transition-colors group-hover:bg-blue-50"><Server className="text-blue-600" size={20} /></div>
                 <div className="cluster-card-state-stack flex flex-col items-end gap-1.5 pr-10">
                   {cluster.isDefault || cluster.id === defaultClusterId ? (
-                    <span title="A registered environment always has one default cluster" className="cluster-default-button cluster-default-button-active inline-flex cursor-default items-center gap-1 rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-                      <Star size={10} className="fill-blue-500 text-blue-500" />Default
+                    <span title="This is the default cluster" className="cluster-default-button cluster-default-button-active inline-flex cursor-default items-center gap-1 rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                      <Check size={11} strokeWidth={3} />Default
                     </span>
                   ) : (
-                    <button disabled={!canManageCluster} type="button" onClick={(event) => setDefaultCluster(cluster, event)} className="cluster-default-button inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700">
-                      <Star size={10} />Default
+                    <button disabled={!canManageCluster} type="button" title="Set this cluster as default" onClick={(event) => { setDefaultCluster(cluster, event); toast('Default cluster set'); }} className="cluster-default-button inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700">
+                      <Star size={10} />Set default
                     </button>
-                  )}
-                  {(topology.summaries[cluster.id]?.outboundRelationships > 0 || topology.summaries[cluster.id]?.inboundRelationships > 0) && (
-                    <div className="hbdr-cluster-role-badges" aria-label="DR roles">
-                      {topology.summaries[cluster.id]?.outboundRelationships > 0 && <span className="is-source">Source</span>}
-                      {topology.summaries[cluster.id]?.inboundRelationships > 0 && <span className="is-target">Target</span>}
-                    </div>
                   )}
                 </div>
               </div>
               {renameTarget?.id === cluster.id ? (
-                <div className="mb-1 flex min-w-0 items-center gap-1.5 pr-10">
-                  <input
-                    value={renameValue}
-                    onChange={event => setRenameValue(event.target.value)}
-                    onClick={event => event.stopPropagation()}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        finishRenameCluster();
-                      }
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        closeRename();
-                      }
-                    }}
-                    autoFocus
-                    placeholder="source-cluster-01"
-                    className="h-8 min-w-0 flex-1 rounded border border-blue-200 bg-white px-2.5 text-[1rem] font-extrabold tracking-tight text-slate-900 outline-none focus:border-blue-500"
-                    aria-label="Cluster display name"
-                  />
-                  <button type="button" disabled={renaming} onClick={(event) => { event.stopPropagation(); finishRenameCluster(); }} className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:bg-blue-300" aria-label="Save cluster name">
-                    <Check size={14} />
-                  </button>
-                  <button type="button" disabled={renaming} onClick={(event) => { event.stopPropagation(); closeRename(); }} className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 disabled:cursor-wait disabled:opacity-60" aria-label="Cancel cluster name edit">
-                    <X size={14} />
-                  </button>
-                </div>
+                renderRenameEditor()
               ) : (
                 <div className="mb-1 flex min-w-0 items-center gap-2 pr-10">
                   <h4 className={`cluster-card-title min-w-0 truncate text-[1.08rem] font-extrabold tracking-tight transition-colors group-hover:text-blue-700 ${cluster.name === 'unknown-cluster' ? 'text-slate-500' : 'text-slate-950'}`}>{cluster.name === 'unknown-cluster' ? 'Unnamed cluster' : cluster.name}</h4>
@@ -813,8 +871,7 @@ export default function ClusterPage(props: {
                   </button>
                 </div>
               )}
-              <p className="mb-2 break-all font-mono text-[10px] font-semibold leading-4 text-slate-500">{cluster.id.slice(0,8)}…</p>
-              <p className="cluster-card-meta mb-2 text-[11px] font-medium text-slate-500"><span className={`font-semibold ${clusterTypePresentation(cluster.clusterType).textClassName}`}>{clusterTypePresentation(cluster.clusterType).label}</span> · Kubernetes {cluster.version} · {cluster.connectionStatus === 'online' ? 'Online' : 'Offline'}</p>
+              <p className="cluster-card-meta mb-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500"><span className={`font-semibold ${clusterTypePresentation(cluster.clusterType).textClassName}`}>{clusterTypePresentation(cluster.clusterType).label}</span><span>· Kubernetes {cluster.version} · {cluster.connectionStatus === 'online' ? 'Online' : 'Offline'}</span>{cluster.recoveryTarget && <span className="cluster-target-inline">· Target</span>}{cluster.protected && <span className="hbdr-cluster-role-badges justify-start" aria-label="Protected role"><span className="is-source is-metered" title="Protected cluster. Worker nodes count toward the subscription quota"><CreditCard size={11} strokeWidth={2.5} />Protected · Metered</span></span>}</p>
               {cluster.connectionStatus !== 'online' && (
                 <div className="cluster-offline-alert mb-2">
                   <AlertTriangle size={13} />
@@ -945,6 +1002,7 @@ export default function ClusterPage(props: {
                   <div>
                     <strong>Cluster Details</strong>
                     <p>{cluster.name === 'unknown-cluster' ? 'Unnamed cluster' : cluster.name}</p>
+                    <small className="mt-0.5 block break-all font-mono text-[10px] text-slate-500">{cluster.id}</small>
                     <div className="hbdr-cluster-resource-status-line">
                       <span className={`hbdr-cluster-connection-dot ${cluster.connectionStatus === 'online' ? 'is-online' : 'is-offline'}`} />
                       <strong>{cluster.connectionStatus === 'online' ? 'Online' : 'Offline'}</strong>

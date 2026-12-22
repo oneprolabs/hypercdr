@@ -134,6 +134,8 @@ export interface Cluster {
   compliance: number;
   nodes: number | null;
   workerNodes?: number | null;
+  protected?: boolean;
+  recoveryTarget?: boolean;
   nodeDetails?: ClusterNode[];
   storageClasses?: ClusterStorageClass[];
   restoreCachePolicy?: {
@@ -177,6 +179,7 @@ export interface Cluster {
   lastSeenAt?: string;
   role?: 'source' | 'target' | 'both';
   isDefault?: boolean;
+  registeredAt?: string;
   apps: AppItem[];
 }
 

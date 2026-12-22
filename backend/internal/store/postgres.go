@@ -754,7 +754,9 @@ func (s *PostgresStore) ListClusters() ([]Cluster, error) {
 		       coalesce(metadata->>'inventoryHash', ''), role, is_default,
 		       coalesce(registered_at, created_at), coalesce(last_seen_at, created_at), metadata,
 		       cluster_type, coalesce(cloud_provider,''), coalesce(cloud_region,''), coalesce(cloud_cluster_id,''),
-		       (select count(*) from applications a where a.cluster_id = c.id and not ` + drInternalNamespaceSQL + `)
+		       (select count(*) from applications a where a.cluster_id = c.id and not ` + drInternalNamespaceSQL + `),
+               exists(select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.source_cluster_id=c.id),
+               exists(select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.target_cluster_id=c.id)
 		from clusters c
 		order by created_at desc
 	`)
@@ -772,7 +774,7 @@ func (s *PostgresStore) ListClusters() ([]Cluster, error) {
 			&cluster.ConnectionStatus, &cluster.NodeCount, &cluster.NamespaceCount, &cluster.ApplicationCount,
 			&cluster.ActiveTasks, &cluster.AgentVersion, &cluster.VeleroVersion, &cluster.VeleroStatus,
 			&cluster.InventoryHash, &cluster.Role, &cluster.IsDefault, &cluster.RegisteredAt, &cluster.LastSeenAt, &metadataRaw,
-			&cluster.ClusterType, &cluster.CloudProvider, &cluster.CloudRegion, &cluster.CloudClusterID, &cluster.VisibleNamespaceCount,
+			&cluster.ClusterType, &cluster.CloudProvider, &cluster.CloudRegion, &cluster.CloudClusterID, &cluster.VisibleNamespaceCount, &cluster.Protected, &cluster.RecoveryTarget,
 		); err != nil {
 			return nil, err
 		}

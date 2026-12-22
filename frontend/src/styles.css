@@ -1162,6 +1162,9 @@ body {
 }
 
 .premium-app .hbdr-cluster-role-badges .is-target {
+  min-width: 62px;
+  justify-content: center;
+  padding: 0 10px;
   border-color: #c9d9cd;
   background: #f0f7f2;
   color: #367451;
@@ -31446,4 +31449,67 @@ html #root .premium-app.hbdr-workspace .hbdr-hyper-table-page > :first-child {
 html #root .premium-app.hbdr-workspace .hbdr-hyper-table-page > :last-child {
   border-end-start-radius: var(--hc-control-radius) !important;
   border-end-end-radius: var(--hc-control-radius) !important;
+}
+
+
+#root .premium-app .hbdr-cluster-role-badges .is-source.is-metered {
+  gap: 4px;
+  border-color: #b77913 !important;
+  background: #fff0b8 !important;
+  color: #704600 !important;
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: .01em;
+  box-shadow: 0 1px 3px rgb(112 70 0 / 18%);
+}
+
+#root .premium-app .hbdr-cluster-role-badges {
+  justify-content: flex-start !important;
+}
+
+#root .premium-app .cluster-card-meta > .hbdr-cluster-role-badges {
+  display: inline-flex;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 5px;
+  vertical-align: middle;
+}
+
+#root .premium-app .cluster-target-inline {
+  color: #367451;
+  font-weight: 750;
+}
+
+#root .premium-app .cluster-default-button-active {
+  border-color: #93c5fd !important;
+  background: #dbeafe !important;
+  color: #1d4ed8 !important;
+  box-shadow: 0 2px 6px rgb(37 99 235 / 14%) !important;
+}
+
+#root .premium-app .cluster-default-button-active svg {
+  color: #2563eb !important;
+  fill: #93c5fd !important;
+  stroke: #1d4ed8 !important;
+}
+
+#root .premium-app .cluster-default-button:not(.cluster-default-button-active) {
+  border: 1px dashed #94a3b8 !important;
+  background: #f8fafc !important;
+  color: #64748b !important;
+}
+
+#root .premium-app .cluster-default-button:not(.cluster-default-button-active):hover:not(:disabled) {
+  border-style: solid !important;
+  border-color: #2563eb !important;
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+}
+
+#root .premium-app .cluster-default-button:not(.cluster-default-button-active) svg {
+  color: #64748b !important;
+  stroke: #475569 !important;
 }

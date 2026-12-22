@@ -105,7 +105,7 @@ func ReadTenantLicenseUsage(ctx context.Context, reader TenantLicenseReader, ten
 	var subscriptionClusters sql.NullInt64
 	var paidUntil, periodStart sql.NullTime
 	var workerOverageStarted sql.NullTime
-	err := reader.QueryRowContext(ctx, `select e.source,l.id,l.revision,l.max_clusters,l.valid_from,l.valid_until,(select count(*) from clusters c where c.tenant_id=e.tenant_id),coalesce((select sum(greatest(c.node_count,0)) from clusters c where c.tenant_id=e.tenant_id),0),s.status,s.max_clusters,s.paid_until,s.period_start,twes.overage_started_at from tenant_entitlements e left join tenant_licenses l on l.id=e.license_id and l.tenant_id=e.tenant_id left join tenant_subscriptions s on s.tenant_id=e.tenant_id and s.billing_mode=stripe_active_mode() left join tenant_worker_entitlement_state twes on twes.tenant_id=e.tenant_id where e.tenant_id=$1`, tenantID).Scan(&usage.Source, &licenseID, &revision, &clusters, &validFrom, &validUntil, &usage.UsedClusters, &usage.WorkerNodes, &subscriptionStatus, &subscriptionClusters, &paidUntil, &periodStart, &workerOverageStarted)
+	err := reader.QueryRowContext(ctx, `select e.source,l.id,l.revision,l.max_clusters,l.valid_from,l.valid_until,(select count(*) from clusters c where c.tenant_id=e.tenant_id),coalesce((select sum(greatest(c.node_count,0)) from clusters c where c.tenant_id=e.tenant_id and exists (select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.source_cluster_id=c.id)),0),s.status,s.max_clusters,s.paid_until,s.period_start,twes.overage_started_at from tenant_entitlements e left join tenant_licenses l on l.id=e.license_id and l.tenant_id=e.tenant_id left join tenant_subscriptions s on s.tenant_id=e.tenant_id and s.billing_mode=stripe_active_mode() left join tenant_worker_entitlement_state twes on twes.tenant_id=e.tenant_id where e.tenant_id=$1`, tenantID).Scan(&usage.Source, &licenseID, &revision, &clusters, &validFrom, &validUntil, &usage.UsedClusters, &usage.WorkerNodes, &subscriptionStatus, &subscriptionClusters, &paidUntil, &periodStart, &workerOverageStarted)
 	if err != nil {
 		return TenantLicenseUsage{}, err
 	}
@@ -161,7 +161,7 @@ func CheckWorkerTaskAdmission(ctx context.Context, tx *sql.Tx, tenantID, taskTyp
 		return nil
 	}
 	var workerNodes int
-	if err := tx.QueryRowContext(ctx, `select coalesce(sum(greatest(node_count,0)),0) from clusters where tenant_id=$1`, tenantID).Scan(&workerNodes); err != nil {
+	if err := tx.QueryRowContext(ctx, `select coalesce(sum(greatest(c.node_count,0)),0) from clusters c where c.tenant_id=$1 and exists (select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.source_cluster_id=c.id)`, tenantID).Scan(&workerNodes); err != nil {
 		return err
 	}
 	maxNodes := FreeWorkerNodeLimit
@@ -229,4 +229,41 @@ func ActivateTenantLicense(ctx context.Context, db *sql.DB, verified licensing.V
 		return false, errors.New("organization entitlement not found")
 	}
 	return true, tx.Commit()
+}
+
+// ProtectionWorkerQuota reports the incremental subscription usage of a source cluster.
+func (s *PostgresStore) ProtectionWorkerQuota(ctx context.Context, tenantID, clusterID string) (map[string]any, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var count int
+	var protected bool
+	if err := tx.QueryRowContext(ctx, `
+		select greatest(c.node_count,0), exists (
+			select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.source_cluster_id=c.id
+		)
+		from clusters c where c.tenant_id=$1 and c.id=$2
+	`, tenantID, clusterID).Scan(&count, &protected); err != nil {
+		return nil, err
+	}
+	usage, err := ReadTenantLicenseUsage(ctx, tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if protected {
+		count = 0
+	}
+	unlimited := usage.Unlimited || !s.workerNodeEntitlements
+	remaining := max(0, usage.MaxWorkerNodes-usage.WorkerNodes)
+	return map[string]any{
+		"protected":        protected,
+		"addedWorkers":     count,
+		"remainingWorkers": remaining,
+		"shortfall":        max(0, count-remaining),
+		"unlimited":        unlimited,
+		"allowed":          unlimited || count <= remaining,
+	}, nil
 }

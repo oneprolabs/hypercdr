@@ -1,9 +1,11 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -113,6 +115,32 @@ func (s *PostgresStore) saveProtectionPlan(id string, input ProtectionPlanInput)
 	}
 	if !clustersValid {
 		return ProtectionPlan{}, ErrTenantResourceMismatch
+	}
+
+	if id == "" && s.workerNodeEntitlements {
+		// Serialize first-protection admission across every cluster in the tenant.
+		ctx := context.Background()
+		var entitlementTenant string
+		if err := tx.QueryRowContext(ctx, `select tenant_id from tenant_entitlements where tenant_id=$1 for update`, input.TenantID).Scan(&entitlementTenant); err != nil {
+			return ProtectionPlan{}, err
+		}
+		var added int
+		if err := tx.QueryRowContext(ctx, `
+			select case when exists (select 1 from protection_plans p where p.tenant_id=c.tenant_id and p.source_cluster_id=c.id)
+				then 0 else greatest(c.node_count,0) end
+			from clusters c where c.tenant_id=$1 and c.id=$2 for no key update of c
+		`, input.TenantID, input.SourceClusterID).Scan(&added); err != nil {
+			return ProtectionPlan{}, err
+		}
+		if added > 0 {
+			usage, err := ReadTenantLicenseUsage(ctx, tx, input.TenantID)
+			if err != nil {
+				return ProtectionPlan{}, err
+			}
+			if !usage.Unlimited && usage.WorkerNodes+added > usage.MaxWorkerNodes {
+				return ProtectionPlan{}, fmt.Errorf("%w: this cluster adds %d worker nodes, with %d remaining", ErrWorkerNodeCapacity, added, max(0, usage.MaxWorkerNodes-usage.WorkerNodes))
+			}
+		}
 	}
 
 	if id != "" {
