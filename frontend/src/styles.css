@@ -31513,3 +31513,47 @@ html #root .premium-app.hbdr-workspace .hbdr-hyper-table-page > :last-child {
   color: #64748b !important;
   stroke: #475569 !important;
 }
+
+.hbdr-protect-quota {
+  --quota-accent: var(--hc-accent);
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--quota-accent) 26%, var(--hc-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--quota-accent) 6%, var(--hc-surface));
+  color: var(--hc-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.hbdr-protect-quota.is-preview {
+  --quota-accent: var(--hc-warn);
+  color: var(--hc-warn);
+}
+
+.hbdr-protect-quota.is-blocked {
+  --quota-accent: var(--hc-crit);
+}
+
+.hbdr-protect-quota > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--quota-accent);
+}
+
+.hbdr-protect-settings-panel + .hbdr-protect-quota,
+.hbdr-protect-review-groups + .hbdr-protect-quota {
+  margin: 12px 0 0;
+}
+
+.hbdr-protect-quota-acknowledgement {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin-top: 6px;
+  cursor: pointer;
+}
