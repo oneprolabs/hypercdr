@@ -194,4 +194,5 @@ domain="${domain%%/*}"
 domain="${domain%%:*}"
 args=("$VERSION" --base-url "$BASE_URL" --domain "$domain" --registry "$REGISTRY" --install-dir "$INSTALL_DIR" --execute)
 [[ "$INSTALL_WEBSITE" == true ]] && args+=(--install-website)
-exec "${package_dir}/install-blue-green.sh" "${args[@]}"
+"${package_dir}/install-blue-green.sh" "${args[@]}"
+printf '\nHyperCDR control plane is ready.\nAccess URL: %s\n' "$BASE_URL"
