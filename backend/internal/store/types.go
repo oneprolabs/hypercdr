@@ -14,6 +14,9 @@ import (
 const DefaultTenantID = "00000000-0000-0000-0000-000000000001"
 
 const DefaultAdminEmail = "admin"
+
+// DefaultAdminPassword is retained for test fixtures and legacy tooling. New
+// installations receive HCDR_DEFAULT_ADMIN_PASSWORD from the installer.
 const DefaultAdminPassword = "admin123"
 
 const clusterConnectionStaleAfter = 10 * time.Minute

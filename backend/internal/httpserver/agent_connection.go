@@ -305,7 +305,15 @@ func (r *Router) writeEventError(conn *websocket.Conn, clusterID string, agentID
 
 func (r *Router) finishUnregisterTask(clusterID string, task store.Task) error {
 	r.hub.close(clusterID)
-	ok, err := r.store.DeleteCluster(clusterID)
+	var ok bool
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		ok, err = r.store.DeleteCluster(clusterID)
+		if err == nil || !strings.Contains(err.Error(), "deadlock detected") {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 250 * time.Millisecond)
+	}
 	if err != nil {
 		r.logger.Error("failed to clean cluster after unregister", "cluster_id", clusterID, "task_id", task.ID, "error", err)
 		return err

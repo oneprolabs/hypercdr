@@ -1250,6 +1250,10 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
         : 'Email, password, and verification code are required');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginEmail.trim())) {
+      setLoginError('Enter a valid email address');
+      return;
+    }
     if (authConfig.challengeMode !== 'turnstile' && !loginCaptcha?.id) {
       setLoginError('Verification code failed to load');
       return;
@@ -1820,6 +1824,7 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                     value={loginEmail}
                     onChange={event => setLoginEmail(event.target.value)}
                     autoComplete="username"
+                    type={authFlow === 'login' ? 'email' : undefined}
                   />
                 </label>
                 {(authFlow === 'login' || authFlow === 'reset') && <div className="hbdr-login-field hbdr-login-password-field">

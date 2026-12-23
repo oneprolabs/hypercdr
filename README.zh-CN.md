@@ -17,7 +17,9 @@ curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/ma
 
 不指定版本使用最新 GitHub Release；增加 `--version VERSION` 可固定版本。中控使用 HTTPS 12443。官网默认不安装，增加无参数开关 `--install-website` 后使用 HTTPS 12445。不依赖 Nginx Proxy Manager 或本地 Harbor，安装器不会安装 Docker。
 
-首次登录为 `admin` / `admin123`，请修改初始密码。验证码可配置为图片验证码或 Cloudflare Turnstile，以安装配置为准。自动生成的 TLS 证书不会自动成为浏览器信任的证书。
+新安装时由用户设置 `admin@hypercdr.com` 的管理员密码，安装程序不会打印或记录密码。验证码可配置为图片验证码或 Cloudflare Turnstile，以安装配置为准。自动生成的 TLS 证书不会自动成为浏览器信任的证书。
+
+管理员忘记密码时，可在中控主机执行 `platform-admin-password`，两次输入新密码。该命令只更新系统管理员账号，不会输出密码。
 
 按[安装指南](docs/deployment/deployment-guide.zh.md) → [首次使用](docs/user-guide/first-use.zh.md)完成注册、保护和恢复验证。另见[配置参考](docs/deployment/configuration.zh.md)、[故障排查](docs/operations/troubleshooting.zh.md)、[GitHub Releases](https://github.com/oneprolabs/hypercdr/releases)。
 

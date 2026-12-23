@@ -33,6 +33,7 @@ COPY backend/ ./backend/
 WORKDIR /src/backend
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/platform-api ./cmd/platform-api
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/platform-migrate ./cmd/platform-migrate
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/platform-admin-password ./cmd/platform-admin-password
 
 FROM ${DEBIAN_IMAGE}
 
@@ -40,6 +41,7 @@ COPY --from=backend-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca
 
 COPY --from=backend-builder /out/platform-api /usr/local/bin/platform-api
 COPY --from=backend-builder /out/platform-migrate /usr/local/bin/platform-migrate
+COPY --from=backend-builder /out/platform-admin-password /usr/local/bin/platform-admin-password
 COPY --from=frontend-builder /src/frontend/dist /opt/hypercdr/frontend
 
 ENV HCDR_HTTP_ADDR=0.0.0.0:18080

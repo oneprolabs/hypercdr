@@ -101,7 +101,7 @@ Docker options:
   --image-tag TAG              Platform/agent image tag, default 1.0.23.20260915.
   --tls-cert-file/--tls-key-file are Kubernetes-only; Docker TLS terminates at the outer proxy.
   --execute                    Run docker compose commands. Without this flag, prints the plan only.
-  --confirm-prerequisites      Confirm Docker, Compose V2, curl, and openssl are installed.
+  --confirm-prerequisites      Confirm the installation prerequisites are installed.
 
 Recommended no-DNS Kubernetes flow:
   1. Download and extract hypercdr-bootstrap.tar.gz.
@@ -142,6 +142,7 @@ input_tls_key_file=""
 timeout="5m"
 execute="false"
 prerequisites_confirmed="false"
+admin_password_hash=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -172,6 +173,31 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+prepare_admin_password() {
+  set +x
+  local password="${HCDR_DEFAULT_ADMIN_PASSWORD:-}" confirmation hash
+  unset HCDR_DEFAULT_ADMIN_PASSWORD
+  require_command htpasswd
+  if [[ -z "$password" && ! -t 0 ]]; then
+    install_fail "Set HCDR_DEFAULT_ADMIN_PASSWORD for a non-interactive new installation."
+    return 1
+  fi
+  if [[ -z "$password" ]]; then
+    IFS= read -r -s -p "Set password for admin@hypercdr.com: " password
+    printf '\n' >&2
+    IFS= read -r -s -p "Confirm password: " confirmation
+    printf '\n' >&2
+    [[ "$password" == "$confirmation" ]] || { install_fail "Passwords do not match."; return 1; }
+  fi
+  local LC_ALL=C
+  if (( ${#password} < 8 || ${#password} > 72 )) || [[ "$password" == *$'\n'* || "$password" == *$'\r'* ]]; then
+    install_fail "Use an administrator password between 8 and 72 bytes on a single line."
+    return 1
+  fi
+  hash="$(printf '%s\n' "$password" | htpasswd -niBC 10 admin@hypercdr.com)"
+  admin_password_hash="$(printf '%s' "${hash#*:}" | base64 | tr -d '\n')"
+}
+
 # A versioned package carries its authoritative release manifest next to this
 # script.  When callers do not override --image-tag, use that manifest so
 # generated image references and RELEASE_VERSION stay aligned.  This also
@@ -185,9 +211,9 @@ fi
 
 if [[ "${execute}" == "true" && "${prerequisites_confirmed}" != "true" ]]; then
   if [[ "${mode}" == "docker" ]]; then
-    echo "Before installation, install Docker Engine, Docker Compose V2, curl, and openssl." >&2
+    echo "Before installation, install Docker Engine, Docker Compose V2, curl, openssl, and htpasswd." >&2
   else
-    echo "Before installation, install kubectl, Helm, curl, and openssl." >&2
+    echo "Before installation, install kubectl, Helm, curl, openssl, and htpasswd." >&2
   fi
   echo "Review the requirements, then rerun with --confirm-prerequisites." >&2
   exit 2
@@ -323,7 +349,7 @@ Agent WebSocket URL:  ${agent_ws_endpoint}
 Image registry:       ${registry}
 Registry trust:       ${registry_trust}
 Registry CA file:     ${registry_ca_file:-"(system trust store)"}
-Default admin:        admin / admin123
+Default admin:        admin@hypercdr.com (password is entered during installation)
 Execute changes:      ${execute}
 EOF
 }
@@ -461,6 +487,10 @@ EOF
     registry_ca_helm_args=(--set "platform.registryCA.enabled=true" --set-file "platform.registryCA.certificate=${registry_ca_file}")
   fi
 
+  if ! helm "${helm_args[@]}" status "${RELEASE_NAME}" --namespace "${namespace}" >/dev/null 2>&1; then
+    prepare_admin_password
+  fi
+
   local registration_executor_token
   require_command openssl
   registration_executor_token="$(openssl rand -hex 32)"
@@ -484,6 +514,8 @@ EOF
     --set-string "postgresql.image.tag=${postgres_image##*:}" \
     --set-string "registrationExecutor.sessionStorage.storageClass=${storage_class}" \
     --set-string "secrets.secretKey=${secret_key}" \
+    --set-string "secrets.defaultAdminPasswordHash=${admin_password_hash}" \
+    --set-string "secrets.defaultAdminUsername=admin@hypercdr.com" \
     --set-string "secrets.registrationExecutorToken=${registration_executor_token}"
 
   kubectl "${kubectl_args[@]}" -n "${namespace}" rollout status "deployment/${RELEASE_NAME}-platform" --timeout="${timeout}"
@@ -591,6 +623,10 @@ EOF
     return
   fi
 
+    if [[ ! -f "${install_dir}/.env" ]]; then
+      prepare_admin_password
+    fi
+
     install_header
     printf ' Mode             Docker Compose\n'
     printf ' Platform URL     %s\n' "${base_url}"
@@ -673,6 +709,8 @@ PLATFORM_FRONTEND_GREEN_IMAGE=$(image_ref "${registry}" "platform-frontend" "${i
 REGISTRATION_EXECUTOR_IMAGE=$(image_ref "${registry}" "cluster-registration-executor" "${image_tag}")
 POSTGRES_IMAGE=$(image_ref "${registry}" "postgres" "16")
 HCDR_POSTGRES_PASSWORD=${postgres_password}
+HCDR_DEFAULT_ADMIN_PASSWORD_HASH=${admin_password_hash}
+HCDR_DEFAULT_ADMIN_USERNAME=admin@hypercdr.com
 HCDR_DATABASE_URL=postgres://hypercdr:${postgres_password}@hypercdr-postgres:5432/hypercdr?sslmode=disable
 HCDR_INSTALL_DIR=${install_dir}
 HCDR_DOMAIN=${public_host}
@@ -713,6 +751,8 @@ EOF
     fi
     install_ok "Control plane is ready"
 
+    sed -i '/^HCDR_DEFAULT_ADMIN_PASSWORD_HASH=/d' "${install_dir}/.env"
+
     # Install lifecycle helpers and host boot recovery unit.
     install -m 0755 "${SCRIPT_DIR}/start-platform.sh" "${install_dir}/start-platform.sh"
     install -m 0755 "${SCRIPT_DIR}/stop-platform.sh" "${install_dir}/stop-platform.sh"
@@ -752,10 +792,8 @@ EOF
  Installation completed successfully
 ============================================================
  Platform URL      ${base_url}
- Username          admin
- Initial password  admin123
-
- Change the initial password after the first sign-in.
+ Username          admin@hypercdr.com
+ Password          the password entered during installation
 EOF
 }
 

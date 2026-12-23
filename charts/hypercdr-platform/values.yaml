@@ -60,4 +60,6 @@ postgresql:
 
 secrets:
   secretKey: dev-secret-change-me
+  defaultAdminPasswordHash: ""
+  defaultAdminUsername: admin
   registrationExecutorToken: ""

@@ -17,7 +17,9 @@ curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/ma
 
 No version selects the latest GitHub Release; add `--version VERSION` to pin one. The platform uses HTTPS 12443. Add the no-value flag `--install-website` to install the optional website on HTTPS 12445. An external Nginx Proxy Manager or local Harbor is not required. Docker must already be installed.
 
-Initial login is `admin` / `admin123`; change the password before business use. Authentication supports image captcha or Cloudflare Turnstile, according to the installed configuration. Generated TLS certificates are not automatically trusted by browsers.
+During a new installation, choose a password for `admin@hypercdr.com`. The installer never prints or logs that password. Authentication supports image captcha or Cloudflare Turnstile, according to the installed configuration. Generated TLS certificates are not automatically trusted by browsers.
+
+If the administrator forgets the password, run `platform-admin-password` on the control-plane host and enter the new password twice. The command updates only the system administrator account and never prints the password.
 
 Read the [installation guide](docs/deployment/deployment-guide.zh.md), [first-use guide](docs/user-guide/first-use.zh.md), [configuration](docs/deployment/configuration.zh.md), and [troubleshooting](docs/operations/troubleshooting.zh.md). Published artifacts are in [GitHub Releases](https://github.com/oneprolabs/hypercdr/releases).
 

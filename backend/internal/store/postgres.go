@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -370,16 +372,38 @@ func ReadDefaultOrganizationID(ctx context.Context, reader TenantLicenseReader) 
 }
 
 func (s *PostgresStore) ensureDefaultAdmin(ctx context.Context) error {
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(DefaultAdminPassword), bcrypt.DefaultCost)
-	if err != nil {
+	username := strings.TrimSpace(os.Getenv("HCDR_DEFAULT_ADMIN_USERNAME"))
+	if username == "" {
+		username = DefaultAdminEmail
+	}
+	var initialized bool
+	if err := s.db.QueryRowContext(ctx, `select exists(select 1 from users where is_system_admin)`).Scan(&initialized); err != nil {
 		return err
+	}
+	if initialized {
+		return nil
+	}
+
+	hash, err := base64.StdEncoding.DecodeString(os.Getenv("HCDR_DEFAULT_ADMIN_PASSWORD_HASH"))
+	if err != nil || len(hash) != 60 {
+		if username == DefaultAdminEmail {
+			legacy, legacyErr := bcrypt.GenerateFromPassword([]byte(DefaultAdminPassword), bcrypt.DefaultCost)
+			if legacyErr != nil {
+				return legacyErr
+			}
+			hash = legacy
+		} else {
+			return errors.New("new installations require a bcrypt administrator password hash")
+		}
+	}
+	if cost, err := bcrypt.Cost(hash); err != nil || cost < bcrypt.DefaultCost || cost > 14 {
+		return errors.New("invalid administrator password hash")
 	}
 	_, err = s.db.ExecContext(ctx, `
 		insert into users (id, tenant_id, username, password_hash, role, status, is_system_admin, must_change_password, created_at, updated_at)
-		select $1, $2, $3, $4, 'admin', 'active', true, true, $5, $5
-        where not exists(select 1 from users where lower(username)=lower($3))
+		values ($1, $2, $3, $4, 'admin', 'active', true, false, $5, $5)
 		on conflict (tenant_id, username) do nothing
-	`, newID(), s.DefaultOrganizationID(), DefaultAdminEmail, string(passwordHash), time.Now().UTC())
+	`, newID(), s.DefaultOrganizationID(), username, string(hash), time.Now().UTC())
 	return err
 }
 

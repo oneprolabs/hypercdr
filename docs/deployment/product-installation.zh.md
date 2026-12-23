@@ -258,7 +258,7 @@ curl -kfsS -o /dev/null -w 'ready=%{http_code}\n' https://platform.example.com:1
 
 然后从浏览器访问 `/login`，完成初始登录、修改密码、验证码验证，并检查 API、前端、PostgreSQL 和 Edge 容器均健康。`readyz` 通过不代表对象存储、Agent 注册或真实恢复任务已验证。
 
-初始账号通常为 `admin`，初始密码为 `admin123`；首次登录后必须修改密码。
+初始账号通常为 `admin@hypercdr.com`，密码在安装过程中由用户设置；首次登录后必须修改密码。
 
 `systemctl` 命令仅适用于使用 systemd 的主机。示例中的 `curl -k` 仅用于隔离测试环境的自签名证书连通性检查，不验证证书信任；正式环境应安装受信任证书，并去掉 `-k` 再验证。
 
