@@ -62,7 +62,7 @@ prepare_admin_password() {
     printf '\n' >&2
     [[ "$password" == "$confirmation" ]] || fail 'Passwords do not match.'
   fi
-  if (( ${#password} < 8 || ${#password} > 72 )) || [[ "$password" == *$'\n'* || "$password" == *$'\r'* ]]; then
+  if [[ -z "$password" ]] || (( ${#password} < 8 || ${#password} > 72 )) || [[ "$password" == *$'\n'* || "$password" == *$'\r'* ]]; then
     fail 'Use an administrator password between 8 and 72 bytes on a single line.'
   fi
   hash="$(printf '%s\n' "$password" | htpasswd -niBC 10 admin@hypercdr.com)"
@@ -130,10 +130,6 @@ tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
 package_dir="${WORK_DIR}/hypercdr-installer-${VERSION}"
 [[ -x "${package_dir}/install-blue-green.sh" ]] || fail "downloaded package is missing install-blue-green.sh"
 
-if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
-  prepare_admin_password
-fi
-
 # The release package carries non-registry runtime settings injected by the
 # publish workflow (for example the Turnstile site and secret keys). Load
 # those settings before delegating to the blue/green installer so an online
@@ -143,6 +139,11 @@ if [[ -r "${package_dir}/install-config.sh" ]]; then
   source "${package_dir}/install-config.sh"
   export HCDR_AUTH_CHALLENGE_MODE HCDR_TURNSTILE_SITE_KEY
   export HCDR_TURNSTILE_SECRET_KEY HCDR_TURNSTILE_VERIFY_URL
+fi
+
+if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
+  prepare_admin_password
+  [[ -n "${HCDR_DEFAULT_ADMIN_PASSWORD_HASH:-}" ]] || fail 'Administrator password hash was not generated.'
 fi
 
 turnstile_configured=false
