@@ -293,6 +293,3 @@ if [[ "$EXECUTE" == true ]]; then
 fi
 
 echo "Blue/green runtime prepared at ${INSTALL_DIR}"
-echo
-echo "HyperCDR control plane is ready."
-echo "Access URL: ${BASE_URL}"

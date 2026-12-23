@@ -1819,8 +1819,8 @@ export default function App({ modules = [], loginSupplement, profileComponent: P
                 <label className="hbdr-login-field">
                   <Mail size={16} aria-hidden="true" />
                   <input
-                    aria-label={authFlow === 'login' ? 'Email or login account' : 'Bound email address'}
-                    placeholder={authFlow === 'login' ? 'Email or login account' : 'Bound email address'}
+                    aria-label={authFlow === 'login' ? 'Email address' : 'Bound email address'}
+                    placeholder={authFlow === 'login' ? 'Email address' : 'Bound email address'}
                     value={loginEmail}
                     onChange={event => setLoginEmail(event.target.value)}
                     autoComplete="username"
