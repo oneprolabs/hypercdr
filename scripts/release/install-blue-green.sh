@@ -208,6 +208,10 @@ EXECUTOR_TOKEN="$(read_env HCDR_REGISTRATION_EXECUTOR_TOKEN)"; [[ -n "$EXECUTOR_
 AUTH_MODE="$(read_env HCDR_AUTH_CHALLENGE_MODE)"; AUTH_MODE="${AUTH_MODE:-turnstile}"
 TURNSTILE_SITE_KEY="$(read_env HCDR_TURNSTILE_SITE_KEY)"
 TURNSTILE_SECRET_KEY="$(read_env HCDR_TURNSTILE_SECRET_KEY)"
+ADMIN_PASSWORD_HASH="$(read_env HCDR_DEFAULT_ADMIN_PASSWORD_HASH)"
+ADMIN_USERNAME="$(read_env HCDR_DEFAULT_ADMIN_USERNAME)"
+ADMIN_PASSWORD_HASH="${ADMIN_PASSWORD_HASH:-${HCDR_DEFAULT_ADMIN_PASSWORD_HASH:-}}"
+ADMIN_USERNAME="${ADMIN_USERNAME:-${HCDR_DEFAULT_ADMIN_USERNAME:-admin@hypercdr.com}}"
 
 SAAS_MODE="$(read_env HCDR_DEPLOYMENT_MODE)"; SAAS_MODE="${SAAS_MODE:-${HCDR_DEPLOYMENT_MODE:-saas}}"
 SAAS_SIGNUP="$(read_env HCDR_SAAS_SIGNUP_ENABLED)"; SAAS_SIGNUP="${SAAS_SIGNUP:-${HCDR_SAAS_SIGNUP_ENABLED:-true}}"
@@ -230,6 +234,8 @@ PLATFORM_FRONTEND_GREEN_IMAGE=$(image_ref "${REGISTRY}" "platform-frontend" "${V
 REGISTRATION_EXECUTOR_IMAGE=$(image_ref "${REGISTRY}" "cluster-registration-executor" "${VERSION}")
 POSTGRES_IMAGE=$(image_ref "${REGISTRY}" "postgres" "16")
 HCDR_POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+HCDR_DEFAULT_ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH}
+HCDR_DEFAULT_ADMIN_USERNAME=${ADMIN_USERNAME}
 HCDR_DATABASE_URL=postgres://hypercdr:${POSTGRES_PASSWORD}@hypercdr-postgres:5432/hypercdr?sslmode=disable
 HCDR_INSTALL_DIR=${INSTALL_DIR}
 HCDR_NGINX_CONFIG_DIR=${INSTALL_DIR}/nginx/conf.d
@@ -269,6 +275,9 @@ if [[ "$EXECUTE" == true ]]; then
     rollback_legacy_migration
     exit 1
   fi
+  # The bootstrap hash is only needed while the first API container starts.
+  # Keep the username for upgrades, but remove the one-time credential seed.
+  sed -i '/^HCDR_DEFAULT_ADMIN_PASSWORD_HASH=/d' "$INSTALL_DIR/.env"
   trap - ERR
   if [[ "$LEGACY_MIGRATION" == true ]]; then
     printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"${INSTALL_DIR}/.migration_complete"

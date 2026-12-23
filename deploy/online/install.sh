@@ -45,6 +45,31 @@ read_prompt() {
   fi
 }
 
+prepare_admin_password() {
+  command -v htpasswd >/dev/null 2>&1 || fail "htpasswd is required to set the administrator password"
+  local password="${HCDR_DEFAULT_ADMIN_PASSWORD:-}" confirmation hash
+  unset HCDR_DEFAULT_ADMIN_PASSWORD
+  if [[ -z "$password" && "$ASSUME_YES" == "true" ]]; then
+    fail 'A new installation with --yes requires HCDR_DEFAULT_ADMIN_PASSWORD.'
+  fi
+  if [[ -z "$password" && ! -r /dev/tty ]]; then
+    fail "A new installation requires an administrator password. Run interactively or set HCDR_DEFAULT_ADMIN_PASSWORD."
+  fi
+  if [[ -z "$password" ]]; then
+    IFS= read -r -s -p 'Set password for admin@hypercdr.com: ' password </dev/tty
+    printf '\n' >&2
+    IFS= read -r -s -p 'Confirm password: ' confirmation </dev/tty
+    printf '\n' >&2
+    [[ "$password" == "$confirmation" ]] || fail 'Passwords do not match.'
+  fi
+  if (( ${#password} < 8 || ${#password} > 72 )) || [[ "$password" == *$'\n'* || "$password" == *$'\r'* ]]; then
+    fail 'Use an administrator password between 8 and 72 bytes on a single line.'
+  fi
+  hash="$(printf '%s\n' "$password" | htpasswd -niBC 10 admin@hypercdr.com)"
+  export HCDR_DEFAULT_ADMIN_PASSWORD_HASH="$(printf '%s' "${hash#*:}" | base64 | tr -d '\n')"
+  export HCDR_DEFAULT_ADMIN_USERNAME='admin@hypercdr.com'
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION="${2:?missing value for --version}"; shift 2 ;;
@@ -104,6 +129,10 @@ info "Extracting the installer package."
 tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
 package_dir="${WORK_DIR}/hypercdr-installer-${VERSION}"
 [[ -x "${package_dir}/install-blue-green.sh" ]] || fail "downloaded package is missing install-blue-green.sh"
+
+if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
+  prepare_admin_password
+fi
 
 # The release package carries non-registry runtime settings injected by the
 # publish workflow (for example the Turnstile site and secret keys). Load
