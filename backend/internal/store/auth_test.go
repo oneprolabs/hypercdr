@@ -42,8 +42,8 @@ func TestPasswordChangeRequirementCanBeClearedOrRestored(t *testing.T) {
 	repo := newTestStore(t)
 	users, _ := repo.ListUsers()
 	admin := users[0]
-	if !admin.MustChangePassword {
-		t.Fatal("built-in admin must change the initial password")
+	if admin.MustChangePassword {
+		t.Fatal("built-in admin installed with a chosen password must not require an initial password change")
 	}
 	changed, found, err := repo.SetUserPassword(admin.ID, "secure-password", false)
 	if err != nil || !found || changed.MustChangePassword {
