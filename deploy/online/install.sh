@@ -91,10 +91,17 @@ case "$AUTH_CHALLENGE" in
 esac
 
 [[ -n "$BASE_URL" ]] || { usage; fail "--base-url is required"; }
-command -v curl >/dev/null 2>&1 || fail "curl is required"
-command -v tar >/dev/null 2>&1 || fail "tar is required"
-command -v docker >/dev/null 2>&1 || fail "Docker is required; install Docker before running this installer"
+for command_name in curl tar docker; do
+  command -v "$command_name" >/dev/null 2>&1 || fail "${command_name} is required before downloading the installer"
+done
+docker compose version >/dev/null 2>&1 || fail "Docker Compose V2 is required before downloading the installer"
 [[ "$(id -u)" -eq 0 ]] || fail "run this command as root, for example: curl ... | sudo bash -s -- ..."
+if [[ ! -f "${INSTALL_DIR}/.env" ]] && ! command -v htpasswd >/dev/null 2>&1; then
+  fail "htpasswd is required for a new installation. Install it with: sudo apt-get update && sudo apt-get install -y apache2-utils"
+fi
+if [[ -e "$INSTALL_DIR" && ! -w "$INSTALL_DIR" ]]; then
+  fail "install directory is not writable: $INSTALL_DIR"
+fi
 
 info "Preparing the HyperCDR online installer."
 if [[ -z "$VERSION" ]]; then
