@@ -293,3 +293,6 @@ if [[ "$EXECUTE" == true ]]; then
 fi
 
 echo "Blue/green runtime prepared at ${INSTALL_DIR}"
+if [[ "${HCDR_INSTALL_REPORT_BY_CALLER:-false}" != true ]]; then
+  printf '\nHyperCDR control plane is ready.\nAccess URL: %s\n' "$BASE_URL"
+fi

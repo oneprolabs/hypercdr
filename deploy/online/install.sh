@@ -47,15 +47,13 @@ read_prompt() {
 
 prepare_admin_password() {
   command -v htpasswd >/dev/null 2>&1 || fail "htpasswd is required to set the administrator password"
-  local password="${HCDR_DEFAULT_ADMIN_PASSWORD:-}" confirmation hash
+  local password='' confirmation hash
+  if [[ "$ASSUME_YES" == "true" ]]; then
+    password="${HCDR_DEFAULT_ADMIN_PASSWORD:-}"
+    [[ -n "$password" ]] || fail 'A new installation with --yes requires HCDR_DEFAULT_ADMIN_PASSWORD.'
+  fi
   unset HCDR_DEFAULT_ADMIN_PASSWORD
-  if [[ -z "$password" && "$ASSUME_YES" == "true" ]]; then
-    fail 'A new installation with --yes requires HCDR_DEFAULT_ADMIN_PASSWORD.'
-  fi
-  if [[ -z "$password" && ! -r /dev/tty ]]; then
-    fail "A new installation requires an administrator password. Run interactively or set HCDR_DEFAULT_ADMIN_PASSWORD."
-  fi
-  if [[ -z "$password" ]]; then
+  if [[ "$ASSUME_YES" != "true" ]]; then
     IFS= read -r -s -p 'Set password for admin@hypercdr.com: ' password </dev/tty
     printf '\n' >&2
     IFS= read -r -s -p 'Confirm password: ' confirmation </dev/tty
@@ -194,5 +192,5 @@ domain="${domain%%/*}"
 domain="${domain%%:*}"
 args=("$VERSION" --base-url "$BASE_URL" --domain "$domain" --registry "$REGISTRY" --install-dir "$INSTALL_DIR" --execute)
 [[ "$INSTALL_WEBSITE" == true ]] && args+=(--install-website)
-"${package_dir}/install-blue-green.sh" "${args[@]}"
+HCDR_INSTALL_REPORT_BY_CALLER=true "${package_dir}/install-blue-green.sh" "${args[@]}" </dev/null
 printf '\nHyperCDR control plane is ready.\nAccess URL: %s\n' "$BASE_URL"
