@@ -61,6 +61,8 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+全新安装前请确认已安装 `htpasswd`（Debian 和 Ubuntu 由 `apache2-utils` 提供）。安装时按提示为 `admin@hypercdr.com` 输入两次密码，安装成功后终端会显示中控平台访问地址。
+
 安装器先解析版本：不带 `--version` 时从 Release 的 `latest.json` 取最新正式版，不依赖 GitHub API；指定版本时直接下载对应资产。
 
 ```bash
@@ -108,7 +110,7 @@ Edge、API、前端、PostgreSQL、注册执行器和升级执行器都应处于
 
 ## 首次登录
 
-浏览器打开 `https://<host>:12443`，初始账号 `admin`，初始密码 `admin123`，**首次登录后必须修改密码**。登录挑战可能是图片验证码或 Cloudflare Turnstile，取决于安装时的 `--auth-challenge` 选择，实际模式以安装目录 `.env` 为准。
+浏览器打开 `https://<host>:12443`，使用 `admin@hypercdr.com` 和安装时设置的密码登录。。登录挑战可能是图片验证码或 Cloudflare Turnstile，取决于安装时的 `--auth-challenge` 选择，实际模式以安装目录 `.env` 为准。
 
 能打开登录页只说明入口可以访问。完成验收还需要注册一个测试集群、配置对象存储并生成第一个恢复点，这三步在[首次使用](/docs/user-guide/first-use)中依次说明。
 

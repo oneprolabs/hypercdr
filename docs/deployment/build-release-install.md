@@ -8,8 +8,7 @@ The supported first-install entry point is `deploy/online/install.sh`:
 curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
   | sudo bash -s -- \
     --base-url https://platform.example.com:12443 \
-    --install-dir /var/lib/hypercdr \
-    --yes
+    --install-dir /var/lib/hypercdr
 ```
 
 Omitting `--version` selects the latest release. To install the optional website,

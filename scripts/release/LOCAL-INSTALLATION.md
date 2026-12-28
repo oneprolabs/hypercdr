@@ -53,6 +53,7 @@ temporarily unavailable. Before starting:
 
 - Install Docker Engine, Docker Compose V2, Bash, curl, and OpenSSL. The scripts
   check prerequisites; they do not install these tools automatically.
+- For a fresh install, install `htpasswd` (`apache2-utils` on Debian and Ubuntu). Set and confirm a password for `admin@hypercdr.com` when prompted.
 - Install tar and sha256sum to extract and verify the archive.
 - Use root, or equivalent Docker and installation-directory permissions. Root
   is recommended when installing the systemd service.

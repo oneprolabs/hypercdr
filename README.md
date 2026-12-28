@@ -12,7 +12,7 @@ Use a Linux host with Docker Engine/Compose v2, Bash, curl, tar, jq and OpenSSL.
 
 ```bash
 curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
-  | sudo bash -s -- --base-url https://platform.example.com:12443 --install-dir /var/lib/hypercdr --yes
+  | sudo bash -s -- --base-url https://platform.example.com:12443 --install-dir /var/lib/hypercdr
 ```
 
 No version selects the latest GitHub Release; add `--version VERSION` to pin one. The platform uses HTTPS 12443. Add the no-value flag `--install-website` to install the optional website on HTTPS 12445. An external Nginx Proxy Manager or local Harbor is not required. Docker must already be installed.

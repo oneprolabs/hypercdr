@@ -25,33 +25,23 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+For a fresh install, make sure `htpasswd` is installed (provided by `apache2-utils` on Debian and Ubuntu). The installer prompts you to enter and confirm the password for `admin@hypercdr.com` and prints the control plane URL when installation succeeds.
+
 Without `--version`, the entry script takes the newest stable release from the `latest.json` asset on Releases without calling the GitHub API; with a version it downloads that asset directly. Pin the version for production and when reproducing an issue.
-
-### Non-interactive install
-
-Automated environments use `--yes` to skip the confirmation and must state the captcha mode explicitly:
-
-```bash
-curl -fL --progress-bar \
-  https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
-  | sudo bash -s -- \
-    --base-url https://platform.example.com:12443 \
-    --install-dir /var/lib/hypercdr \
-    --auth-challenge image \
-    --yes
-```
 
 ### Install parameters
 
 | Parameter | Required | Description |
 | --- | :---: | --- |
-| `--base-url URL` | Yes | External HTTPS origin of the control plane; default entry port `12443` |
-| `--version VERSION` | No | Release version, such as `ce-v0.0.13`; omit it to use the latest stable release |
-| `--install-dir PATH` | No | Install directory, default `/var/lib/hypercdr` |
-| `--registry REGISTRY` | No | Overrides the default image registry |
-| `--install-website` | No | Compatibility parameter for the legacy product portal; not recommended for new deployments; the documentation site is deployed independently |
-| `--auth-challenge MODE` | No | `auto`, `image` or `turnstile` |
-| `--yes` | No | Skips the install confirmation |
+| `--base-url URL` | Yes | Required. Example: `--base-url https://platform.example.com:12443`. Sets the control-plane access address. |
+| `--version VERSION` | No | Optional. Example: `--version ce-v0.0.114`. Omit to resolve the version from the latest Release’s `latest.json`. |
+| `--install-dir PATH` | No | Optional. Example: `--install-dir /srv/hypercdr`. Use an absolute path. Defaults to `/var/lib/hypercdr`. |
+| `--registry REGISTRY` | No | Optional. Example: `--registry registry.example.com/team/hypercdr`. Overrides the container image repository prefix. The default is `registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr`. |
+| `--install-website` | No | Optional legacy portal flag. Takes no value. Omit for a standard control-plane installation. |
+| `--auth-challenge MODE` | No | Optional. Defaults to `auto`. Use `--auth-challenge image` for the built-in CAPTCHA or `--auth-challenge turnstile` when the release supplies Turnstile keys and the hostname is allowed. |
+| `--yes` | No | Optional flag for unattended installation. For a fresh installation, pass `HCDR_DEFAULT_ADMIN_PASSWORD` to the installer process through your automation’s secret store. |
+| `-h, --help` | No | Run the downloaded script with `bash install.sh --help` (or `-h`) to display usage and exit. |
+| `--public-base-url URL` | No | Accepted for compatibility. The online installer does not forward it. Set the address using `--base-url`. |
 
 `--install-website` is a **flag with no argument** and does not accept `true`/`false`. Current source no longer deploys the legacy portal automatically, so new deployments should not rely on it; for historical installer packages, the behavior documented for that version applies. The control plane is always reached at `https://HOST:12443/login`, and the documentation site is deployed independently.
 
@@ -70,7 +60,7 @@ A release package may carry a Turnstile site key and secret key. When an interac
 - `--auth-challenge image`: force the image captcha;
 - `--auth-challenge turnstile`: force Turnstile, and the install fails when complete credentials are missing.
 
-An unreachable Cloudflare endpoint at runtime does not switch to the image captcha automatically; redeploy, or modify `.env` and rebuild the affected containers. The image captcha has four digits and letters, and letter matching is case-insensitive. The initial account is `admin` with password `admin123`, which must be changed after the first sign-in.
+An unreachable Cloudflare endpoint at runtime does not switch to the image captcha automatically; redeploy, or modify `.env` and rebuild the affected containers. The image captcha has four digits and letters, and letter matching is case-insensitive. Sign in as `admin@hypercdr.com` with the password you set during installation.
 
 ![HyperCDR sign-in page on the 149 development environment](/images/overview/login-149.png)
 
@@ -204,7 +194,7 @@ The readiness endpoint only proves the control plane can serve requests. Object 
 ### Seven business steps
 
 1. Open `https://<host>:12443` and confirm the sign-in page, the captcha and the authentication mode match the install.
-2. Sign in as the initial administrator, **change the password immediately**, then check the platform address under **Settings → Access & Sign-in**.
+2. Sign in as the initial administrator, then check the platform address under **Settings → Access & Sign-in**.
 3. Register a test cluster and confirm the agent is online, node and namespace inventories were reported, and the inventory refreshes.
 4. Create object storage and run **Test Storage Connection**.
 5. Create a minimal test policy, run one sync, confirm a restore point is produced, and check the task details.

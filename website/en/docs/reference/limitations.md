@@ -41,7 +41,7 @@ CCE and OpenShift each have a phase-one scope, and capabilities outside it are n
 
 ::: danger Three configurations to change
 
-1. **Change the initial password.** The first sign-in uses `admin` / `admin123`; change it before any business use.
+1. **Verify administrator sign-in.** Use `admin@hypercdr.com` and the password chosen during installation.
 2. **Replace the self-signed certificate.** Browsers do not trust the certificate the installer generates; production should use a certificate issued by your own CA.
 3. **Protect `HCDR_SECRET_KEY`.** It protects the platform's secret data; if you lose it, restoring only the database will not decrypt anything.
 

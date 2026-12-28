@@ -29,6 +29,7 @@ Linux 主机需要预先安装：
 
 - Docker Engine；
 - Docker Compose v2（`docker compose`）；
+- 全新安装需要 `htpasswd`（Debian 和 Ubuntu 由 `apache2-utils` 提供）；
 - Bash、curl、tar、OpenSSL；
 - `jq`（版本清单校验及回滚使用）；
 - 建议准备 `flock`（通常由 util-linux 提供，用于部署锁）。
@@ -151,27 +152,28 @@ curl -fL --progress-bar \
 ```bash
 curl -fL --progress-bar \
   https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
-  | sudo bash -s -- \
+  | sudo --preserve-env=HCDR_DEFAULT_ADMIN_PASSWORD bash -s -- \
     --base-url https://platform.example.com:12443 \
     --install-dir /var/lib/hypercdr \
     --auth-challenge image \
     --yes
 ```
 
-`--yes` 会跳过确认，并默认选择图片验证码；建议在自动化环境显式指定 `--auth-challenge image` 或 `turnstile`。
+自动化新安装需先由密钥管理工具注入并导出 `HCDR_DEFAULT_ADMIN_PASSWORD`。`--yes` 会跳过确认，并默认选择图片验证码；建议在自动化环境显式指定 `--auth-challenge image` 或 `turnstile`。
 
 ## 3. 安装参数
 
 | 参数 | 必需 | 说明 |
 | --- | ---: | --- |
-| `--base-url URL` | 是 | 中控对外 HTTPS Origin，默认入口端口为 `12443`。 |
-| `--version VERSION` | 否 | Release 版本，如 `ce-v0.0.13`；不填使用最新正式版。 |
-| `--install-dir PATH` | 否 | 安装目录，默认 `/var/lib/hypercdr`。 |
-| `--registry REGISTRY` | 否 | 覆盖默认镜像仓库。 |
-| `--install-website` | 否 | 历史产品门户兼容参数，不建议用于新部署。当前源码已停止自动部署旧门户；指定历史版本时，行为以该版本安装包为准。产品文档站独立部署。 |
-| `--public-base-url URL` | 否 | 兼容参数；当前安装流程以 `--base-url` 为主要地址，不应依赖此参数改变平台设置。 |
-| `--auth-challenge MODE` | 否 | `auto`、`image` 或 `turnstile`。 |
-| `--yes` | 否 | 跳过安装确认。 |
+| `--base-url URL` | 是 | 必填。示例 `--base-url https://platform.example.com:12443`，指定中控访问地址。 |
+| `--version VERSION` | 否 | 可选。示例 `--version ce-v0.0.114`。省略时从最新 Release 的 `latest.json` 解析版本。 |
+| `--install-dir PATH` | 否 | 可选。示例 `--install-dir /srv/hypercdr`，使用绝对路径，默认 `/var/lib/hypercdr`。 |
+| `--registry REGISTRY` | 否 | 可选。示例 `--registry registry.example.com/team/hypercdr`，覆盖镜像仓库前缀，默认 `registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr`。 |
+| `--install-website` | 否 | 旧产品门户兼容开关，不带值，常规中控安装请省略。 |
+| `--public-base-url URL` | 否 | 兼容参数。在线入口会解析但不会向下游传递，访问地址使用 `--base-url` 设置。 |
+| `--auth-challenge MODE` | 否 | 可选，默认 `auto`。`--auth-challenge image` 使用内置图片验证码。`--auth-challenge turnstile` 需要发布包包含完整密钥，并已配置允许的主机名。 |
+| `--yes` | 否 | 可选开关，用于非交互安装。全新安装时，由自动化平台的密钥管理功能将 `HCDR_DEFAULT_ADMIN_PASSWORD` 传给安装进程。 |
+| `-h, --help` | 否 | 下载在线脚本后执行 `bash install.sh --help` 或 `bash install.sh -h`，显示帮助后退出。 |
 
 ## 4. 验证码和登录
 
@@ -223,7 +225,7 @@ Cloudflare 运行时不可达不会自动切换图片验证码；需要由部署
 
 1. 打开 `https://<主机地址>:12443`。
 2. 检查页面标题、地址栏和验证码区域。
-3. 使用初始管理员登录，进入个人安全设置修改密码。
+3. 使用初始管理员登录，验证安装时设置的密码。
 
 ![HyperCDR 149 开发环境登录页](../assets/images/overview/login-149.png)
 
@@ -256,9 +258,9 @@ sudo systemctl status hypercdr.service hypercdr-upgrade-runner.service --no-page
 curl -kfsS -o /dev/null -w 'ready=%{http_code}\n' https://platform.example.com:12443/readyz
 ```
 
-然后从浏览器访问 `/login`，完成初始登录、修改密码、验证码验证，并检查 API、前端、PostgreSQL 和 Edge 容器均健康。`readyz` 通过不代表对象存储、Agent 注册或真实恢复任务已验证。
+然后从浏览器访问 `/login`，完成初始登录和验证码验证，并检查 API、前端、PostgreSQL 和 Edge 容器均健康。`readyz` 通过不代表对象存储、Agent 注册或真实恢复任务已验证。
 
-初始账号通常为 `admin@hypercdr.com`，密码在安装过程中由用户设置；首次登录后必须修改密码。
+初始账号为 `admin@hypercdr.com`，密码在安装过程中由用户设置。
 
 `systemctl` 命令仅适用于使用 systemd 的主机。示例中的 `curl -k` 仅用于隔离测试环境的自签名证书连通性检查，不验证证书信任；正式环境应安装受信任证书，并去掉 `-k` 再验证。
 
@@ -485,7 +487,7 @@ sudo /var/lib/hypercdr/uninstall.sh --purge-data --remove-images --execute
 ## 11. 安装后逐项验收
 
 1. 访问 `https://<host>:12443`，确认登录页、验证码和认证模式一致。
-2. 使用初始管理员登录后立即改密，检查 **Settings → Access & Sign-in** 的公开地址。
+2. 使用初始管理员登录后，检查 **Settings → Access & Sign-in** 的公开地址。
 3. 检查 Edge、API、前端、PostgreSQL、注册执行器、升级执行器和 `/readyz`。
 4. 注册测试集群，确认 Agent online、节点/Namespace 清单和 inventory 刷新。
 5. 创建对象存储并执行 **Test Storage Connection**。

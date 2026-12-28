@@ -61,6 +61,8 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+For a fresh install, make sure `htpasswd` is installed (provided by `apache2-utils` on Debian and Ubuntu). The installer prompts you to enter and confirm the password for `admin@hypercdr.com` and prints the control plane URL when installation succeeds.
+
 The installer resolves the version first: without `--version` it reads `latest.json` from Releases for the newest stable build, without calling the GitHub API; with a version it downloads that release asset directly.
 
 ```bash
@@ -108,7 +110,7 @@ The first two only prove the control plane is alive; the third proves it can act
 
 ## First sign-in
 
-Open `https://<host>:12443`. The initial account is `admin` with password `admin123`; **change it immediately after the first sign-in**. The login challenge is either an image captcha or Cloudflare Turnstile depending on the `--auth-challenge` choice; the mode in the install directory's `.env` is authoritative.
+Open `https://<host>:12443`. Sign in as `admin@hypercdr.com` with the password you set during installation. The login challenge is either an image captcha or Cloudflare Turnstile depending on the `--auth-challenge` choice; the mode in the install directory's `.env` is authoritative.
 
 Opening the login page only proves that the entry point is reachable. Acceptance requires registering a test cluster, configuring object storage and producing the first restore point; [First use](/en/docs/user-guide/first-use) covers these three steps in order.
 

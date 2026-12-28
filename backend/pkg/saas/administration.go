@@ -78,7 +78,11 @@ func (s *Service) administrationOrganizations(w http.ResponseWriter, r *http.Req
 		internal(w)
 		return
 	}
-	rows, e := s.db.QueryContext(r.Context(), `select t.id,t.name,t.status,coalesce(t.description,''),t.created_at,(select count(*) from users u where u.tenant_id=t.id),(select count(*) from users u where u.tenant_id=t.id and u.is_system_admin),(select count(*) from clusters c where c.tenant_id=t.id),(select count(*) from protection_plans a where a.tenant_id=t.id) from resource_scopes t order by t.created_at,t.id`)
+	rows, e := s.db.QueryContext(r.Context(), `select t.id,t.name,t.status,coalesce(t.description,''),t.created_at,
+        coalesce((select u.username from users u
+          where u.tenant_id=t.id and u.role='admin' and u.status='active'
+          order by u.created_at,u.id limit 1),''),
+        (select count(*) from users u where u.tenant_id=t.id),(select count(*) from users u where u.tenant_id=t.id and u.is_system_admin),(select count(*) from clusters c where c.tenant_id=t.id),(select count(*) from protection_plans a where a.tenant_id=t.id) from resource_scopes t order by t.created_at,t.id`)
 	if e != nil {
 		internal(w)
 		return
@@ -86,20 +90,20 @@ func (s *Service) administrationOrganizations(w http.ResponseWriter, r *http.Req
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var id, name, status, description string
+		var id, name, status, description, administratorUsername string
 		var created time.Time
 		var members, admins, clusters, plans int
-		if rows.Scan(&id, &name, &status, &description, &created, &members, &admins, &clusters, &plans) != nil {
+		if rows.Scan(&id, &name, &status, &description, &created, &administratorUsername, &members, &admins, &clusters, &plans) != nil {
 			internal(w)
 			return
 		}
-		items = append(items, map[string]any{"id": id, "name": name, "status": status, "description": description, "createdAt": created, "memberCount": members, "platformAdministratorCount": admins, "clusterCount": clusters, "protectedApplicationCount": plans, "systemDefault": id == defaultID})
+		items = append(items, map[string]any{"id": id, "name": name, "status": status, "description": description, "createdAt": created, "administratorUsername": administratorUsername, "memberCount": members, "platformAdministratorCount": admins, "clusterCount": clusters, "protectedApplicationCount": plans, "systemDefault": id == defaultID})
 	}
 	if rows.Err() != nil {
 		internal(w)
 		return
 	}
-	respond(w, 200, map[string]any{"items": items})
+	respond(w, 200, map[string]any{"items": items, "testOrganizationsEnabled": s.cfg.TestOrganizations})
 }
 func (s *Service) administrationOrganization(w http.ResponseWriter, r *http.Request, p platform.Principal) {
 	scoped, ok := s.organizationContext(w, r, p)

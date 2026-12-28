@@ -12,7 +12,7 @@ Linux 主机需预装 Docker Engine/Compose v2、Bash、curl、tar、jq 和 Open
 
 ```bash
 curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
-  | sudo bash -s -- --base-url https://platform.example.com:12443 --install-dir /var/lib/hypercdr --yes
+  | sudo bash -s -- --base-url https://platform.example.com:12443 --install-dir /var/lib/hypercdr
 ```
 
 不指定版本使用最新 GitHub Release；增加 `--version VERSION` 可固定版本。中控使用 HTTPS 12443。官网默认不安装，增加无参数开关 `--install-website` 后使用 HTTPS 12445。不依赖 Nginx Proxy Manager 或本地 Harbor，安装器不会安装 Docker。

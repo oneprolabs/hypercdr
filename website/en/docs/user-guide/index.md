@@ -16,7 +16,7 @@ This section assumes the platform is installed and that a sign-in address and a 
 
 ## Prerequisites
 
-- The platform address is reachable, and the administrator password has been changed from the initial `admin` / `admin123`.
+- The platform address is reachable, and you can sign in as `admin@hypercdr.com` with the password set during installation.
 - A **test namespace** is available for validation; do not test in a business environment.
 - A kubeconfig is ready, and the account behind it can create resources.
 - The S3-compatible object storage address, bucket and credentials are ready.

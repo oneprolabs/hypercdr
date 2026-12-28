@@ -36,7 +36,7 @@ type IdentityProvider interface {
 	DeleteSession(context.Context, string) error
 }
 type Config struct {
-	SaaS, Signup                               bool
+	SaaS, Signup, TestOrganizations            bool
 	Origin, GoogleClientID, GoogleClientSecret string
 	Mailer                                     Mailer
 	LicensePublicKeys                          map[string]ed25519.PublicKey
@@ -72,7 +72,7 @@ func ConfigFromEnvironment() (Config, error) {
 	if enabled != "" && enabled != "true" && enabled != "false" {
 		return Config{}, errors.New("HCDR_SAAS_SIGNUP_ENABLED must be true or false")
 	}
-	c := Config{SaaS: mode == "saas", Signup: mode == "saas" && enabled == "true", Origin: strings.TrimRight(os.Getenv("HCDR_PUBLIC_BASE_URL"), "/"), GoogleClientID: os.Getenv("HCDR_GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("HCDR_GOOGLE_CLIENT_SECRET")}
+	c := Config{TestOrganizations: mode == "saas" && os.Getenv("HCDR_TEST_ORGANIZATIONS_ENABLED") == "true", SaaS: mode == "saas", Signup: mode == "saas" && enabled == "true", Origin: strings.TrimRight(os.Getenv("HCDR_PUBLIC_BASE_URL"), "/"), GoogleClientID: os.Getenv("HCDR_GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("HCDR_GOOGLE_CLIENT_SECRET")}
 	if c.Origin == "" {
 		c.Origin = "https://localhost:12443"
 	}
@@ -162,6 +162,9 @@ func (s *Service) Routes() []platform.Route {
 	public("POST "+auth+"/google/profile", (*Service).googleProfile)
 	private("GET /api/v1/saas/admin/organizations", (*Service).administrationOrganizations)
 	private("POST /api/v1/saas/admin/organizations", (*Service).administrationOrganizations)
+	if s.cfg.TestOrganizations {
+		private("POST /api/v1/saas/admin/test-organizations", (*Service).createTestOrganization)
+	}
 	private("GET /api/v1/saas/admin/organizations/{organization}", (*Service).administrationOrganization)
 	private("PATCH /api/v1/saas/admin/organizations/{organization}", (*Service).administrationOrganization)
 	private("GET /api/v1/saas/admin/users", (*Service).administrationUsers)

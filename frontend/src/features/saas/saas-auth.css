@@ -125,9 +125,14 @@ html[data-theme] #root .hc-platform-access button:disabled { opacity:.5 !importa
 .hc-access-edit-actions { display:flex; gap:8px; }
 @media(max-width:640px) { .hc-access-summary { flex-wrap:wrap; } }
 
+.hc-organization-table { min-width:0; }
+.premium-app .hc-organization-table .hbdr-hyper-table-cell { flex-grow:1; flex-shrink:0; }
+.hc-organization-table .hbdr-hyper-table-head-cell, .hc-organization-table .hbdr-hyper-table-head-cell button span { white-space:nowrap; }
 .hc-directory { display:grid; gap:20px; }
 .hc-directory-row-actions, .hc-directory-filters, .hc-directory-context { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .hc-directory-toolbar { flex-wrap:wrap; gap:12px; }
+.premium-app .hc-directory-toolbar > .hc-directory-filters { display:flex; flex:0 1 auto; width:auto; margin-inline-start:auto; justify-content:flex-end; }
+.premium-app .hc-directory-filters > .hc-directory-refresh { flex:0 0 auto; width:auto; margin:0; }
 .hc-directory-filters select, .hc-directory-search { min-height:34px; border:1px solid var(--hc-border); border-radius:5px; background:var(--hc-surface); color:var(--hc-text); font:inherit; font-size:13px; }
 .hc-directory-filters select { padding:0 10px; max-width:240px; }
 .hc-directory-filters select option { background:var(--hc-surface); color:var(--hc-text); }

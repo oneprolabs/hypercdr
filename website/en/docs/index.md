@@ -28,6 +28,8 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+For a fresh install, make sure `htpasswd` is installed (provided by `apache2-utils` on Debian and Ubuntu). The installer prompts you to enter and confirm the password for `admin@hypercdr.com` and prints the control plane URL when installation succeeds.
+
 The installer prints the resolved version, access address and install directory, then asks for confirmation before downloading. At `Continue installation? [y/N]`, type `y` and press Enter to continue.
 
 ## 2. Check the services
@@ -42,7 +44,7 @@ Edge, API, frontend, PostgreSQL, the registration executor and the upgrade runne
 
 ## 3. Sign in and change the password
 
-Open `https://platform.example.com:12443` in a browser. The initial account is `admin` and the initial password is `admin123`. **Change the password immediately after the first sign-in.**
+Open `https://platform.example.com:12443` in a browser. Sign in as `admin@hypercdr.com` with the password you set during installation.
 
 Login verification is either an image captcha or Cloudflare Turnstile, depending on what you selected during installation. The mode in effect is the one recorded in `.env` inside the install directory.
 

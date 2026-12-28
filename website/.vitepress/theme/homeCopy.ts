@@ -135,7 +135,7 @@ const RELEASES = 'https://github.com/oneprolabs/hypercdr/releases'
 const ISSUES = 'https://github.com/oneprolabs/hypercdr/issues'
 const LOGIN = 'https://app.hypercdr.com/login'
 const CONTACT = 'https://app.hypercdr.com/contact'
-const INSTALL_CMD_TAIL = `curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh | sudo bash -s -- --base-url https://your-host:12443 --install-dir /var/lib/hypercdr --yes`
+const INSTALL_CMD_TAIL = `curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh | sudo bash -s -- --base-url https://your-host:12443 --install-dir /var/lib/hypercdr`
 const INSTALL_COMMAND_ZH = `# 安装最新版本\n$ ${INSTALL_CMD_TAIL}`
 const INSTALL_COMMAND_EN = `# Install the latest release\n$ ${INSTALL_CMD_TAIL}`
 

@@ -28,6 +28,8 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+全新安装前请确认已安装 `htpasswd`（Debian 和 Ubuntu 由 `apache2-utils` 提供）。安装时按提示为 `admin@hypercdr.com` 输入两次密码，安装成功后终端会显示中控平台访问地址。
+
 安装器会先输出解析到的实际版本、访问地址和安装目录，确认后才开始下载。出现 `Continue installation? [y/N]` 时，需要输入 `y` 并回车才会继续。
 
 ## 2. 检查服务状态
@@ -42,7 +44,7 @@ Edge、API、前端、PostgreSQL、注册执行器和升级执行器都应处于
 
 ## 3. 登录并修改密码
 
-在浏览器中打开 `https://platform.example.com:12443`，初始账号为 `admin`，初始密码为 `admin123`。**首次登录后请立即修改密码。**
+在浏览器中打开 `https://platform.example.com:12443`，使用 `admin@hypercdr.com` 和安装时设置的密码登录。
 
 登录验证方式可能是图片验证码或 Cloudflare Turnstile，取决于安装时的选择。实际生效的模式以安装目录下的 `.env` 为准。
 

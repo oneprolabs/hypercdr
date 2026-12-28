@@ -25,33 +25,23 @@ curl -fL --progress-bar \
     --install-dir /var/lib/hypercdr
 ```
 
+全新安装前请确认已安装 `htpasswd`（Debian 和 Ubuntu 由 `apache2-utils` 提供）。安装时按提示为 `admin@hypercdr.com` 输入两次密码，安装成功后终端会显示中控平台访问地址。
+
 不带 `--version` 时，入口脚本从 Release 的 `latest.json` 资产获取最新正式版，不依赖 GitHub API；指定版本时直接下载对应资产，生产环境和问题复现建议固定版本。
-
-### 非交互安装
-
-自动化环境可使用 `--yes` 跳过确认，并显式指定验证码模式：
-
-```bash
-curl -fL --progress-bar \
-  https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
-  | sudo bash -s -- \
-    --base-url https://platform.example.com:12443 \
-    --install-dir /var/lib/hypercdr \
-    --auth-challenge image \
-    --yes
-```
 
 ### 安装参数
 
 | 参数 | 必需 | 说明 |
 | --- | :---: | --- |
-| `--base-url URL` | 是 | 控制台对外 HTTPS Origin，默认入口端口 `12443` |
-| `--version VERSION` | 否 | Release 版本，如 `ce-v0.0.13`；不填使用最新正式版 |
-| `--install-dir PATH` | 否 | 安装目录，默认 `/var/lib/hypercdr` |
-| `--registry REGISTRY` | 否 | 覆盖默认镜像仓库 |
-| `--install-website` | 否 | 历史产品门户兼容参数，不建议用于新部署；产品文档站独立部署 |
-| `--auth-challenge MODE` | 否 | `auto`、`image` 或 `turnstile` |
-| `--yes` | 否 | 跳过安装确认 |
+| `--base-url URL` | 是 | 必填。示例 `--base-url https://platform.example.com:12443`，指定中控访问地址。 |
+| `--version VERSION` | 否 | 可选。示例 `--version ce-v0.0.114`。省略时从最新 Release 的 `latest.json` 解析版本。 |
+| `--install-dir PATH` | 否 | 可选。示例 `--install-dir /srv/hypercdr`，使用绝对路径，默认 `/var/lib/hypercdr`。 |
+| `--registry REGISTRY` | 否 | 可选。示例 `--registry registry.example.com/team/hypercdr`，覆盖镜像仓库前缀，默认 `registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr`。 |
+| `--install-website` | 否 | 旧产品门户兼容开关，不带值，常规中控安装请省略。 |
+| `--auth-challenge MODE` | 否 | 可选，默认 `auto`。`--auth-challenge image` 使用内置图片验证码。`--auth-challenge turnstile` 需要发布包包含完整密钥，并已配置允许的主机名。 |
+| `--yes` | 否 | 可选开关，用于非交互安装。全新安装时，由自动化平台的密钥管理功能将 `HCDR_DEFAULT_ADMIN_PASSWORD` 传给安装进程。 |
+| `-h, --help` | 否 | 下载在线脚本后执行 `bash install.sh --help` 或 `bash install.sh -h`，显示帮助后退出。 |
+| `--public-base-url URL` | 否 | 兼容参数。在线入口会解析但不会向下游传递，访问地址使用 `--base-url` 设置。 |
 
 `--install-website` 是**无参数开关**，不接受 `true`/`false`。当前源码已停止自动部署旧门户，新部署不要依赖它；历史安装包的行为以该版本说明为准。控制台始终通过 `https://HOST:12443/login` 访问，产品文档站独立部署。
 
@@ -70,7 +60,7 @@ Release 包可以附带 Turnstile Site Key 和 Secret Key。交互安装选择 `
 - `--auth-challenge image`：强制图片验证码；
 - `--auth-challenge turnstile`：强制 Turnstile，缺少完整凭据时安装失败。
 
-运行期间 Cloudflare 不可达时，系统不会自动切换到图片验证码；需要重新部署，或修改 `.env` 后重建受影响容器。图片验证码为 4 位数字和字母，字母校验不区分大小写。初始账号 `admin`，初始密码 `admin123`，首次登录后必须修改。
+运行期间 Cloudflare 不可达时，系统不会自动切换到图片验证码；需要重新部署，或修改 `.env` 后重建受影响容器。图片验证码为 4 位数字和字母，字母校验不区分大小写。使用 `admin@hypercdr.com` 和安装时设置的密码登录。
 
 ![HyperCDR 149 开发环境登录页](/images/overview/login-149.png)
 
@@ -204,7 +194,7 @@ Edge、API、前端、PostgreSQL、注册执行器和升级执行器都应健康
 ### 业务侧七步
 
 1. 访问 `https://<host>:12443`，确认登录页、验证码和安装时选择的认证模式一致。
-2. 用初始管理员登录后**立即改密**，再检查 **Settings → Access & Sign-in** 里的平台访问地址。
+2. 用初始管理员登录后检查 **Settings → Access & Sign-in** 里的平台访问地址。
 3. 注册一个测试集群，确认 Agent online、节点与 Namespace 清单已上报、inventory 能刷新。
 4. 创建对象存储并执行 **Test Storage Connection**。
 5. 创建最小测试策略，执行一次同步，确认生成恢复点并检查任务详情。

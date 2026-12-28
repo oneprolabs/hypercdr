@@ -4,7 +4,7 @@
 
 ## 安装前准备
 
-使用 Linux 主机，以 root 或 sudo 执行。预先安装 Docker Engine、Docker Compose v2、Bash、curl、tar、jq 和 OpenSSL；安装器不会替你安装 Docker。宿主机升级执行器还使用 flock（通常来自 util-linux）。容量按数据库、日志和保留版本规划；应用备份数据写入配置的对象存储。
+使用 Linux 主机，以 root 或 sudo 执行。预先安装 Docker Engine、Docker Compose v2、Bash、curl、tar、jq 和 OpenSSL。全新安装还需要 `htpasswd`（Debian 和 Ubuntu 由 `apache2-utils` 提供）；安装器不会替你安装 Docker。宿主机升级执行器还使用 flock（通常来自 util-linux）。容量按数据库、日志和保留版本规划；应用备份数据写入配置的对象存储。
 
 主机需要访问 GitHub API、Release 下载地址及镜像仓库；集群节点也必须能拉取组件镜像。浏览器及集群 Agent 需要访问中控 HTTPS/WSS 入口。默认中控端口为 12443，安装官网时额外开放 12445；数据库、API、前端和注册执行器不直接发布宿主机端口。Nginx Proxy Manager 和本地 Harbor 不是安装前提。
 
@@ -18,8 +18,7 @@ Install for me 还要求中控注册执行器能访问 kubeconfig 中的集群 A
 curl -fL --progress-bar https://raw.githubusercontent.com/oneprolabs/hypercdr/main/deploy/online/install.sh \
   | sudo bash -s -- \
     --base-url https://platform.example.com:12443 \
-    --install-dir /var/lib/hypercdr \
-    --yes
+    --install-dir /var/lib/hypercdr
 ```
 
 不带 `--version` 时查询 GitHub 最新 Release。固定版本时增加 `--version VERSION`，VERSION 使用 Release 的版本号，可带 v 前缀。安装器下载该版本的安装包，再运行包内安装脚本。
@@ -41,7 +40,7 @@ sudo systemctl status hypercdr.service hypercdr-upgrade-runner.service
 
 证书域名须与 URL 一致。无 systemd 的主机需自行管理平台和升级执行器，不能仅凭容器启动就认定 UI 升级可执行。`/readyz` 的配置检查不能替代数据库、登录及注册验收。
 
-首次账号为 `admin@hypercdr.com`，密码在安装过程中由用户设置（见后端默认账号常量）。首次使用应修改密码。登录需要通过已配置的验证码。检查登录、集群注册和真实备份任务后再认为环境可用。
+首次账号为 `admin@hypercdr.com`，密码在安装过程中由用户设置。登录需要通过已配置的验证码。检查登录、集群注册和真实备份任务后再认为环境可用。
 
 ## 配置、升级和卸载
 
