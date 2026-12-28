@@ -30,7 +30,7 @@ export type SnapshotStorageTask = {
 
 type Volume = { namespace: string; name: string; reason?: string; provisioner?: string };
 type BackupClassDetails = { parameters: Record<string, string> | null; owned: boolean; createdAt?: string | null };
-type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string>; temporary: Record<string, string>; existing: Record<string, string>; supportsExisting: boolean; parameters: string; backupDetails: Record<string, BackupClassDetails> };
+type Group = { key: string; storageClass: string; driver: string; volumes: Volume[]; candidates: Record<string, string>; temporary: Record<string, string>; existing: Record<string, string>; supportsExisting: boolean; requiresBackupStorageClass: boolean; parameters: string; backupDetails: Record<string, BackupClassDetails> };
 
 export const storageValidationTerminal = new Set(['succeeded', 'failed', 'canceled', 'cancelled']);
 
@@ -69,7 +69,8 @@ export function snapshotStorageRows(checks: SnapshotNamespaceCheck[], tasks: Sna
     const candidates = snapshotCandidates(volume.fields?.snapshotStorageCandidates);
     const existing = snapshotCandidates(volume.fields?.existingTemporaryClasses);
     const temporary = snapshotCandidates(volume.fields?.temporaryStorageCandidates);
-    const group = groups.get(key) || { key, storageClass, driver, candidates, temporary, existing, supportsExisting: volume.fields?.existingTemporaryClasses !== undefined, parameters: volume.fields?.storageClassParameters || '{}', backupDetails: readBackupDetails(volume.fields?.backupStorageClassDetails), volumes: [] };
+    const group = groups.get(key) || { key, storageClass, driver, candidates, temporary, existing, supportsExisting: volume.fields?.existingTemporaryClasses !== undefined, requiresBackupStorageClass: false, parameters: volume.fields?.storageClassParameters || '{}', backupDetails: readBackupDetails(volume.fields?.backupStorageClassDetails), volumes: [] };
+    group.requiresBackupStorageClass ||= volume.fields?.requiresBackupStorageClass === 'true';
     group.temporary = Object.fromEntries(Object.entries(group.temporary).filter(([name, value]) => Object.hasOwn(temporary, name) && temporary[name] === value));
     group.existing = Object.fromEntries(Object.entries(group.existing).filter(([name, value]) => existing[name] === value));
     group.candidates = Object.fromEntries(Object.entries(group.candidates).filter(([name, value]) => Object.hasOwn(candidates, name) && candidates[name] === value));

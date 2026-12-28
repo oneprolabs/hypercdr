@@ -720,13 +720,14 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
           <span aria-hidden="true">1</span>
           <h3>Create a HyperCDR backup StorageClass</h3>
           <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled || !rows.some(row => row.supportsExisting)} onClick={() => {
-            const row = actionRow?.supportsExisting ? actionRow : rows.find(item => item.supportsExisting);
+            const row = rows.find(item => item.supportsExisting && item.requiresBackupStorageClass && backupClassChoices(item).length === 0)
+              || (actionRow?.supportsExisting ? actionRow : rows.find(item => item.supportsExisting));
             if (!row) return;
             openManagement(row);
             openClassEditor(row, parseStorageParameters(row.parameters) || {}, row.storageClass);
           }}><Plus size={14} aria-hidden="true" />New</button>
         </div>
-        <p className="hbdr-prepare-step-description">Only HyperCDR-created classes are shown. You can also use the business StorageClass.</p>
+        <p className="hbdr-prepare-step-description">Only HyperCDR-created classes are shown. A business StorageClass with Delete reclaim policy can also be used.</p>
         <StorageSetupTable label="HyperCDR backup StorageClasses" columns={managedStorageColumns}>
           {managedClasses.length ? managedClasses.map(({ row, name, details }) => {
             const blockReason = isReferencedBySavedConfig(name) ? 'This class is used by a saved backup configuration.'
@@ -759,12 +760,21 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
         <div className="hbdr-prepare-storage-step-heading">
           <span aria-hidden="true">2</span><h3>Configure and check CSI snapshot sync</h3>
         </div>
+        {rows.some(row => row.requiresBackupStorageClass) && <p className="hbdr-prepare-storage-sharing">
+          Business StorageClasses with Retain need a separate backup class so temporary volumes are deleted after use.
+          If no backup class is listed, click <strong>New</strong> above to create one. Select the snapshot class and backup class,
+          then click <strong>Apply</strong>. Existing application volumes keep their reclaim policy.
+        </p>}
         <p className="hbdr-prepare-storage-sharing">Within a cluster, applications with the same business StorageClass and CSI driver share the latest saved snapshot settings.</p>
         <StorageSetupTable label="CSI snapshot configuration" columns={snapshotSetupColumns}>
           {rows.map(row => {
             const selection = temporarySelection(row);
             const backupName = selection.existingTemporaryClass || '';
             const selected = selectClass(row);
+            const snapshotChoices = rowChoices(row);
+            const backupChoices = backupClassChoices(row);
+            const needsBackupClass = row.requiresBackupStorageClass && !selection.temporaryParameters && !backupChoices.includes(backupName);
+            const snapshotReason = row.volumes.find(volume => volume.reason)?.reason;
             const checking = activeInlineRow?.key === row.key;
             const applying = submittingApply === row.key || checking || (inlineCheck?.key === row.key &&
               (inlineBusy || (checkPassed && !inlineCheck.saveError)));
@@ -772,20 +782,20 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
             return <tr key={row.key}>
               <th scope="row"><StorageCellText>{row.storageClass || 'Unknown'}</StorageCellText></th><td><StorageCellText>{row.driver || 'Unavailable'}</StorageCellText></td>
               <td title={row.volumes.map(volume => `${volume.namespace}/${volume.name}`).join(', ')}>{row.volumes.length} PVC{row.volumes.length === 1 ? '' : 's'}</td>
-              <td><select title={selected || undefined} aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled || !rowChoices(row).length} onChange={event => {
+              <td>{snapshotChoices.length === 0 ? <span title={snapshotReason}>Unavailable</span> : <select title={selected || undefined} aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled} onChange={event => {
                 setClearError('');
                 setConfirmClear('');
                 dismissCheck(row);
                 setInlineCheck(undefined);
                 setChoices(previous => ({ ...previous, [row.key]: event.target.value }));
-              }}><option value="" disabled>{rowChoices(row).length ? 'Select a snapshot class' : 'Unavailable'}</option>{rowChoices(row).map(name => <option key={name}>{name}</option>)}</select></td>
-              <td><select title={selection.temporaryParameters ? row.savedResult?.temporaryStorageClass || 'Dedicated class' : backupName || `${row.storageClass} (business class)`} aria-label={`Backup StorageClass for ${row.storageClass}`} value={selection.temporaryParameters ? '__saved_parameters__' : backupName} disabled={inlineControlsDisabled || !row.supportsExisting} onChange={event => {
+              }}><option value="" disabled>Select a snapshot class</option>{snapshotChoices.map(name => <option key={name}>{name}</option>)}</select>}</td>
+              <td><select title={selection.temporaryParameters ? row.savedResult?.temporaryStorageClass || 'Dedicated class' : backupName || (row.requiresBackupStorageClass ? 'Select a backup StorageClass' : `${row.storageClass} (business class)`)} aria-label={`Backup StorageClass for ${row.storageClass}`} value={selection.temporaryParameters ? '__saved_parameters__' : backupName} disabled={inlineControlsDisabled || !row.supportsExisting || (row.requiresBackupStorageClass && backupChoices.length === 0)} onChange={event => {
                 setClearError('');
                 setConfirmClear('');
                 dismissCheck(row);
                 setInlineCheck(undefined);
                 setTemporaryDrafts(previous => ({ ...previous, [row.key]: { enabled: false, parameters: '', existing: event.target.value || undefined } }));
-              }}><option value="">{row.storageClass} (business class)</option>
+              }}><option value="" disabled={row.requiresBackupStorageClass}>{row.requiresBackupStorageClass ? 'Select a backup class' : `${row.storageClass} (business class)`}</option>
                 {selection.temporaryParameters && <option value="__saved_parameters__" disabled>{row.savedResult?.temporaryStorageClass || 'Dedicated class'}</option>}
                 {backupName && !backupClassChoices(row).includes(backupName) && <option value={backupName} disabled>{backupName} (Previous selection)</option>}
                 {backupClassChoices(row).map(name => <option key={name} value={name}>{name} (HyperCDR created)</option>)}
@@ -793,13 +803,13 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
               <td><span className="hbdr-prepare-config-status" aria-live="polite"
                 data-state={applying ? 'applying' : draftChanged || row.changed ? 'pending' : row.ready ? 'ready' : 'empty'}
                 title={draftChanged ? 'The saved configuration remains in use until the changes are applied.' : undefined}>
-                {applying ? 'Applying…' : draftChanged ? 'Unsaved changes' : row.ready ? 'Configured' : row.changed ? 'Needs recheck' : 'Not configured'}
+                {applying ? 'Applying…' : needsBackupClass ? 'Backup class required' : draftChanged ? 'Unsaved changes' : row.ready ? 'Configured' : row.changed ? 'Needs recheck' : 'Not configured'}
               </span></td>
               <td><div className="hbdr-prepare-row-actions">
                 {checking ? <button className="hbdr-prepare-text-action" type="button" disabled={storage.busy || storage.active?.status === 'canceling'}
                   onClick={() => { if (storage.active) void storage.mutate(() => abortTask(storage.active!.id)); }}>
                   <Loader2 size={13} className="animate-spin" aria-hidden="true" />{storage.active?.status === 'canceling' ? 'Canceling…' : 'Cancel apply'}
-                </button> : <button className="hbdr-prepare-text-action" type="button" disabled={inlineControlsDisabled || !selected || (row.ready && !draftChanged)}
+                </button> : <button className="hbdr-prepare-text-action" type="button" disabled={inlineControlsDisabled || !selected || needsBackupClass || (row.ready && !draftChanged)}
                   aria-label={`Apply ${row.storageClass}, ${row.driver}`} onClick={() => { setConfirmClear(''); setClearError(''); runInlineCheck(row); }}>Apply</button>}
                 {row.savedTaskId && !checking && <button className="hbdr-prepare-text-action" type="button" disabled={inlineControlsDisabled}
                   aria-label={`Reset configuration for ${row.storageClass}`} title="Clear saved configuration"

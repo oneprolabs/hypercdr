@@ -19,16 +19,24 @@ import (
 )
 
 func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
-	for _, scenario := range []string{"passed", "source-only", "explicit-everest", "explicit-everest-existing", "explicit-restored-driver-mismatch", "explicit-test-driver-mismatch", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
+	for _, scenario := range []string{"passed", "source-only", "explicit-everest", "explicit-everest-existing", "explicit-retain-with-backup", "explicit-retain-without-backup", "explicit-restored-driver-mismatch", "explicit-test-driver-mismatch", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {
 		t.Run(scenario, func(t *testing.T) {
 			explicit := strings.HasPrefix(scenario, "explicit-")
-			useExisting := scenario == "explicit-everest-existing" || scenario == "explicit-restored-driver-mismatch"
+			retain := strings.HasPrefix(scenario, "explicit-retain-")
+			useExisting := scenario == "explicit-everest-existing" || scenario == "explicit-retain-with-backup" || scenario == "explicit-restored-driver-mismatch"
 			provisioner := "generic.csi"
 			if explicit {
 				provisioner = "everest-csi-provisioner"
 			}
+			sourceClass := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "source"}, Provisioner: provisioner}
+			testSourceClass := "source"
+			if retain {
+				policy := corev1.PersistentVolumeReclaimRetain
+				sourceClass.ReclaimPolicy = &policy
+				testSourceClass = "temporary"
+			}
 			client := fake.NewSimpleClientset(
-				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "source"}, Provisioner: provisioner},
+				sourceClass,
 				&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "temporary", UID: "temporary-uid"}, Provisioner: provisioner},
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "node-agent-config", Namespace: "hypercdr-agent"}, Data: map[string]string{"node-agent-config.json": `{"backupPVC":{"source":{"storageClass":"temporary","readOnly":true}}}`}},
 			)
@@ -37,6 +45,9 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				client.PrependReactor("get", "persistentvolumeclaims", func(action clienttesting.Action) (bool, runtime.Object, error) {
 					get := action.(clienttesting.GetAction)
 					source := "source"
+					if get.GetName() == "source" {
+						source = testSourceClass
+					}
 					if get.GetName() == "restored" && useExisting {
 						source = "temporary"
 					}
@@ -59,6 +70,7 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 					if name == "source-pv" {
 						claim = "source"
 						namespace = testNamespace
+						storage = testSourceClass
 						if scenario == "explicit-test-driver-mismatch" {
 							driver = "unexpected.csi"
 						}
@@ -126,6 +138,17 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 					expectedClass = "temporary"
 				}
 				result = reader.ValidateSnapshotStorage(context.Background(), "hypercdr-agent", "source", "everest", "busybox:1.37.0", selection, nil)
+				if scenario == "explicit-retain-without-backup" {
+					if result.Status != "failed" || !strings.Contains(result.Error, "select a backup StorageClass") {
+						t.Fatalf("expected an actionable prerequisite failure: %+v", result)
+					}
+					for _, action := range client.Actions() {
+						if action.GetVerb() == "create" {
+							t.Fatalf("created resources before selecting a backup class: %v", action)
+						}
+					}
+					return
+				}
 				if result.Driver != "disk.csi.everest.io" || result.SnapshotClass != "snapshot" || result.Fingerprint == "" {
 					t.Fatalf("explicit selection ignored: %+v", result)
 				}
@@ -139,7 +162,7 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				result = reader.ValidateStorageClass(context.Background(), "hypercdr-agent", "source", "run", "busybox:1.37.0")
 			}
 			expected := "failed"
-			if scenario == "passed" || scenario == "source-only" || scenario == "explicit-everest" || scenario == "explicit-everest-existing" {
+			if scenario == "passed" || scenario == "source-only" || scenario == "explicit-everest" || scenario == "explicit-everest-existing" || scenario == "explicit-retain-with-backup" {
 				expected = "passed"
 			}
 			if result.Status != expected || result.CompletedAt.IsZero() || result.TemporaryStorageClass != expectedClass || (scenario != "source-only" && !explicit && !result.ReadOnly) {
@@ -155,6 +178,9 @@ func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 				}
 				if action.GetVerb() == "create" && action.GetResource().Resource == "persistentvolumeclaims" {
 					claim := action.(clienttesting.CreateAction).GetObject().(*corev1.PersistentVolumeClaim)
+					if claim.Name == "source" && *claim.Spec.StorageClassName != testSourceClass {
+						t.Fatalf("test source PVC used the wrong StorageClass: %s", *claim.Spec.StorageClassName)
+					}
 					if claim.Name == "restored" && (*claim.Spec.StorageClassName != expectedClass || claim.Spec.AccessModes[0] != expectedMode || claim.Spec.DataSource == nil) {
 						t.Fatalf("mapping ignored: %+v", claim.Spec)
 					}

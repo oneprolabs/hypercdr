@@ -82,8 +82,11 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 					candidates := map[string]string{}
 					if storage := volume.Spec.StorageClassName; storage != "" {
 						storageClass := storageClasses[storage]
-						if storageClass != nil && storageClass.DeletionTimestamp == nil && (storageClass.ReclaimPolicy == nil || *storageClass.ReclaimPolicy == corev1.PersistentVolumeReclaimDelete) {
+						if storageClass != nil && storageClass.DeletionTimestamp == nil {
 							fields["provisioner"] = storageClass.Provisioner
+							if storageClass.ReclaimPolicy != nil && *storageClass.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
+								fields["requiresBackupStorageClass"] = "true"
+							}
 							parameters, _ := json.Marshal(storageClass.Parameters)
 							fields["storageClassParameters"] = string(parameters)
 							temporary := map[string]string{}
@@ -126,7 +129,7 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 						}
 					}
 					if len(matches) > 0 && len(candidates) == 0 {
-						fields["snapshotStorageReason"] = "Use a driver-matching snapshot class with Delete policy and a storage class with Delete reclaim policy."
+						fields["snapshotStorageReason"] = "Check that the business StorageClass is available and use a driver-matching VolumeSnapshotClass with Delete policy."
 					}
 					encoded, _ := json.Marshal(candidates)
 					fields["snapshotStorageCandidates"] = string(encoded)

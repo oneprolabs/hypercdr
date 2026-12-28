@@ -60,6 +60,7 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 	defer cancel()
 	result = StorageValidationResult{StorageClass: source, TemporaryStorageClass: source, Status: "failed", StartedAt: time.Now().UTC(), Stages: []StorageValidationStage{}}
 	result.SourceOnly = sourceOnly
+	probeStorageClass := source
 	defer func() { result.CompletedAt = time.Now().UTC() }()
 	stage := func(name string, operation func() error) bool {
 		if report != nil {
@@ -92,9 +93,10 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			if err != nil {
 				return err
 			}
-			if class.ReclaimPolicy != nil && *class.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
-				return fmt.Errorf("test requires a Delete volume reclaim policy to avoid retaining test storage")
-			}
+		}
+		sourceRequiresBackupClass := class.ReclaimPolicy != nil && *class.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete
+		if sourceRequiresBackupClass && (selection == nil || (selection.TemporaryParameters == nil && selection.ExistingTemporaryClass == "")) {
+			return fmt.Errorf("business StorageClass %s uses %s; select a backup StorageClass with Delete reclaim policy for the test volumes", source, *class.ReclaimPolicy)
 		}
 		result.Driver = driver
 		if !sourceOnly {
@@ -171,6 +173,12 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			}
 			result.TemporaryStorageClass = temporary.Name
 			result.TemporaryFingerprint = temporaryStorageFingerprint(temporary)
+		}
+		if temporary.ReclaimPolicy != nil && *temporary.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
+			return fmt.Errorf("test volumes require a backup StorageClass with Delete reclaim policy")
+		}
+		if sourceRequiresBackupClass {
+			probeStorageClass = temporary.Name
 		}
 		result.SnapshotClass = snapshot.GetName()
 		if selection != nil {
@@ -262,14 +270,14 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			return current.Status.Phase == corev1.PodSucceeded, nil
 		})
 	}
-	if !stage("provision-source", func() error { return claim("source", source, false) }) {
+	if !stage("provision-source", func() error { return claim("source", probeStorageClass, false) }) {
 		return
 	}
 	if !stage("write-test-data", func() error { return probe("source", "write") }) {
 		return
 	}
 	if selection != nil && !stage("verify-test-volume-driver", func() error {
-		driver, err := r.boundSnapshotDriver(ctx, namespace, "source", source)
+		driver, err := r.boundSnapshotDriver(ctx, namespace, "source", probeStorageClass)
 		if err != nil {
 			return err
 		}

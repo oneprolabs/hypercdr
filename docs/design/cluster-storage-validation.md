@@ -44,6 +44,11 @@ Each test provisions an isolated 1 GiB source PVC, writes and fsyncs known data,
 creates a CSI snapshot, restores a temporary PVC and verifies the restored data.
 Only a unique matching snapshot class with `Delete` policy is currently accepted;
 ambiguous classes and `Retain` policies return an explicit prerequisite failure.
+In Prepare CSI snapshots, a business StorageClass with `Retain` can be kept.
+Click **New** to create a compatible backup StorageClass with `Delete` reclaim
+policy, select it and a matching snapshot class, then click **Apply**. The
+validation provisions both test volumes with the backup class in this case.
+The business class and existing volumes keep their reclaim policy.
 The test Pod reuses the configured Agent image and its dedicated
 `storage-validation-probe` subcommand, avoiding an additional public image pull.
 It has no service account token, runs non-root and has bounded CPU/memory.

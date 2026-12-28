@@ -63,8 +63,9 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 			if scenario.name == "aggregated-provisioner" {
 				staleClaimClass := "old-claim-class"
 				claim.Spec.StorageClassName = &staleClaimClass
+				retain := corev1.PersistentVolumeReclaimRetain
 				client = fake.NewSimpleClientset(claim, volume,
-					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: storageClass, UID: "business"}, Provisioner: "aggregated-provisioner"},
+					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: storageClass, UID: "business"}, Provisioner: "aggregated-provisioner", ReclaimPolicy: &retain},
 					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "same-provisioner", UID: "backup"}, Provisioner: "aggregated-provisioner"},
 					&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "other-driver", UID: "other"}, Provisioner: "unrelated.csi"},
 				)
@@ -90,6 +91,9 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 				t.Fatalf("wrong actionable reason code: %+v", items[0])
 			}
 			if scenario.name == "aggregated-provisioner" {
+				if items[0].Fields["requiresBackupStorageClass"] != "true" {
+					t.Fatal("the Retain business class must require a separate backup class")
+				}
 				var classes map[string]string
 				if err := json.Unmarshal([]byte(items[0].Fields["existingTemporaryClasses"]), &classes); err != nil || len(classes) != 1 || classes["same-provisioner"] == "" {
 					t.Fatalf("unexpected backup storage candidates: %v, %v", classes, err)
