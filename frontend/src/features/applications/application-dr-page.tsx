@@ -347,7 +347,7 @@ export default function ApplicationDrPage(props: {
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [visibleConfigColumns, setVisibleConfigColumns] = useState(['drSupport', 'resource', 'workloads', 'network', 'storage', 'config', 'security', 'tags']);
-  const [visibleRunColumns, setVisibleRunColumns] = useState(['drStatus', 'scope', 'policy', 'repository', 'targetCluster', 'task', 'recoveryTask', 'resource', 'workloads', 'network', 'storage', 'config', 'security', 'tags', 'createdAt']);
+  const [visibleRunColumns, setVisibleRunColumns] = useState(['drStatus', 'backupMethod', 'scope', 'policy', 'repository', 'targetCluster', 'task', 'recoveryTask', 'resource', 'workloads', 'network', 'storage', 'config', 'security', 'tags', 'createdAt']);
   const [wizardPolicySearchQuery, setWizardPolicySearchQuery] = useState('');
   const [wizardPolicyPage, setWizardPolicyPage] = useState(1);
   const preScriptRef = useRef<HTMLInputElement>(null);
@@ -524,6 +524,14 @@ export default function ApplicationDrPage(props: {
     return label ? <small className="hbdr-dr-next-sync">{label}</small> : null;
   };
   const policyLabelForApp = (app: AppItem) => app.policy || (protectionPlanForApp(app)?.policyId ? 'Policy details unavailable' : 'Manual only');
+  const backupMethodForApp = (app: AppItem) => {
+    switch (protectionPlanForApp(app)?.dataProtection?.mode) {
+      case 'snapshot-crash-consistent': return 'CSI snapshot';
+      case 'live-filesystem': return 'Live file-level';
+      case 'application-consistent': return 'Application-consistent CSI';
+      default: return '—';
+    }
+  };
   const drStatusMetaForApp = (app: AppItem) => drStatusForPlan(protectionPlanForApp(app)?.status);
   const storageFailureForApp = (app: AppItem) => {
     const plan = protectionPlanForApp(app);
@@ -643,6 +651,7 @@ export default function ApplicationDrPage(props: {
     if (field === 'target' || field === 'targetCluster') return app.targetCluster || 'Backup only';
     if (field === 'resource') return normalizeResourceCategories(app).map(category => `${category.label} ${category.total}`).join(' ');
     if (field === 'drStatus') return drStatusMetaForApp(app).label;
+    if (field === 'backupMethod') return backupMethodForApp(app);
     if (field === 'drSupport') return drSupportMetaForApp(app).label;
     if (field === 'status') return stageOf(app) === 'run' ? 'protected' : stageOf(app) === 'config' ? 'pending_protection' : 'unprotected';
     if (field === 'scope') return formatScopeLabel(profile.scope);
@@ -907,6 +916,7 @@ export default function ApplicationDrPage(props: {
   const appRunColumns = [
     { value: 'resource', label: 'Namespace / Resource Summary' },
     { value: 'drStatus', label: 'DR Config' },
+    { value: 'backupMethod', label: 'Backup Method' },
     { value: 'scope', label: 'Scope' },
     { value: 'policy', label: 'Policy' },
     { value: 'repository', label: 'Repository' },
@@ -1530,6 +1540,17 @@ export default function ApplicationDrPage(props: {
           }
           return drStatusMetaForApp(app).title;
         } },
+      });
+    }
+    if (visibleRunColumns.includes('backupMethod')) {
+      columns.push({
+        id: 'backupMethod',
+        header: 'Backup Method',
+        accessorFn: backupMethodForApp,
+        size: 160,
+        minSize: 125,
+        cell: info => <span>{backupMethodForApp(info.row.original)}</span>,
+        meta: { kind: 'secondary', title: backupMethodForApp },
       });
     }
     if (visibleRunColumns.includes('score')) {
