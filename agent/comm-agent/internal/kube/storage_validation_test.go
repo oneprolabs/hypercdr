@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"k8s.io/apimachinery/pkg/types"
 	"strings"
@@ -17,6 +18,23 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
+
+func TestStorageValidationNamespaceDeletionErrorReportsActiveConditions(t *testing.T) {
+	namespace := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: "hcdr-storage-validation-test"},
+		Status: corev1.NamespaceStatus{Conditions: []corev1.NamespaceCondition{
+			{Type: corev1.NamespaceDeletionDiscoveryFailure, Status: corev1.ConditionTrue, Message: "unable to discover an aggregated API"},
+			{Type: corev1.NamespaceContentRemaining, Status: corev1.ConditionFalse, Message: "No content remaining"},
+		}},
+	}
+	err := storageValidationNamespaceDeletionError(namespace, context.DeadlineExceeded)
+	if !errors.Is(err, context.DeadlineExceeded) ||
+		!strings.Contains(err.Error(), namespace.Name) ||
+		!strings.Contains(err.Error(), "NamespaceDeletionDiscoveryFailure: unable to discover an aggregated API") ||
+		strings.Contains(err.Error(), "NamespaceContentRemaining") {
+		t.Fatalf("unexpected deletion error: %v", err)
+	}
+}
 
 func TestStorageValidationLifecycleAndOwnedCleanup(t *testing.T) {
 	for _, scenario := range []string{"passed", "source-only", "explicit-everest", "explicit-everest-existing", "explicit-retain-with-backup", "explicit-retain-without-backup", "explicit-restored-driver-mismatch", "explicit-test-driver-mismatch", "verify-failed", "snapshot-failed", "cleanup-failed", "namespace-collision"} {

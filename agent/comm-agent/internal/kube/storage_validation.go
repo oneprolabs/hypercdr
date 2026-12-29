@@ -21,6 +21,24 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
+func storageValidationNamespaceDeletionError(namespace *corev1.Namespace, err error) error {
+	var blockers []string
+	for _, condition := range namespace.Status.Conditions {
+		if condition.Status != corev1.ConditionTrue {
+			continue
+		}
+		detail := condition.Message
+		if detail == "" {
+			detail = condition.Reason
+		}
+		blockers = append(blockers, fmt.Sprintf("%s: %s", condition.Type, detail))
+	}
+	if len(blockers) > 0 {
+		return fmt.Errorf("waiting for namespace %q deletion (%s): %w", namespace.Name, strings.Join(blockers, ". "), err)
+	}
+	return fmt.Errorf("waiting for namespace %q deletion: %w", namespace.Name, err)
+}
+
 type StorageValidationStage struct {
 	Name           string    `json:"name"`
 	StartedAt      time.Time `json:"startedAt"`
@@ -223,13 +241,23 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 		stage("cleanup", func() error {
 			err := r.clientset.CoreV1().Namespaces().Delete(cleanupCtx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &owned.UID}})
 			if err == nil || apierrors.IsNotFound(err) {
+				var lastNamespace *corev1.Namespace
 				err = wait.PollUntilContextCancel(cleanupCtx, time.Second, true, func(check context.Context) (bool, error) {
-					_, err := r.clientset.CoreV1().Namespaces().Get(check, namespace, metav1.GetOptions{})
+					current, err := r.clientset.CoreV1().Namespaces().Get(check, namespace, metav1.GetOptions{})
 					if apierrors.IsNotFound(err) {
 						return true, nil
 					}
+					if err == nil {
+						if current.UID != owned.UID {
+							return true, nil
+						}
+						lastNamespace = current
+					}
 					return false, err
 				})
+				if err != nil && lastNamespace != nil {
+					err = storageValidationNamespaceDeletionError(lastNamespace, err)
+				}
 			}
 			if err != nil {
 				result.CleanupError = err.Error()
