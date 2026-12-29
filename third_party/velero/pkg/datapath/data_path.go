@@ -18,14 +18,19 @@ package datapath
 
 import (
 	"context"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/cockroachdb/errors"
+	"github.com/kopia/kopia/repo/cachemetrics"
 	"github.com/sirupsen/logrus"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/velero-io/velero/internal/credentials"
+	"github.com/velero-io/velero/internal/persistentcache"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/cbtservice"
 	"github.com/velero-io/velero/pkg/repository"
@@ -47,6 +52,7 @@ type InitParam struct {
 	CredentialGetter  *credentials.CredentialGetter
 	Filesystem        filesystem.Interface
 	CacheDir          string
+	CacheIdentity     string
 }
 
 // BackupStartParam define the input param for backup start
@@ -70,6 +76,16 @@ type RestoreStartParam struct {
 	CBTService              cbtservice.Service
 }
 
+func persistentCacheOptions(identity string) (string, string, bool) {
+	if identity == "" {
+		return "", "", false
+	}
+	if strings.HasPrefix(identity, "restore/") && os.Getenv("HCDR_DRILL_DATA_CACHE") == "true" {
+		return persistentcache.DataRoot(), "HCDR_DRILL_DATA_CACHE_BUDGET_BYTES", true
+	}
+	return persistentcache.Root, "HCDR_CACHE_BUDGET_BYTES", os.Getenv("HCDR_CACHE_PERSISTENCE") == "true"
+}
+
 type generalDataPath struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -85,6 +101,10 @@ type generalDataPath struct {
 	requestorType  string
 	wgDataPath     sync.WaitGroup
 	dataPathLock   sync.Mutex
+	cacheLease     *persistentcache.Lease
+	cacheObserver  *cachemetrics.Observer
+	progressLock   sync.Mutex
+	lastProgress   uploader.Progress
 }
 
 func newGeneralDataPath(jobName string, requestorType string, client client.Client, namespace string, callbacks Callbacks, log logrus.FieldLogger) AsyncBR {
@@ -128,7 +148,25 @@ func (dp *generalDataPath) Init(ctx context.Context, param any) error {
 		return errors.Wrapf(err, "error to ensure backup repository %s-%s-%s", initParam.BSLName, initParam.SourceNamespace, initParam.RepositoryType)
 	}
 
-	err = dp.boostRepoConnect(ctx, initParam.RepositoryType, initParam.CredentialGetter, initParam.CacheDir)
+	cacheDir := initParam.CacheDir
+	cacheRoot, budgetEnv, cacheEnabled := persistentCacheOptions(initParam.CacheIdentity)
+	if cacheEnabled {
+		budget, parseErr := strconv.ParseInt(os.Getenv(budgetEnv), 10, 64)
+		if parseErr == nil {
+			lease, cacheErr := persistentcache.Acquire(cacheRoot, string(dp.backupLocation.UID)+"/"+string(dp.backupRepo.UID)+"/"+initParam.CacheIdentity, budget)
+			if cacheErr == nil {
+				dp.cacheLease = lease
+				cacheDir = lease.Path
+				dp.log.Info("Using persistent Kopia cache")
+			} else {
+				dp.log.WithError(cacheErr).Warn("Persistent cache unavailable; using temporary cache")
+			}
+		}
+	}
+	dp.cacheObserver = cachemetrics.New(os.Getenv("HCDR_CACHE_PERSISTENCE") == "true" && dp.cacheLease != nil, strings.HasPrefix(initParam.CacheIdentity, "restore/") && os.Getenv("HCDR_DRILL_DATA_CACHE") == "true" && dp.cacheLease != nil)
+	ctx = cachemetrics.WithObserver(ctx, dp.cacheObserver)
+	dp.ctx = cachemetrics.WithObserver(dp.ctx, dp.cacheObserver)
+	err = dp.boostRepoConnect(ctx, initParam.RepositoryType, initParam.CredentialGetter, cacheDir)
 	if err != nil {
 		return errors.Wrapf(err, "error to boost backup repository connection %s-%s-%s", initParam.BSLName, initParam.SourceNamespace, initParam.RepositoryType)
 	}
@@ -170,6 +208,13 @@ func (dp *generalDataPath) Close(ctx context.Context) {
 func (dp *generalDataPath) close(ctx context.Context) {
 	dp.dataPathLock.Lock()
 	defer dp.dataPathLock.Unlock()
+
+	defer func() {
+		if dp.cacheLease != nil {
+			dp.cacheLease.Close()
+			dp.cacheLease = nil
+		}
+	}()
 
 	if dp.uploaderProv != nil {
 		if err := dp.uploaderProv.Close(ctx); err != nil {
@@ -216,6 +261,7 @@ func (dp *generalDataPath) StartBackup(source AccessPoint, uploaderConfig map[st
 			uploaderConfig,
 			dp,
 		)
+		dp.flushCacheProgress()
 
 		if err == provider.ErrorCanceled {
 			dp.callbacks.OnCancelled(context.Background(), dp.namespace, dp.jobName)
@@ -266,6 +312,7 @@ func (dp *generalDataPath) StartRestore(snapshotID string, target AccessPoint, u
 				},
 				Service: restoreParam.CBTService,
 			}, target.VolMode, uploaderConfigs, dp)
+		dp.flushCacheProgress()
 
 		if err == provider.ErrorCanceled {
 			dp.callbacks.OnCancelled(context.Background(), dp.namespace, dp.jobName)
@@ -289,12 +336,26 @@ func (dp *generalDataPath) StartRestore(snapshotID string, target AccessPoint, u
 
 // UpdateProgress which implement ProgressUpdater interface to update progress status
 func (dp *generalDataPath) UpdateProgress(p *uploader.Progress) {
+	dp.progressLock.Lock()
+	defer dp.progressLock.Unlock()
+	dp.lastProgress = *p
+	dp.reportProgress(p)
+}
+
+func (dp *generalDataPath) flushCacheProgress() {
+	dp.progressLock.Lock()
+	defer dp.progressLock.Unlock()
+	dp.reportProgress(&dp.lastProgress)
+}
+
+func (dp *generalDataPath) reportProgress(p *uploader.Progress) {
+	copyProgress := *p
+	if dp.cacheObserver != nil {
+		stats := dp.cacheObserver.Snapshot()
+		copyProgress.CacheStats = &uploader.CacheStats{Version: stats.Version, IndexEnabled: stats.IndexEnabled, DataEnabled: stats.DataEnabled, IndexHitBytes: stats.IndexHitBytes, IndexReadBytes: stats.IndexReadBytes, DataHitBytes: stats.DataHitBytes, DataReadBytes: stats.DataReadBytes}
+	}
 	if dp.callbacks.OnProgress != nil {
-		dp.callbacks.OnProgress(context.Background(), dp.namespace, dp.jobName, &uploader.Progress{
-			TotalBytes: p.TotalBytes,
-			BytesDone:  p.BytesDone,
-			Message:    p.Message,
-		})
+		dp.callbacks.OnProgress(context.Background(), dp.namespace, dp.jobName, &copyProgress)
 	}
 }
 

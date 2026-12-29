@@ -8,17 +8,17 @@
       "targetDigest": "sha256:72d22ce26d04fe56a5384e9f6b026152d1cf05db602a7a3524a3ed337d5f5752"
     },
     "velero": {
-      "version": "v1.18.2-hcdr.8",
+      "version": "v1.19.0-hcdr.21",
       "buildFromSource": true,
       "sourceAddressed": true
     },
     "plugins": {
-      "version": "v1.13.0",
+      "version": "v1.15.0",
       "sourceRegistry": "docker.io/velero",
       "targets": {
-        "velero-plugin-for-aws": "sha256:cc92351bb99535c7998df4073a3aaebe3697d9095df3727791204970001afd8a",
-        "velero-plugin-for-microsoft-azure": "sha256:3961198bb2386cedf34f3850c6447531a96db1f0ae9a9818af6d9295399eb512",
-        "velero-plugin-for-gcp": "sha256:2e70be689cac327f8a9e22977c41b9f378a5fb1dff0580dc25dc6919965dd01b"
+        "velero-plugin-for-aws": "sha256:e6cf976b9e0270df9af5eb7cd116c59630ec3d30ee399c4c6906291d53667a6d",
+        "velero-plugin-for-microsoft-azure": "sha256:d238bdbe8261153040f8bda56818173a087840fedc42c2192f1bcfd08abdf06d",
+        "velero-plugin-for-gcp": "sha256:88d32bc19937028a310a4a9823b0d02401b4486027e449046e30880b5d7c9f61"
       }
     }
   },

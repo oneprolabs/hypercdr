@@ -1116,6 +1116,21 @@ func TestRebindVolume(t *testing.T) {
 		},
 	}
 
+	t.Run("target assigned to another PV", func(t *testing.T) {
+		target := targetPVCObjSameMode.DeepCopy()
+		target.Spec.VolumeName = "existing-pv"
+		client := fake.NewSimpleClientset(target, restorePVCObj, restorePVObj, restorePod)
+		exposer := genericRestoreExposer{kubeClient: client, log: velerotest.NewLogger()}
+		owner := corev1api.ObjectReference{Name: restore.Name, Namespace: restore.Namespace}
+		err := exposer.RebindVolume(t.Context(), owner, GenericRestoreRebindVolumeParam{
+			TargetPVCName: target.Name, TargetNamespace: target.Namespace, OperationTimeout: time.Second,
+		})
+		require.ErrorContains(t, err, `already exists with PV "existing-pv"; expected restored PV "fake-restore-pv"`)
+		for _, action := range client.Actions() {
+			assert.Equal(t, "get", action.GetVerb(), "conflict detection must precede changes to either volume")
+		}
+	})
+
 	tests := []struct {
 		name            string
 		kubeClientObj   []runtime.Object

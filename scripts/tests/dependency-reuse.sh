@@ -19,9 +19,9 @@ if [[ "${MOCK_MODE}" == locked ]]; then
     *"velero-${MOCK_VELERO_TAG}")
       printf '{"Descriptor":{"digest":"sha256:%064d"}}\n' 1
       exit 0 ;;
-    *velero-plugin-for-aws-v1.13.0) query='.runtime.plugins.targets["velero-plugin-for-aws"]' ;;
-    *velero-plugin-for-microsoft-azure-v1.13.0) query='.runtime.plugins.targets["velero-plugin-for-microsoft-azure"]' ;;
-    *velero-plugin-for-gcp-v1.13.0) query='.runtime.plugins.targets["velero-plugin-for-gcp"]' ;;
+    *velero-plugin-for-aws-v1.15.0) query='.runtime.plugins.targets["velero-plugin-for-aws"]' ;;
+    *velero-plugin-for-microsoft-azure-v1.15.0) query='.runtime.plugins.targets["velero-plugin-for-microsoft-azure"]' ;;
+    *velero-plugin-for-gcp-v1.15.0) query='.runtime.plugins.targets["velero-plugin-for-gcp"]' ;;
     *) exit 78 ;;
   esac
   digest="$(jq -er "$query" "$MOCK_LOCK")" || exit 79

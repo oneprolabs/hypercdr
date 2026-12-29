@@ -4,8 +4,8 @@ This repository keeps the Velero source used by HyperCDR.
 
 Current baseline:
 
-- Upstream Velero version: `v1.18.2`
-- Upstream commit: `c253c7fe37d78c9b7e55c68544f7c5b2608712d8`
+- Upstream Velero version: `v1.19.0`
+- Upstream commit: `037f46918b63b9d4141e4051a22380802c2d615a`
 - Deployed runtime image: use the active release manifest; historical fix tags are not the current deployment source.
 - Source directory: `third_party/velero/`
 
@@ -15,32 +15,26 @@ with the upstream Dockerfile workflow. Platform deployment consumes that publish
 bundled CRDs kept in `backend/internal/veleroassets`.
 
 HyperCDR builds use the upstream Dockerfile and are published with an immutable
-`v1.18.2-hcdr.N` tag. Future source extensions are maintained in this
+`v1.19.0-hcdr.N` tag. Future source extensions are maintained in this
 directory and must pass the platform backup and Drill regression suite.
 
 ## Build and publish
 
-Run the build from the Velero source directory. Build metadata, downloaded
-restic source, and other temporary files are kept outside the repository under
-`/tmp/hypercdr-velero-build` by default.
+Run the release build from the repository root. It stages the Velero source and
+pinned Kopia fork outside the repository, applies the maintained build-time
+patches, and builds with the upstream Dockerfile.
 
 ```bash
-cd /data/hypercdr-main/third_party/velero
-./deployments/build-velero-image.sh \
-  --registry REGISTRY/NAMESPACE \
-  --tag v1.18.2-hcdr.N \
-  --version v1.18.2-hcdr.N \
-  --push
+bash scripts/release/build-velero.sh --registry REGISTRY/NAMESPACE --push
 ```
 
-The script verifies the recorded upstream commit, builds with the upstream
-multi-stage Dockerfile, validates all four runtime binaries and the `cnb:cnb`
-runtime user, and only then pushes the image. Use the published digest as the immutable deployment identity; do not assume a rebuild has an identical digest.
+The script verifies the upstream baseline, the three runtime binaries and the
+`cnb:cnb` runtime user before publishing. Use the published digest as the
+deployment identity. The 1.19 release uses AWS, Azure and GCP plugins from the
+v1.15 series.
 
-Velero v1.18 uses Kopia for all new file-system backups and CSI data movement.
-The upstream image still includes Restic 0.15 solely so v1.18 can restore and
-maintain legacy Restic repositories. Restic backup creation is disabled in
-Velero v1.17 and v1.18 and HyperCDR does not configure it as an uploader.
+Velero 1.19 uses Kopia for file-system backups and CSI data movement. Legacy
+Restic restore and maintenance require a compatible 1.18 runtime.
 
 ## v1.18 runtime defaults
 
@@ -76,8 +70,7 @@ Velero v1.17 and v1.18 and HyperCDR does not configure it as an uploader.
 
 Before making a custom image the platform default:
 
-1. Compare its runtime user, architecture, image layout, Velero version, and
-   restic version with the upstream image.
+1. Compare its runtime user, architecture, image layout, Velero version, and binary inventory with the upstream image.
 2. Deploy the same immutable image digest to the Velero deployment and every
    node-agent pod.
 3. Create a new backup through the HyperCDR platform, not by manually creating
@@ -86,3 +79,15 @@ Before making a custom image the platform default:
 5. Verify the Restore and PodVolumeRestore completed, workloads are Ready, PVCs
    are Bound, and application data matches the source data.
 6. Run the platform backend, agent, and frontend build/test suites.
+
+## Rollback validation
+
+Keep the previous Velero image, the matching plugin digests and its CRD bundle
+together. When reverting from Velero 1.19 to 1.18, apply the 1.18 CRDs as part of
+the managed rollback. The 1.19 DataDownload and PodVolumeRestore schemas
+require `spec.restoreType`, which 1.18 does not set. Server and node-agent
+readiness alone does not verify the ability to restore.
+
+Verify a CSI and a file-system recovery point from before the upgrade and
+repeat with recovery points written by the candidate. Confirm application data
+after each Drill.

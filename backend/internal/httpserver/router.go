@@ -223,7 +223,7 @@ const (
 	agentPongWait   = 90 * time.Second
 	agentPingPeriod = 30 * time.Second
 	imageDigestTTL  = 10 * time.Minute
-	veleroCRDsPath  = "/assets/velero/v1.18.2/crds.yaml"
+	veleroCRDsPath  = "/assets/velero/v1.19.0/crds.yaml"
 )
 
 var cleanObjectStoragePrefix = deleteObjectStoragePrefix

@@ -184,9 +184,9 @@ Images:
   $(image_ref "${REGISTRY}" "oadp-catalog" "1.3.10-hcdr.1")
   $(image_ref "${REGISTRY}" "postgres" "16")
   $(image_ref "${REGISTRY}" "velero" "${HCDR_VELERO_IMAGE_TAG}")
-  $(image_ref "${REGISTRY}" "velero-plugin-for-aws" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")
-  $(image_ref "${REGISTRY}" "velero-plugin-for-microsoft-azure" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")
-  $(image_ref "${REGISTRY}" "velero-plugin-for-gcp" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")
+  $(image_ref "${REGISTRY}" "velero-plugin-for-aws" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")
+  $(image_ref "${REGISTRY}" "velero-plugin-for-microsoft-azure" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")
+  $(image_ref "${REGISTRY}" "velero-plugin-for-gcp" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")
 Dry-run complete; no login, build, push, or registration was performed.
 EOF
   exit 0
@@ -230,7 +230,7 @@ if [[ "${PHASE}" == "all" || "${PHASE}" == "dependencies" ]]; then
   timeout "${DEPENDENCY_STEP_TIMEOUT}" "${SCRIPT_DIR}/publish-runtime-images.sh" --registry "${REGISTRY}"
 
   log "Mirroring Velero object-storage plugins"
-  plugin_sync_args=(--registry "${REGISTRY}" --version "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")
+  plugin_sync_args=(--registry "${REGISTRY}" --version "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")
   if [[ -n "${HCDR_VELERO_PLUGIN_SOURCE_REGISTRY:-}" ]]; then
     plugin_sync_args+=(--source-registry "${HCDR_VELERO_PLUGIN_SOURCE_REGISTRY}")
   fi
@@ -267,9 +267,9 @@ release_images=( \
   "$(image_ref "${REGISTRY}" "oadp-comm-agent" "${VERSION}")" \
   "$(image_ref "${REGISTRY}" "postgres" "16")" \
   "$(image_ref "${REGISTRY}" "velero" "${HCDR_VELERO_IMAGE_TAG}")" \
-  "$(image_ref "${REGISTRY}" "velero-plugin-for-aws" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")" \
-  "$(image_ref "${REGISTRY}" "velero-plugin-for-microsoft-azure" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")" \
-  "$(image_ref "${REGISTRY}" "velero-plugin-for-gcp" "${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}")" )
+  "$(image_ref "${REGISTRY}" "velero-plugin-for-aws" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")" \
+  "$(image_ref "${REGISTRY}" "velero-plugin-for-microsoft-azure" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")" \
+  "$(image_ref "${REGISTRY}" "velero-plugin-for-gcp" "${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}")" )
 while IFS= read -r image; do release_images+=("${image}"); done < <(jq -r '.images[].target,.bundle.image,.catalog.image' "${OADP_RESOLVED_LOCK}")
 
 pull_release_image() {
@@ -314,7 +314,7 @@ OADP_BUNDLE_IMAGE="$(jq -er .bundle.image "${OADP_RESOLVED_LOCK}")"
 OADP_CATALOG_IMAGE="$(jq -er .catalog.image "${OADP_RESOLVED_LOCK}")"
 VELERO_VERSION="$(velero_release_version)"
 VELERO_IMAGE="$(image_ref "${REGISTRY}" "velero" "${HCDR_VELERO_IMAGE_TAG}")"
-PLUGIN_VERSION="${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}"
+PLUGIN_VERSION="${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}"
 AWS_PLUGIN_IMAGE="$(image_ref "${REGISTRY}" "velero-plugin-for-aws" "${PLUGIN_VERSION}")"
 AZURE_PLUGIN_IMAGE="$(image_ref "${REGISTRY}" "velero-plugin-for-microsoft-azure" "${PLUGIN_VERSION}")"
 GCP_PLUGIN_IMAGE="$(image_ref "${REGISTRY}" "velero-plugin-for-gcp" "${PLUGIN_VERSION}")"

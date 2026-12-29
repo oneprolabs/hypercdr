@@ -916,6 +916,8 @@ func (r *PodVolumeRestoreReconciler) OnDataPathProgress(ctx context.Context, nam
 			pvr.Status.Progress.BytesDone = progress.BytesDone
 		}
 
+		uploader.SetCacheStats(pvr, progress.CacheStats)
+
 		if progress.Message != "" {
 			if len(pvr.Status.Activities) == 0 || pvr.Status.Activities[len(pvr.Status.Activities)-1] != progress.Message {
 				pvr.Status.Activities = append(pvr.Status.Activities, progress.Message)

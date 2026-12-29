@@ -18,6 +18,7 @@ package csi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
@@ -221,7 +222,7 @@ func (p *pvcBackupItemAction) createVolumeSnapshot(
 	}
 
 	p.log.Debugf("Fetching VolumeSnapshotClass for %s", storageClass.Provisioner)
-	vsClass, err := csi.GetVolumeSnapshotClass(
+	vsClass, err := csi.GetVolumeSnapshotClassWithPVFallback(
 		ctx,
 		storageClass.Provisioner,
 		backup,
@@ -243,6 +244,16 @@ func (p *pvcBackupItemAction) createVolumeSnapshot(
 		vsLabels[k] = v
 	}
 	vsLabels[velerov1api.BackupNameLabel] = label.GetValidName(backup.Name)
+	var snapshotAnnotations map[string]string
+	if backup.Labels["hypercdr.io/managed-by"] == "hypercdr" && backup.Labels["hypercdr.io/task-id"] != "" && backup.UID != "" {
+		vsLabels["hypercdr.io/managed-by"] = "hypercdr"
+		snapshotAnnotations = map[string]string{
+			"hypercdr.io/snapshot-backup-uid":       string(backup.UID),
+			"hypercdr.io/snapshot-task-id":          backup.Labels["hypercdr.io/task-id"],
+			"hypercdr.io/snapshot-backup-name":      backup.Name,
+			"hypercdr.io/snapshot-backup-namespace": backup.Namespace,
+		}
+	}
 
 	// Craft the vs object to be created
 	vs = &snapshotv1api.VolumeSnapshot{
@@ -250,6 +261,7 @@ func (p *pvcBackupItemAction) createVolumeSnapshot(
 			GenerateName: "velero-" + pvc.Name + "-",
 			Namespace:    pvc.Namespace,
 			Labels:       vsLabels,
+			Annotations:  snapshotAnnotations,
 		},
 		Spec: snapshotv1api.VolumeSnapshotSpec{
 			Source: snapshotv1api.VolumeSnapshotSource{
@@ -495,6 +507,11 @@ func (p *pvcBackupItemAction) Progress(
 
 	dataUpload, err := getDataUpload(context.Background(), p.crClient, backup.Namespace, operationID)
 	if err != nil {
+		if apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err) {
+			p.log.WithError(err).Warn("DataUpload observation temporarily unavailable; retrying on next progress check")
+			progress.Description = "Waiting for Kubernetes API to resume DataUpload observation"
+			return progress, nil
+		}
 		p.log.Errorf(
 			"fail to get DataUpload for backup %s/%s by operation ID %s: %s",
 			backup.Namespace, backup.Name, operationID, err.Error(),
@@ -611,6 +628,15 @@ func newDataUpload(
 		},
 	}
 
+	if backup.Labels["hypercdr.io/managed-by"] == "hypercdr" && backup.Labels["hypercdr.io/task-id"] != "" {
+		dataUpload.Labels["hypercdr.io/managed-by"] = "hypercdr"
+		// Older Velero targets read the serialized DataUpload after a
+		// cross-cluster restore or rollback. Both releases accept this alias.
+		if dataMover == datamover.DataMoverTypeVeleroFs {
+			dataUpload.Spec.DataMover = datamover.DataMoverTypeVelero
+		}
+	}
+
 	if vs.Spec.VolumeSnapshotClassName != nil {
 		dataUpload.Spec.CSISnapshot.SnapshotClass = *vs.Spec.VolumeSnapshotClassName
 	}
@@ -642,6 +668,21 @@ func createDataUpload(
 	dataMoverFromVolumePolicy string,
 ) (*velerov2alpha1.DataUpload, error) {
 	dataUpload := newDataUpload(backup, vs, pvc, operationID, vsc, fsType, dataMoverFromVolumePolicy)
+
+	if raw, configured := backup.Annotations["hypercdr.io/snapshot-temporary-storage-v1"]; configured {
+		var mappings map[string]string
+		if err := json.Unmarshal([]byte(raw), &mappings); err != nil {
+			return nil, errors.Wrap(err, "invalid temporary storage mapping")
+		}
+		selected := mappings[dataUpload.Spec.CSISnapshot.StorageClass]
+		if selected == "" {
+			return nil, errors.Errorf("Backup %s has no validated temporary storage mapping for %s", backup.Name, dataUpload.Spec.CSISnapshot.StorageClass)
+		}
+		if dataUpload.Annotations == nil {
+			dataUpload.Annotations = make(map[string]string)
+		}
+		dataUpload.Annotations["hypercdr.io/temporary-storage-class"] = selected
+	}
 
 	err := crClient.Create(ctx, dataUpload)
 	if err != nil {

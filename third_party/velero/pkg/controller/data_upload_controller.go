@@ -78,6 +78,7 @@ type DataUploadReconciler struct {
 	vgdpCounter                    *exposer.VgdpCounter
 	loadAffinity                   []*kube.LoadAffinity
 	backupPVCConfig                map[string]velerotypes.BackupPVC
+	backupPVCConfigMap             string
 	podResources                   corev1api.ResourceRequirements
 	preparingTimeout               time.Duration
 	metrics                        *metrics.ServerMetrics
@@ -211,6 +212,19 @@ func (r *DataUploadReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	} else {
 		r.cancelledDataUpload.Delete(du.Name)
+		if du.DeletionTimestamp.IsZero() && managedCSIUpload(du) && du.Annotations[uploadCleanupStatus] != "completed" {
+			ownerNode := du.Status.Node
+			if ownerNode == "" {
+				ownerNode = du.Status.AcceptedByNode
+			}
+			if ownerNode != "" && ownerNode != r.nodeName {
+				return ctrl.Result{}, nil
+			}
+			if r.dataPathMgr != nil && r.dataPathMgr.GetAsyncBR(du.Name) != nil {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
+			return r.reconcileUploadCleanup(ctx, du, log)
+		}
 
 		// put the finalizer remove action here for all cr will goes to the final status, we could check finalizer and do remove action in final status
 		// instead of intermediate state.
@@ -303,6 +317,25 @@ func (r *DataUploadReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 		return ctrl.Result{}, nil
 	} else if du.Status.Phase == velerov2alpha1api.DataUploadPhaseAccepted {
+		pod := &corev1api.Pod{}
+		if err := r.client.Get(ctx, types.NamespacedName{Namespace: du.Namespace, Name: du.Name}, pod); err == nil {
+			if pod.Spec.NodeName == r.nodeName && pod.Labels[velerov1api.DataUploadLabel] == du.Name && metav1.IsControlledBy(pod, du) {
+				if pod.Status.Phase == corev1api.PodRunning {
+					original := du.DeepCopy()
+					r.prepareDataUpload(du)
+					if err := r.client.Patch(ctx, du, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+						return ctrl.Result{}, err
+					}
+					return ctrl.Result{Requeue: true}, nil
+				}
+				if unrecoverable, reason := kube.IsPodUnrecoverable(pod, log); unrecoverable {
+					r.tryCancelDataUpload(ctx, du, fmt.Sprintf("exposing pod %s/%s is in abnormal status: %s", pod.Namespace, pod.Name, reason))
+					return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+				}
+			}
+		} else if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
 		if peekErr := ep.PeekExposed(ctx, getOwnerObject(du)); peekErr != nil {
 			log.Errorf("Cancel du %s/%s because of expose error %s", du.Namespace, du.Name, peekErr)
 
@@ -318,7 +351,7 @@ func (r *DataUploadReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 		}
 
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	} else if du.Status.Phase == velerov2alpha1api.DataUploadPhasePrepared {
 		log.Infof("Data upload is prepared and should be processed by %s (%s)", du.Status.Node, r.nodeName)
 
@@ -482,6 +515,7 @@ func (r *DataUploadReconciler) startCancelableDataPath(asyncBR datapath.AsyncBR,
 
 func (r *DataUploadReconciler) OnDataUploadCompleted(ctx context.Context, namespace string, duName string, result datapath.Result) {
 	defer r.dataPathMgr.RemoveAsyncBR(duName)
+	r.dataPathMgr.ReleaseAsyncBRSlot(duName)
 
 	log := r.logger.WithField("dataupload", duName)
 
@@ -503,7 +537,9 @@ func (r *DataUploadReconciler) OnDataUploadCompleted(ctx context.Context, namesp
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		ep.CleanUp(ctx, getOwnerObject(&du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(&du) {
+			ep.CleanUp(ctx, getOwnerObject(&du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	}
 
 	// Update status to Completed with path & snapshot ID.
@@ -631,7 +667,9 @@ func (r *DataUploadReconciler) cleanUp(ctx context.Context, du *velerov2alpha1ap
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	}
 }
 
@@ -646,6 +684,8 @@ func (r *DataUploadReconciler) OnDataUploadProgress(ctx context.Context, namespa
 		if progress.BytesDone != -1 {
 			du.Status.Progress.BytesDone = progress.BytesDone
 		}
+
+		uploader.SetCacheStats(du, progress.CacheStats)
 
 		if progress.Message != "" {
 			if len(du.Status.Activities) == 0 || du.Status.Activities[len(du.Status.Activities)-1] != progress.Message {
@@ -718,7 +758,12 @@ func (r *DataUploadReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 func (r *DataUploadReconciler) findDataUploadForPod(ctx context.Context, podObj client.Object) []reconcile.Request {
 	pod := podObj.(*corev1api.Pod)
-	du, err := findDataUploadByPod(r.client, *pod)
+	name := pod.Labels[velerov1api.DataUploadLabel]
+	if name == "" {
+		return nil
+	}
+	du := &velerov2alpha1api.DataUpload{}
+	err := r.client.Get(ctx, types.NamespacedName{Namespace: pod.Namespace, Name: name}, du)
 	log := r.logger.WithFields(logrus.Fields{
 		"Backup pod": pod.Name,
 	})
@@ -738,50 +783,7 @@ func (r *DataUploadReconciler) findDataUploadForPod(ctx context.Context, podObj 
 		return []reconcile.Request{}
 	}
 
-	if pod.Status.Phase == corev1api.PodRunning {
-		log.Info("Preparing dataupload")
-		if err = UpdateDataUploadWithRetry(context.Background(), r.client, types.NamespacedName{Namespace: du.Namespace, Name: du.Name}, log,
-			func(du *velerov2alpha1api.DataUpload) bool {
-				if isDataUploadInFinalState(du) {
-					log.Warnf("dataupload %s is terminated, abort setting it to prepared", du.Name)
-					return false
-				}
-
-				r.prepareDataUpload(du)
-				return true
-			}); err != nil {
-			log.WithError(err).Warn("failed to update dataupload, prepare will halt for this dataupload")
-			return []reconcile.Request{}
-		}
-	} else if unrecoverable, reason := kube.IsPodUnrecoverable(pod, log); unrecoverable { // let the abnormal backup pod failed early
-		err := UpdateDataUploadWithRetry(context.Background(), r.client, types.NamespacedName{Namespace: du.Namespace, Name: du.Name}, r.logger.WithField("dataupload", du.Name),
-			func(dataUpload *velerov2alpha1api.DataUpload) bool {
-				if dataUpload.Spec.Cancel {
-					return false
-				}
-
-				dataUpload.Spec.Cancel = true
-				dataUpload.Status.Message = fmt.Sprintf("Cancel dataupload because the exposing pod %s/%s is in abnormal status for reason %s", pod.Namespace, pod.Name, reason)
-
-				return true
-			})
-
-		if err != nil {
-			log.WithError(err).Warn("failed to cancel dataupload, and it will wait for prepare timeout")
-			return []reconcile.Request{}
-		}
-		log.Infof("Exposed pod is in abnormal status(reason %s) and dataupload is marked as cancel", reason)
-	} else {
-		return []reconcile.Request{}
-	}
-
-	request := reconcile.Request{
-		NamespacedName: types.NamespacedName{
-			Namespace: du.Namespace,
-			Name:      du.Name,
-		},
-	}
-	return []reconcile.Request{request}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: du.Namespace, Name: du.Name}}}
 }
 
 func (r *DataUploadReconciler) prepareDataUpload(du *velerov2alpha1api.DataUpload) {
@@ -795,7 +797,9 @@ func (r *DataUploadReconciler) errorOut(ctx context.Context, du *velerov2alpha1a
 		if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI { // Other exposer should have another condition
 			volumeSnapshotName = du.Spec.CSISnapshot.VolumeSnapshot
 		}
-		se.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			se.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 	} else {
 		log.Errorf("failed to clean up exposed snapshot could not find %s snapshot exposer", du.Spec.SnapshotType)
 	}
@@ -905,7 +909,9 @@ func (r *DataUploadReconciler) onPrepareTimeout(ctx context.Context, du *velerov
 			log.Warnf("[Diagnose DU expose]%s", diag)
 		}
 
-		ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		if !managedCSIUpload(du) {
+			ep.CleanUp(ctx, getOwnerObject(du), volumeSnapshotName, du.Spec.SourceNamespace)
+		}
 
 		log.Info("Dataupload has been cleaned up")
 	}
@@ -945,6 +951,16 @@ func (r *DataUploadReconciler) setupExposeParam(du *velerov2alpha1api.DataUpload
 	log := r.logger.WithField("dataupload", du.Name)
 
 	if du.Spec.SnapshotType == velerov2alpha1api.SnapshotTypeCSI {
+		var backupPVCConfig map[string]velerotypes.BackupPVC
+		if selected := du.Annotations["hypercdr.io/temporary-storage-class"]; selected != "" {
+			backupPVCConfig = map[string]velerotypes.BackupPVC{du.Spec.CSISnapshot.StorageClass: {StorageClass: selected}}
+		} else {
+			var err error
+			backupPVCConfig, err = r.currentBackupPVCConfig(du.Namespace)
+			if err != nil {
+				return nil, err
+			}
+		}
 		pvc := &corev1api.PersistentVolumeClaim{}
 		err := r.client.Get(context.Background(), types.NamespacedName{
 			Namespace: du.Spec.SourceNamespace,
@@ -1031,7 +1047,7 @@ func (r *DataUploadReconciler) setupExposeParam(du *velerov2alpha1api.DataUpload
 			ExposeTimeout:                  r.preparingTimeout,
 			VolumeSize:                     pvc.Spec.Resources.Requests[corev1api.ResourceStorage],
 			Affinity:                       r.loadAffinity,
-			BackupPVCConfig:                r.backupPVCConfig,
+			BackupPVCConfig:                backupPVCConfig,
 			Resources:                      r.podResources,
 			NodeOS:                         nodeOS,
 			PriorityClassName:              r.dataMovePriorityClass,

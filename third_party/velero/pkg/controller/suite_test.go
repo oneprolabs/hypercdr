@@ -103,7 +103,11 @@ func newTestEnvironment() *testEnvironment {
 	Expect(err).NotTo(HaveOccurred())
 
 	env = &envtest.Environment{
-		CRDDirectoryPaths: []string{filepath.Join("..", "config", "crd", "bases")},
+		CRDDirectoryPaths: []string{
+			filepath.Join("..", "..", "config", "crd", "v1", "bases"),
+			filepath.Join("..", "..", "config", "crd", "v2alpha1", "bases"),
+		},
+		ErrorIfCRDPathMissing: true,
 	}
 
 	if _, err := env.Start(); err != nil {

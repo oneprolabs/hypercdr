@@ -8,7 +8,7 @@ velero_source_fingerprint() {
       | sort -zu | while IFS= read -r -d '' input; do
           [[ ! -f "$input" ]] || sha256sum "$input"
         done || return 1
-    printf '%s\n' "platform=${HCDR_BUILD_PLATFORM:-linux/amd64}" "restic=${HCDR_RESTIC_VERSION:-0.15.0}"
+    printf '%s\n' "platform=${HCDR_BUILD_PLATFORM:-linux/amd64}"
   ) | sha256sum | cut -d' ' -f1
 }
 
@@ -33,7 +33,7 @@ velero_input_fingerprint() {
     cd "$ROOT_DIR"
     { git ls-files -z third_party/velero scripts/release/build-velero.sh scripts/lib/registry-config.sh; printf '%s\0' scripts/release/dependency-fingerprint.sh; } \
       | sort -zu | xargs -0 sha256sum
-    printf '%s\n' "tag=$VELERO_TAG" "registry=$REGISTRY" "platform=${HCDR_BUILD_PLATFORM:-linux/amd64}" "restic=${HCDR_RESTIC_VERSION:-0.15.0}"
+    printf '%s\n' "tag=$VELERO_TAG" "registry=$REGISTRY" "platform=${HCDR_BUILD_PLATFORM:-linux/amd64}"
   )" || return 1
   while read -r base; do
     digest="$(docker_manifest_digest "$base")" || return 1

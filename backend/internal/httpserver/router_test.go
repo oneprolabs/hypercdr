@@ -945,7 +945,7 @@ func TestInstallScriptIncludesVeleroInstaller(t *testing.T) {
 		`automountServiceAccountToken: false`,
 		`rollout status "${workload_kind}/${workload_name}" --timeout=2s`,
 		`[[ -n "$pending_pvcs" ]]`,
-		"/assets/velero/v1.18.2/crds.yaml",
+		"/assets/velero/v1.19.0/crds.yaml",
 		"--concurrent-backups=${INSTALL_CONCURRENT_BACKUPS}",
 		"--node-agent-configmap=node-agent-config",
 		"--backup-repository-configmap=backup-repository-config",

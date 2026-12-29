@@ -188,6 +188,7 @@ func (r *BackupMicroService) RunCancelableDataPath(ctx context.Context) (string,
 
 	if err := dp.Init(ctx, &datapath.InitParam{
 		BSLName:           du.Spec.BackupStorageLocation,
+		CacheIdentity:     "csi/" + du.Spec.SourceNamespace + "/" + du.Spec.SourcePVC,
 		SourceNamespace:   du.Spec.SourceNamespace,
 		UploaderType:      GetUploaderType(du.Spec.DataMover),
 		RepositoryType:    velerov1api.BackupRepositoryTypeKopia,

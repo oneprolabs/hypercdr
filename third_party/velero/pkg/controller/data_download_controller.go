@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -263,9 +264,11 @@ func (r *DataDownloadReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 		}
 
-		if _, err := r.getTargetPVC(ctx, dd); err != nil {
-			log.WithField("error", err).Debugf("Cannot find target PVC for DataDownload yet. Retry later.")
-			return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+		if dd.Annotations[velerov1api.RestoreTargetClaimAnnotation] == "" {
+			if _, err := r.getTargetPVC(ctx, dd); err != nil {
+				log.WithField("error", err).Debugf("Cannot find target PVC for DataDownload yet. Retry later.")
+				return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+			}
 		}
 
 		log.Info("Data download starting")
@@ -298,6 +301,12 @@ func (r *DataDownloadReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 		return ctrl.Result{}, nil
 	} else if dd.Status.Phase == velerov2alpha1api.DataDownloadPhaseAccepted {
+		if dd.Spec.Cancel {
+			if !r.tryCancelDataDownload(ctx, dd, "Canceled before volume data restoration started") {
+				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
+			return ctrl.Result{}, nil
+		}
 		if peekErr := r.restoreExposer.PeekExposed(ctx, getDataDownloadOwnerObject(dd)); peekErr != nil {
 			log.Errorf("Cancel dd %s/%s because of expose error %s", dd.Namespace, dd.Name, peekErr)
 
@@ -482,14 +491,18 @@ func (r *DataDownloadReconciler) OnDataDownloadCompleted(ctx context.Context, na
 	}
 
 	objRef := getDataDownloadOwnerObject(&dd)
-	err := r.restoreExposer.RebindVolume(ctx, objRef, exposer.GenericRestoreRebindVolumeParam{
-		TargetPVCName:    dd.Spec.TargetVolume.PVC,
-		TargetNamespace:  dd.Spec.TargetVolume.Namespace,
-		OperationTimeout: dd.Spec.OperationTimeout.Duration,
-		TargetFSType:     dd.Spec.TargetVolume.FSType,
-	})
+	template, err := restoreTargetClaimTemplate(&dd)
+	if err == nil {
+		err = r.restoreExposer.RebindVolume(ctx, objRef, exposer.GenericRestoreRebindVolumeParam{
+			TargetClaimTemplate: template,
+			TargetPVCName:       dd.Spec.TargetVolume.PVC,
+			TargetNamespace:     dd.Spec.TargetVolume.Namespace,
+			OperationTimeout:    dd.Spec.OperationTimeout.Duration,
+			TargetFSType:        dd.Spec.TargetVolume.FSType,
+		})
+	}
 	if err != nil {
-		log.WithError(err).Error("Failed to rebind PV to target PVC on completion")
+		_, _ = r.errorOut(ctx, &dd, err, "restored volume could not be bound to the target PVC", log)
 		return
 	}
 
@@ -619,6 +632,8 @@ func (r *DataDownloadReconciler) OnDataDownloadProgress(ctx context.Context, nam
 		if progress.BytesDone != -1 {
 			dd.Status.Progress.BytesDone = progress.BytesDone
 		}
+
+		uploader.SetCacheStats(dd, progress.CacheStats)
 
 		if progress.Message != "" {
 			if len(dd.Status.Activities) == 0 || dd.Status.Activities[len(dd.Status.Activities)-1] != progress.Message {
@@ -895,6 +910,21 @@ func (r *DataDownloadReconciler) closeDataPath(ctx context.Context, ddName strin
 	r.dataPathMgr.RemoveAsyncBR(ddName)
 }
 
+func restoreTargetClaimTemplate(dd *velerov2alpha1api.DataDownload) (*corev1api.PersistentVolumeClaim, error) {
+	raw := dd.Annotations[velerov1api.RestoreTargetClaimAnnotation]
+	if raw == "" {
+		return nil, nil
+	}
+	var claim corev1api.PersistentVolumeClaim
+	if err := json.Unmarshal([]byte(raw), &claim); err != nil {
+		return nil, errors.Wrap(err, "decode deferred target claim")
+	}
+	if claim.Name != dd.Spec.TargetVolume.PVC || claim.Namespace != dd.Spec.TargetVolume.Namespace {
+		return nil, errors.New("deferred claim template does not match the DataDownload target")
+	}
+	return &claim, nil
+}
+
 func (r *DataDownloadReconciler) setupExposeParam(dd *velerov2alpha1api.DataDownload) (exposer.GenericRestoreExposeParam, error) {
 	log := r.logger.WithField("datadownload", dd.Name)
 
@@ -960,7 +990,12 @@ func (r *DataDownloadReconciler) setupExposeParam(dd *velerov2alpha1api.DataDown
 		}
 	}
 
+	template, err := restoreTargetClaimTemplate(dd)
+	if err != nil {
+		return exposer.GenericRestoreExposeParam{}, err
+	}
 	return exposer.GenericRestoreExposeParam{
+		TargetClaimTemplate:   template,
 		TargetPVCName:         dd.Spec.TargetVolume.PVC,
 		TargetPVName:          dd.Spec.TargetVolume.PV,
 		TargetNamespace:       dd.Spec.TargetVolume.Namespace,

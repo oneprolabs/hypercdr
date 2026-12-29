@@ -18,6 +18,10 @@ package backend
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
@@ -27,6 +31,7 @@ import (
 	"github.com/kopia/kopia/repo/format"
 	"github.com/kopia/kopia/repo/splitter"
 
+	"github.com/velero-io/velero/internal/persistentcache"
 	"github.com/velero-io/velero/pkg/repository/udmrepo"
 )
 
@@ -68,18 +73,34 @@ func SetupConnectOptions(ctx context.Context, repoOptions udmrepo.RepoOptions) r
 	cacheLimit := optionalHaveIntWithDefault(ctx, udmrepo.StoreOptionCacheLimit, repoOptions.StorageOptions, DefaultCacheLimitMB) << 20
 	cacheDir := optionalHaveString(udmrepo.StoreOptionCacheDir, repoOptions.StorageOptions)
 
+	cachePath := filepath.Clean(cacheDir)
+	drillRoot := os.Getenv("HCDR_DRILL_DATA_CACHE_PATH")
+	drillCache := os.Getenv("HCDR_DRILL_DATA_CACHE") == "true" && drillRoot != "" &&
+		strings.HasPrefix(cachePath, filepath.Clean(drillRoot)+string(os.PathSeparator))
+	if drillCache {
+		if budget, err := strconv.ParseInt(os.Getenv("HCDR_DRILL_DATA_CACHE_BUDGET_BYTES"), 10, 64); err == nil && budget > 0 {
+			cacheLimit = budget
+		}
+	}
+
 	// 80% for data cache and 20% for metadata cache and align to KB
 	dataCacheLimit := (cacheLimit / 5 * 4) >> 10
 	metadataCacheLimit := (cacheLimit / 5) >> 10
+	contentCacheSize := (dataCacheLimit / 5 * 4) << 10
+	contentCacheLimit := dataCacheLimit << 10
+	if strings.HasPrefix(cachePath, persistentcache.Root+string(os.PathSeparator)) && !drillCache {
+		contentCacheSize = -1
+		contentCacheLimit = -1
+	}
 
 	return repo.ConnectOptions{
 		CachingOptions: content.CachingOptions{
 			CacheDirectory: cacheDir,
 			// softLimit 80%
-			ContentCacheSizeBytes:  (dataCacheLimit / 5 * 4) << 10,
+			ContentCacheSizeBytes:  contentCacheSize,
 			MetadataCacheSizeBytes: (metadataCacheLimit / 5 * 4) << 10,
 			// hardLimit 100%
-			ContentCacheSizeLimitBytes:  dataCacheLimit << 10,
+			ContentCacheSizeLimitBytes:  contentCacheLimit,
 			MetadataCacheSizeLimitBytes: metadataCacheLimit << 10,
 			MaxListCacheDuration:        content.DurationSeconds(maxCacheDurationSecond),
 		},

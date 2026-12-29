@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 REGISTRY="${HCDR_IMAGE_REGISTRY:-}"
-PLUGIN_VERSION="${HCDR_VELERO_PLUGIN_VERSION:-v1.13.0}"
+PLUGIN_VERSION="${HCDR_VELERO_PLUGIN_VERSION:-v1.15.0}"
 SOURCE_REGISTRY="${HCDR_VELERO_PLUGIN_SOURCE_REGISTRY:-docker.io/velero}"
 
 while [[ $# -gt 0 ]]; do
@@ -15,7 +15,7 @@ while [[ $# -gt 0 ]]; do
     --version) PLUGIN_VERSION="${2:?missing value for --version}"; shift 2 ;;
     --source-registry) SOURCE_REGISTRY="${2:?missing value for --source-registry}"; shift 2 ;;
     -h|--help)
-      echo "Usage: sync-velero-plugins.sh --registry HOST:PORT/PROJECT [--version v1.13.0] [--source-registry REGISTRY/PROJECT]"
+      echo "Usage: sync-velero-plugins.sh --registry HOST:PORT/PROJECT [--version v1.15.0] [--source-registry REGISTRY/PROJECT]"
       exit 0
       ;;
     *) die "unknown argument: $1" ;;

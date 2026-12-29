@@ -122,7 +122,8 @@ func (r *Router) routes() {
 	r.handleRoute("GET /disaster-handover.sh", r.disasterHandoverScript)
 	r.handleRoute("POST /api/v1/disaster-handovers/validate", r.validateDisasterHandoverToken)
 	r.handleRoute("GET "+veleroCRDsPath, r.veleroCRDs)
-	// Keep the previous asset URL available while installed agents roll forward.
+	// Keep previous asset URLs available while installed agents roll forward.
+	r.handleRoute("GET /assets/velero/v1.18.2/crds.yaml", r.veleroCRDs)
 	r.handleRoute("GET /assets/velero/v1.17.1/crds.yaml", r.veleroCRDs)
 	r.handleRoute("GET /assets/registry/ca.crt", r.registryCA)
 	r.handleRoute("GET /assets/platform/ca.crt", r.platformCA)

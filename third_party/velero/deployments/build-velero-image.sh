@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+REGISTRY="${HCDR_IMAGE_REGISTRY:-}"
+VELERO_VERSION="$(cat "${ROOT_DIR}/HYPERCDR_VERSION")"
+IMAGE_TAG="${HCDR_VELERO_IMAGE_TAG:-${VELERO_VERSION}}"
+UPSTREAM_COMMIT="${HCDR_VELERO_UPSTREAM_COMMIT:-037f46918b63b9d4141e4051a22380802c2d615a}"
+GOPROXY="${HCDR_BUILD_GOPROXY:-https://goproxy.cn,direct}"
+PLATFORM="${HCDR_BUILD_PLATFORM:-linux/amd64}"
+BUILD_DIR="${HCDR_VELERO_BUILD_DIR:-/tmp/hypercdr-velero-build/${IMAGE_TAG}}"
+PUSH="false"
+
+usage() {
+  cat <<'USAGE'
+Build the HyperCDR Velero image with the upstream Velero Dockerfile.
+
+Usage:
+  build-velero-image.sh [options]
+
+Options:
+  --registry REGISTRY       Target registry prefix.
+  --tag TAG                 Immutable image tag.
+  --version VERSION         Version embedded in the Velero binaries.
+  --platform PLATFORM       Target platform, default linux/amd64.
+  --build-dir PATH          External metadata/temp directory.
+  --push                    Push after the local image passes validation.
+  -h, --help                Show help.
+USAGE
+}
+
+die() { echo "error: $*" >&2; exit 1; }
+log() { echo "==> $*"; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --registry) REGISTRY="${2:?missing value for --registry}"; shift 2 ;;
+    --tag) IMAGE_TAG="${2:?missing value for --tag}"; shift 2 ;;
+    --version) VELERO_VERSION="${2:?missing value for --version}"; shift 2 ;;
+    --platform) PLATFORM="${2:?missing value for --platform}"; shift 2 ;;
+    --build-dir) BUILD_DIR="${2:?missing value for --build-dir}"; shift 2 ;;
+    --push) PUSH="true"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+command -v docker >/dev/null 2>&1 || die "docker is required"
+[[ -n "${REGISTRY}" ]] || die "--registry is required"
+docker buildx version >/dev/null 2>&1 || die "docker buildx is required"
+[[ -f "${ROOT_DIR}/Dockerfile" ]] || die "upstream Dockerfile not found"
+[[ -f "${ROOT_DIR}/UPSTREAM_BASELINE" ]] || die "UPSTREAM_BASELINE not found"
+grep -qx "${UPSTREAM_COMMIT}" "${ROOT_DIR}/UPSTREAM_BASELINE" || die "unexpected upstream baseline"
+[[ "${IMAGE_TAG}" != *official* ]] || die "custom builds must not use an official tag"
+
+REGISTRY="${REGISTRY%/}"
+IMAGE="${HCDR_VELERO_TARGET_IMAGE:-${REGISTRY}/velero:${IMAGE_TAG}}"
+MONOREPO_COMMIT="${HCDR_VELERO_SOURCE_COMMIT:-$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || true)}"
+[[ -n "${MONOREPO_COMMIT}" ]] || die "unable to determine source commit"
+mkdir -p "${BUILD_DIR}"
+log "Building ${IMAGE} from upstream baseline ${UPSTREAM_COMMIT}"
+log "Build metadata and temporary exports: ${BUILD_DIR}"
+cache_args=()
+if [[ "${HCDR_VELERO_CACHE_REGISTRY:-false}" == true ]]; then
+  cache_args+=(--cache-from "type=registry,ref=${IMAGE}-buildcache" --cache-to "type=registry,ref=${IMAGE}-buildcache,mode=max")
+fi
+docker buildx build --pull --load \
+  "${cache_args[@]}" \
+  --platform "${PLATFORM}" \
+  --provenance=false --sbom=false \
+  --build-arg "GOPROXY=${GOPROXY}" \
+  --build-arg "PKG=github.com/velero-io/velero" \
+  --build-arg "BIN=velero" \
+  --build-arg "VERSION=${VELERO_VERSION}" \
+  --build-arg "GIT_SHA=${MONOREPO_COMMIT}" \
+  --build-arg "GIT_TREE_STATE=clean" \
+  --build-arg "REGISTRY=${REGISTRY}" \
+  --metadata-file "${BUILD_DIR}/build-metadata.json" \
+  -t "${IMAGE}" -f "${ROOT_DIR}/Dockerfile" "${ROOT_DIR}"
+
+log "Validating image contents"
+VALIDATION_CONTAINER="$(docker create "${IMAGE}" /velero version --client-only)"
+trap 'docker rm -f "${VALIDATION_CONTAINER}" >/dev/null 2>&1 || true' EXIT
+IMAGE_FILES="$(docker export "${VALIDATION_CONTAINER}" | tar -tf -)"
+for binary in velero velero-helper velero-restore-helper; do
+  grep -qx "${binary}" <<<"${IMAGE_FILES}" || die "missing executable /${binary}"
+done
+docker run --rm --entrypoint /velero "${IMAGE}" version --client-only
+[[ "$(docker image inspect "${IMAGE}" --format '{{.Config.User}}')" == "cnb:cnb" ]] \
+  || die "unexpected runtime user"
+
+if [[ "${PUSH}" == "true" ]]; then
+  log "Pushing ${IMAGE}"
+  docker push "${IMAGE}"
+fi
+
+docker image inspect "${IMAGE}" --format 'image={{index .RepoTags 0}} id={{.Id}} user={{.Config.User}}'

@@ -51,6 +51,8 @@ type GenericRestoreExposeCSI struct {
 
 // GenericRestoreExposeParam define the input param for Generic Restore Expose
 type GenericRestoreExposeParam struct {
+	TargetClaimTemplate *corev1api.PersistentVolumeClaim
+
 	// TargetPVCName is the target volume name to be restored
 	TargetPVCName string
 
@@ -105,6 +107,7 @@ type GenericRestoreExposeParam struct {
 
 // GenericRestoreRebindVolumeParam define the input param for Generic Restore Rebind Volume
 type GenericRestoreRebindVolumeParam struct {
+	TargetClaimTemplate *corev1api.PersistentVolumeClaim
 	// TargetPVCName is the target volume name to be restored
 	TargetPVCName string
 
@@ -172,24 +175,29 @@ func (e *genericRestoreExposer) Expose(ctx context.Context, ownerObject corev1ap
 		"target namespace": param.TargetNamespace,
 	})
 
-	curLog.Info("Waiting for target PVC to be consumed")
-	selectedNode, targetPVC, err := kube.WaitPVCConsumed(
-		ctx,
-		e.kubeClient.CoreV1(),
-		param.TargetPVCName,
-		param.TargetNamespace,
-		e.kubeClient.StorageV1(),
-		param.ExposeTimeout,
-		param.RestorePVCConfig.IgnoreDelayBinding,
-	)
-	if err != nil {
-		return errors.Wrapf(err, "error to wait target PVC consumed, %s/%s", param.TargetNamespace, param.TargetPVCName)
-	}
+	targetPVC := param.TargetClaimTemplate
+	var selectedNode string
+	var err error
+	if targetPVC == nil {
+		curLog.Info("Waiting for target PVC to be consumed")
+		selectedNode, targetPVC, err = kube.WaitPVCConsumed(
+			ctx,
+			e.kubeClient.CoreV1(),
+			param.TargetPVCName,
+			param.TargetNamespace,
+			e.kubeClient.StorageV1(),
+			param.ExposeTimeout,
+			param.RestorePVCConfig.IgnoreDelayBinding,
+		)
+		if err != nil {
+			return errors.Wrapf(err, "error to wait target PVC consumed, %s/%s", param.TargetNamespace, param.TargetPVCName)
+		}
 
-	curLog.WithField("target PVC", param.TargetPVCName).WithField("selected node", selectedNode).Info("Target PVC is consumed")
+		curLog.WithField("target PVC", param.TargetPVCName).WithField("selected node", selectedNode).Info("Target PVC is consumed")
 
-	if kube.IsPVCBound(targetPVC) {
-		return errors.Errorf("Target PVC %s/%s has already been bound, abort", param.TargetNamespace, param.TargetPVCName)
+		if kube.IsPVCBound(targetPVC) {
+			return errors.Errorf("Target PVC %s/%s has already been bound, abort", param.TargetNamespace, param.TargetPVCName)
+		}
 	}
 
 	// Data mover allows the StorageClass name not set for PVC.
@@ -527,14 +535,29 @@ func (e *genericRestoreExposer) RebindVolume(ctx context.Context, ownerObject co
 		"target namespace": param.TargetNamespace,
 	})
 
+	template := param.TargetClaimTemplate
 	targetPVC, err := e.kubeClient.CoreV1().PersistentVolumeClaims(param.TargetNamespace).Get(ctx, param.TargetPVCName, metav1.GetOptions{})
 	if err != nil {
-		return errors.Wrapf(err, "error to get target PVC %s/%s", param.TargetNamespace, param.TargetPVCName)
+		if template == nil || !apierrors.IsNotFound(err) {
+			return errors.Wrapf(err, "error to get target PVC %s/%s", param.TargetNamespace, param.TargetPVCName)
+		}
+		targetPVC = nil
 	}
 
 	restorePV, err := kube.WaitPVCBound(ctx, e.kubeClient.CoreV1(), e.kubeClient.CoreV1(), restorePVCName, ownerObject.Namespace, param.OperationTimeout)
 	if err != nil {
 		return errors.Wrapf(err, "error to get PV from restore PVC %s", restorePVCName)
+	}
+
+	if targetPVC != nil && (template != nil || (targetPVC.Spec.VolumeName != "" && targetPVC.Spec.VolumeName != restorePV.Name)) {
+		return errors.Errorf("target PVC %s/%s already exists with PV %q; expected restored PV %q",
+			param.TargetNamespace, param.TargetPVCName, targetPVC.Spec.VolumeName, restorePV.Name)
+	}
+	if template != nil {
+		if kube.GetVolumeModeByPVC(template) != kube.GetVolumeModeByPV(restorePV) {
+			return errors.Errorf("restored PV %s has a different volume mode from deferred PVC %s/%s", restorePV.Name, template.Namespace, template.Name)
+		}
+		return e.rebindVolumeSameMode(ctx, ownerObject, param, nil, restorePV, curLog)
 	}
 
 	if kube.GetVolumeModeByPVC(targetPVC) != kube.GetVolumeModeByPV(restorePV) {
@@ -676,6 +699,44 @@ func (e *genericRestoreExposer) rebindVolumeSameMode(ctx context.Context, ownerO
 
 	curLog.WithField("restore PVC", restorePVCName).Info("Restore PVC is deleted")
 
+	if template := param.TargetClaimTemplate; template != nil {
+		targetNamespace, targetPVCName := param.TargetNamespace, param.TargetPVCName
+		// Once the temporary claim is gone the PV must survive a failed
+		// handoff, including a lost response to target PVC creation.
+		retained = nil
+		released, err := e.kubeClient.CoreV1().PersistentVolumes().Get(ctx, restorePV.Name, metav1.GetOptions{})
+		if err != nil {
+			return errors.Wrapf(err, "refresh retained restore PV %s", restorePV.Name)
+		}
+		ref := released.Spec.ClaimRef
+		if released.UID != restorePV.UID || (ref != nil && (ref.Namespace != ownerObject.Namespace || ref.Name != restorePVCName)) {
+			return errors.Errorf("restore PV %s changed ownership before handoff to %s/%s", restorePV.Name, targetNamespace, targetPVCName)
+		}
+		claim, err := kube.CreatePreboundRestorePVC(ctx, e.kubeClient.CoreV1(), released, template)
+		if err != nil {
+			if apierrors.IsAlreadyExists(err) {
+				actual, getErr := e.kubeClient.CoreV1().PersistentVolumeClaims(targetNamespace).Get(ctx, targetPVCName, metav1.GetOptions{})
+				// The target claim won the race. Remove the reservation made on
+				// the restored PV so the existing claim remains untouched.
+				if clearErr := clearRestorePVReservation(ctx, e.kubeClient, released.Name, targetNamespace, targetPVCName); clearErr != nil {
+					return errors.Wrapf(clearErr, "target PVC %s/%s already exists with expected PV %q; failed to clear restore PV reservation", targetNamespace, targetPVCName, released.Name)
+				}
+				if getErr == nil {
+					return errors.Errorf("target PVC %s/%s already exists with PV %q; expected restored PV %q", targetNamespace, targetPVCName, actual.Spec.VolumeName, released.Name)
+				}
+				return errors.Wrapf(getErr, "target PVC %s/%s already exists; expected restored PV %q", targetNamespace, targetPVCName, released.Name)
+			}
+			return err
+		}
+		if err := kube.WaitPreboundRestorePVC(ctx, e.kubeClient.CoreV1(), claim, param.OperationTimeout); err != nil {
+			return errors.Wrapf(err, "confirm restored PV %s bound to %s/%s", released.Name, claim.Namespace, claim.Name)
+		}
+		if _, err := kube.SetPVReclaimPolicy(ctx, e.kubeClient.CoreV1(), released, orgReclaim); err != nil {
+			curLog.WithError(err).Warn("Restore PV's reclaim policy is not restored")
+		}
+		return nil
+	}
+
 	_, err = kube.RebindPVC(ctx, e.kubeClient.CoreV1(), targetPVC, restorePV.Name)
 	if err != nil {
 		return errors.Wrapf(err, "error to rebind target PVC %s/%s to %s", targetPVC.Namespace, targetPVC.Name, restorePV.Name)
@@ -713,6 +774,20 @@ func (e *genericRestoreExposer) rebindVolumeSameMode(ctx context.Context, ownerO
 	}
 
 	return nil
+}
+
+func clearRestorePVReservation(ctx context.Context, client kubernetes.Interface, pvName, namespace, claimName string) error {
+	pv, err := client.CoreV1().PersistentVolumes().Get(ctx, pvName, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if pv.Spec.ClaimRef == nil || pv.Spec.ClaimRef.Namespace != namespace || pv.Spec.ClaimRef.Name != claimName {
+		return nil
+	}
+	updated := pv.DeepCopy()
+	updated.Spec.ClaimRef = nil
+	_, err = client.CoreV1().PersistentVolumes().Update(ctx, updated, metav1.UpdateOptions{})
+	return err
 }
 
 func (e *genericRestoreExposer) createRestorePod(

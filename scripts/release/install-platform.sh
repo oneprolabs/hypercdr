@@ -378,7 +378,7 @@ run_k8s() {
     velero_image="$(image_ref "${registry}" "velero" "v1.18.2-hcdr.7")"
   fi
   if [[ -z "${velero_aws_plugin_image}" ]]; then
-    velero_aws_plugin_image="$(image_ref "${registry}" "velero-plugin-for-aws" "v1.13.0")"
+    velero_aws_plugin_image="$(image_ref "${registry}" "velero-plugin-for-aws" "v1.15.0")"
   fi
   if [[ "${secret_key}" == "dev-secret-change-me" ]] && command -v openssl >/dev/null 2>&1; then
     secret_key="$(openssl rand -hex 32)"
@@ -580,7 +580,7 @@ run_docker() {
     velero_image="$(image_ref "${registry}" "velero" "v1.18.2-hcdr.7")"
   fi
   if [[ -z "${velero_aws_plugin_image}" ]]; then
-    velero_aws_plugin_image="$(image_ref "${registry}" "velero-plugin-for-aws" "v1.13.0")"
+    velero_aws_plugin_image="$(image_ref "${registry}" "velero-plugin-for-aws" "v1.15.0")"
   fi
   if [[ "${secret_key}" == "dev-secret-change-me" ]] && command -v openssl >/dev/null 2>&1; then
     secret_key="$(openssl rand -hex 32)"

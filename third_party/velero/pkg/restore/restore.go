@@ -295,7 +295,7 @@ func (kr *kubernetesRestorer) RestoreWithResolvers(
 	}
 
 	var podVolumeCancelFunc go_context.CancelFunc
-	kr.podVolumeContext, podVolumeCancelFunc = go_context.WithTimeout(go_context.Background(), podVolumeTimeout)
+	kr.podVolumeContext, podVolumeCancelFunc = podvolume.WithInactivityTimeout(go_context.Background(), podVolumeTimeout)
 	defer podVolumeCancelFunc()
 
 	var podVolumeRestorer podvolume.Restorer
@@ -418,6 +418,7 @@ type restoreContext struct {
 	resourcePriorities             types.Priorities
 	kbClient                       crclient.Client
 	itemOperationsList             *[]*itemoperation.RestoreOperation
+	deferredVolumeFailed           bool
 	resourceModifiers              *resourcemodifiers.ResourceModifiers
 	disableInformerCache           bool
 	multiHookTracker               *hook.MultiHookTracker
@@ -924,6 +925,9 @@ func (ctx *restoreContext) execute() (results.Result, results.Result) {
 		)
 		warnings.Merge(&w)
 		errs.Merge(&e)
+		if ctx.deferredVolumeFailed {
+			break
+		}
 	}
 
 	// Close the progress update channel.
@@ -1070,6 +1074,9 @@ func (ctx *restoreContext) processSelectedResource(
 			w, e, _ := ctx.restoreItem(obj, groupResource, targetNS, false)
 			warnings.Merge(&w)
 			errs.Merge(&e)
+			if ctx.deferredVolumeFailed {
+				return processedItems, warnings, errs
+			}
 			processedItems++
 
 			// totalItems keeps the count of items previously known. There
@@ -1677,6 +1684,9 @@ func (ctx *restoreContext) restoreItem(obj *unstructured.Unstructured, groupReso
 			Restore:        ctx.restore,
 		})
 		if err != nil {
+			if groupResource == kuberesource.PersistentVolumeClaims && ctx.restore.Annotations[velerov1api.DeferredRestoreClaimsAnnotation] == "true" {
+				ctx.deferredVolumeFailed = true
+			}
 			errs.Add(namespace, fmt.Errorf("error preparing %s: %v", resourceID, err))
 			return warnings, errs, itemExists
 		}
@@ -1706,6 +1716,28 @@ func (ctx *restoreContext) restoreItem(obj *unstructured.Unstructured, groupReso
 			*itemOperList = append(*itemOperList, &newOperation)
 		}
 		if executeOutput.SkipRestore {
+			if groupResource == kuberesource.PersistentVolumeClaims && executeOutput.OperationID != "" &&
+				ctx.restore.Annotations[velerov1api.DeferredRestoreClaimsAnnotation] == "true" {
+				err := wait.PollUntilContextTimeout(go_context.Background(), time.Second, ctx.restore.Spec.ItemOperationTimeout.Duration, true, func(pollCtx go_context.Context) (bool, error) {
+					current := &velerov1api.Restore{}
+					if err := ctx.kbClient.Get(pollCtx, crclient.ObjectKeyFromObject(ctx.restore), current); err != nil {
+						return false, err
+					}
+					if current.UID != ctx.restore.UID || !current.DeletionTimestamp.IsZero() {
+						return false, errors.New("restore was deleted during volume handoff")
+					}
+					progress, err := action.RestoreItemAction.Progress(executeOutput.OperationID, ctx.restore)
+					if err == nil && progress.Err != "" {
+						err = errors.New(progress.Err)
+					}
+					return progress.Completed, err
+				})
+				if err != nil {
+					ctx.deferredVolumeFailed = true
+					errs.Add(namespace, fmt.Errorf("restore volume handoff for PVC %s: %w", obj.GetName(), err))
+				}
+				return warnings, errs, itemExists
+			}
 			restoreLogger.Infof("Skipping restore because a registered plugin discarded it")
 			return warnings, errs, itemExists
 		}

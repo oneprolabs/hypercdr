@@ -640,6 +640,8 @@ func (r *PodVolumeBackupReconciler) OnDataPathProgress(ctx context.Context, name
 			pvb.Status.Progress.BytesDone = progress.BytesDone
 		}
 
+		uploader.SetCacheStats(pvb, progress.CacheStats)
+
 		if progress.Message != "" {
 			if len(pvb.Status.Activities) == 0 || pvb.Status.Activities[len(pvb.Status.Activities)-1] != progress.Message {
 				pvb.Status.Activities = append(pvb.Status.Activities, progress.Message)
