@@ -15,7 +15,7 @@ import (
 func TestConsistencySnapshotBarrierRequiresStableSourceAndCorrectOwnership(t *testing.T) {
 	for _, phase := range []string{"Prepared", "Accepted"} {
 		t.Run(phase, func(t *testing.T) {
-			for _, scenario := range []string{"valid", "completed", "completed-no-id", "completed-wrong-class", "temporary-pending", "temporary-pending-unready", "temporary-pending-wrong-owner", "temporary-lost", "temporary-unknown", "temporary-wrong-source", "temporary-wrong-owner", "fsb", "wrong-backup", "wrong-pvc", "wrong-namespace", "wrong-owner", "duplicate-upload", "mover-pending", "mover-failed", "snapshot-pending", "content-pending", "wrong-content-ref", "wrong-driver", "missing-volume", "wrong-upload-class", "wrong-snapshot-class", "wrong-content-class"} {
+			for _, scenario := range []string{"valid", "completed", "completed-velero-fs", "unrecognized-mover", "completed-no-id", "completed-wrong-class", "temporary-pending", "temporary-pending-unready", "temporary-pending-wrong-owner", "temporary-lost", "temporary-unknown", "temporary-wrong-source", "temporary-wrong-owner", "fsb", "wrong-backup", "wrong-pvc", "wrong-namespace", "wrong-owner", "duplicate-upload", "mover-pending", "mover-failed", "snapshot-pending", "content-pending", "wrong-content-ref", "wrong-driver", "missing-volume", "wrong-upload-class", "wrong-snapshot-class", "wrong-content-class"} {
 				t.Run(scenario, func(t *testing.T) {
 					fixtures := []string{
 						`{"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"backup-test","namespace":"agent","uid":"backup-uid"},"spec":{"snapshotVolumes":true,"snapshotMoveData":true,"defaultVolumesToFsBackup":false}}`,
@@ -68,7 +68,12 @@ func TestConsistencySnapshotBarrierRequiresStableSourceAndCorrectOwnership(t *te
 						_ = unstructured.SetNestedField(snapshot.Object, "other-class", "spec", "volumeSnapshotClassName")
 					case "wrong-content-class":
 						_ = unstructured.SetNestedField(content.Object, "other-class", "spec", "volumeSnapshotClassName")
-					case "completed":
+					case "unrecognized-mover":
+						_ = unstructured.SetNestedField(upload.Object, "custom-mover", "spec", "datamover")
+					case "completed", "completed-velero-fs":
+						if scenario == "completed-velero-fs" {
+							_ = unstructured.SetNestedField(upload.Object, "velero-fs", "spec", "datamover")
+						}
 						_ = unstructured.SetNestedField(upload.Object, "Completed", "status", "phase")
 						_ = unstructured.SetNestedField(upload.Object, "stable-handle", "status", "snapshotID")
 						objects = objects[:3]
@@ -125,7 +130,7 @@ func TestConsistencySnapshotBarrierRequiresStableSourceAndCorrectOwnership(t *te
 						classes = append(classes, SnapshotVolumeRequirement{Namespace: "another-app", Name: "data", UID: "second-pvc", Class: "snapshot-test"})
 					}
 					result, err := NewDynamicManifestApplierWithClient(client).ReadConsistencySnapshotBarrier(context.Background(), "agent", "backup-test", "backup-uid", volumes, classes)
-					if scenario == "valid" || scenario == "completed" || scenario == "temporary-pending" {
+					if scenario == "valid" || scenario == "completed" || scenario == "completed-velero-fs" || scenario == "temporary-pending" {
 						if err != nil || len(result) != 1 || !result[0].Secured || result[0].Handle != "stable-handle" {
 							t.Fatalf("result=%#v err=%v", result, err)
 						}

@@ -166,9 +166,11 @@ func verifyConsistencyUploadIdentity(upload *unstructured.Unstructured, backupNa
 	sourcePVC, _, _ := unstructured.NestedString(upload.Object, "spec", "sourcePVC")
 	snapshotType, _, _ := unstructured.NestedString(upload.Object, "spec", "snapshotType")
 	dataMover, _, _ := unstructured.NestedString(upload.Object, "spec", "datamover")
+	// Velero 1.19 names its built-in filesystem mover explicitly.
+	builtInFilesystemMover := dataMover == "" || dataMover == "velero" || dataMover == "velero-fs"
 	phase, _, _ := unstructured.NestedString(upload.Object, "status", "phase")
 	cancelled, _, _ := unstructured.NestedBool(upload.Object, "spec", "cancel")
-	if !owned || upload.GetUID() == "" || upload.GetLabels()["velero.io/backup-uid"] != backupUID || sourceNamespace != volume.Namespace || sourcePVC != volume.Name || snapshotType != "CSI" || (dataMover != "" && dataMover != "velero") || cancelled || upload.GetDeletionTimestamp() != nil {
+	if !owned || upload.GetUID() == "" || upload.GetLabels()["velero.io/backup-uid"] != backupUID || sourceNamespace != volume.Namespace || sourcePVC != volume.Name || snapshotType != "CSI" || !builtInFilesystemMover || cancelled || upload.GetDeletionTimestamp() != nil {
 		return fmt.Errorf("DataUpload identity or CSI source mismatch for %s/%s", volume.Namespace, volume.Name)
 	}
 	if phase != "Accepted" && phase != "Prepared" && phase != "InProgress" && phase != "Completed" {
