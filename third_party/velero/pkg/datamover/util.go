@@ -16,18 +16,21 @@ limitations under the License.
 
 package datamover
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/velero-io/velero/pkg/uploader"
+	datamoverutil "github.com/velero-io/velero/pkg/util/datamover"
+)
 
 func GetUploaderType(dataMover string) string {
-	if dataMover == "" || dataMover == "velero" {
-		return "kopia"
+	if datamoverutil.IsVeleroFSDataMover(dataMover) {
+		return uploader.KopiaType
+	} else if datamoverutil.IsVeleroBlockDataMover(dataMover) {
+		return uploader.BlockType
 	} else {
 		return dataMover
 	}
-}
-
-func IsBuiltInUploader(dataMover string) bool {
-	return dataMover == "" || dataMover == "velero"
 }
 
 func GetRealSource(sourceNamespace string, pvcName string) string {

@@ -19,12 +19,13 @@ package controller
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/errors"
 	snapshotv1api "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	snapshotFake "github.com/kubernetes-csi/external-snapshotter/client/v8/clientset/versioned/fake"
-	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -46,18 +47,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	velerov2alpha1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v2alpha1"
-	"github.com/vmware-tanzu/velero/pkg/builder"
-	"github.com/vmware-tanzu/velero/pkg/datapath"
-	datapathmocks "github.com/vmware-tanzu/velero/pkg/datapath/mocks"
-	"github.com/vmware-tanzu/velero/pkg/exposer"
-	"github.com/vmware-tanzu/velero/pkg/metrics"
-	velerotest "github.com/vmware-tanzu/velero/pkg/test"
-	velerotypes "github.com/vmware-tanzu/velero/pkg/types"
-	"github.com/vmware-tanzu/velero/pkg/uploader"
-	"github.com/vmware-tanzu/velero/pkg/util/boolptr"
-	"github.com/vmware-tanzu/velero/pkg/util/kube"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	velerov2alpha1api "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
+	"github.com/velero-io/velero/pkg/builder"
+	"github.com/velero-io/velero/pkg/datapath"
+	datapathmocks "github.com/velero-io/velero/pkg/datapath/mocks"
+	"github.com/velero-io/velero/pkg/exposer"
+	"github.com/velero-io/velero/pkg/metrics"
+	velerotest "github.com/velero-io/velero/pkg/test"
+	velerotypes "github.com/velero-io/velero/pkg/types"
+	"github.com/velero-io/velero/pkg/uploader"
+	"github.com/velero-io/velero/pkg/util/boolptr"
+	"github.com/velero-io/velero/pkg/util/kube"
 )
 
 const dataUploadName = "dataupload-1"
@@ -72,11 +73,25 @@ type FakeClient struct {
 	patchError     error
 	updateConflict error
 	listError      error
+	getErrorMap    map[string]error // key: object kind or name
 }
 
 func (c *FakeClient) Get(ctx context.Context, key kbclient.ObjectKey, obj kbclient.Object, opts ...kbclient.GetOption) error {
 	if c.getError != nil {
 		return c.getError
+	}
+
+	// Check if there's a specific error for this object type
+	if c.getErrorMap != nil {
+		objType := fmt.Sprintf("%T", obj)
+		if err, ok := c.getErrorMap[objType]; ok {
+			return err
+		}
+
+		// Check if there's a specific error for this object name
+		if err, ok := c.getErrorMap[key.Name]; ok {
+			return err
+		}
 	}
 
 	return c.Client.Get(ctx, key, obj)
@@ -209,9 +224,13 @@ func initDataUploaderReconcilerWithError(needError ...error) (*DataUploadReconci
 	if err != nil {
 		return nil, err
 	}
+	err = snapshotv1api.AddToScheme(scheme)
+	if err != nil {
+		return nil, err
+	}
 
 	fakeClient := &FakeClient{
-		Client: fake.NewClientBuilder().WithScheme(scheme).Build(),
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(vsObject, node).Build(),
 	}
 
 	for k := range needError {
@@ -251,6 +270,8 @@ func initDataUploaderReconcilerWithError(needError ...error) (*DataUploadReconci
 		"",  // dataMovePriorityClass
 		nil, // podLabels
 		nil, // podAnnotations
+		nil, // snapshotMetadataServiceConfigs
+		nil, // tolerations
 	), nil
 }
 
@@ -329,7 +350,7 @@ func (f *fakeFSBR) StartBackup(source datapath.AccessPoint, uploaderConfigs map[
 	return f.startErr
 }
 
-func (f *fakeFSBR) StartRestore(snapshotID string, target datapath.AccessPoint, uploaderConfigs map[string]string) error {
+func (f *fakeFSBR) StartRestore(snapshotID string, target datapath.AccessPoint, uploaderConfigs map[string]string, param any) error {
 	return nil
 }
 
@@ -478,7 +499,7 @@ func TestReconcile(t *testing.T) {
 			du:             dataUploadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Result(),
 			constrained:    true,
 			expected:       dataUploadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Result(),
-			expectedResult: &ctrl.Result{Requeue: true, RequeueAfter: time.Second * 5},
+			expectedResult: &ctrl.Result{RequeueAfter: time.Second * 5},
 		},
 		{
 			name:                     "new du but accept failed",
@@ -504,7 +525,7 @@ func TestReconcile(t *testing.T) {
 		{
 			name:     "du succeeds for accepted",
 			du:       dataUploadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).SnapshotType(fakeSnapshotType).Result(),
-			pvc:      builder.ForPersistentVolumeClaim("fake-ns", "test-pvc").Result(),
+			pvc:      builder.ForPersistentVolumeClaim("fake-ns", "test-pvc").VolumeName("test-pv").Result(),
 			expected: dataUploadBuilder().Finalizers([]string{DataUploadDownloadFinalizer}).Phase(velerov2alpha1api.DataUploadPhaseAccepted).Result(),
 		},
 		{
@@ -548,7 +569,7 @@ func TestReconcile(t *testing.T) {
 			name:           "Error in data path is concurrent limited",
 			du:             dataUploadBuilder().Phase(velerov2alpha1api.DataUploadPhasePrepared).SnapshotType(fakeSnapshotType).Finalizers([]string{DataUploadDownloadFinalizer}).Node("test-node").Result(),
 			dataMgr:        datapath.NewManager(0),
-			expectedResult: &ctrl.Result{Requeue: true, RequeueAfter: time.Second * 5},
+			expectedResult: &ctrl.Result{RequeueAfter: time.Second * 5},
 		},
 		{
 			name:        "data path init error",
@@ -562,7 +583,7 @@ func TestReconcile(t *testing.T) {
 			du:             dataUploadBuilder().Phase(velerov2alpha1api.DataUploadPhasePrepared).SnapshotType(fakeSnapshotType).Finalizers([]string{DataUploadDownloadFinalizer}).Node("test-node").Result(),
 			needErrs:       []bool{false, false, true, false},
 			expected:       dataUploadBuilder().Phase(velerov2alpha1api.DataUploadPhasePrepared).Finalizers([]string{DataUploadDownloadFinalizer}).Result(),
-			expectedResult: &ctrl.Result{Requeue: true, RequeueAfter: time.Second * 5},
+			expectedResult: &ctrl.Result{RequeueAfter: time.Second * 5},
 		},
 		{
 			name:         "data path start error",
@@ -635,6 +656,15 @@ func TestReconcile(t *testing.T) {
 			if test.pvc != nil {
 				err = r.client.Create(ctx, test.pvc)
 				require.NoError(t, err)
+
+				// Create the corresponding PV if PVC references one
+				if test.pvc.Spec.VolumeName != "" {
+					pv := builder.ForPersistentVolume(test.pvc.Spec.VolumeName).
+						CSI("csi.driver", "test-volume-id").
+						ClaimRef(test.pvc.Namespace, test.pvc.Name).Result()
+					err = r.client.Create(ctx, pv)
+					require.NoError(t, err)
+				}
 			}
 
 			if test.dataMgr != nil {
@@ -644,7 +674,7 @@ func TestReconcile(t *testing.T) {
 			}
 
 			if test.sportTime != nil {
-				r.cancelledDataUpload[test.du.Name] = test.sportTime.Time
+				r.cancelledDataUpload.Store(test.du.Name, test.sportTime.Time)
 			}
 
 			if test.constrained {
@@ -724,9 +754,15 @@ func TestReconcile(t *testing.T) {
 			}
 
 			if test.expectCancelRecord {
-				assert.Contains(t, r.cancelledDataUpload, test.du.Name)
+				_, ok := r.cancelledDataUpload.Load(test.du.Name)
+				assert.True(t, ok)
 			} else {
-				assert.Empty(t, r.cancelledDataUpload)
+				empty := true
+				r.cancelledDataUpload.Range(func(key, value any) bool {
+					empty = false
+					return false
+				})
+				assert.True(t, empty)
 			}
 
 			if isDataUploadInFinalState(&du) || du.Status.Phase == velerov2alpha1api.DataUploadPhaseInProgress {
@@ -775,6 +811,15 @@ func TestOnDataUploadProgress(t *testing.T) {
 			},
 		},
 		{
+			name: "patch in progress phase with negative progress values and message",
+			du:   dataUploadBuilder().Result(),
+			progress: uploader.Progress{
+				TotalBytes: -1,
+				BytesDone:  -1,
+				Message:    "some warning message",
+			},
+		},
+		{
 			name:     "failed to get dataupload",
 			du:       dataUploadBuilder().Result(),
 			needErrs: []bool{true, false, false, false},
@@ -802,20 +847,33 @@ func TestOnDataUploadProgress(t *testing.T) {
 			require.NoError(t, r.client.Create(t.Context(), du))
 
 			// Create a Progress object
-			progress := &uploader.Progress{
-				TotalBytes: totalBytes,
-				BytesDone:  bytesDone,
-			}
+			progress := &test.progress
 
 			// Call the OnDataUploadProgress function
 			r.OnDataUploadProgress(ctx, namespace, duName, progress)
-			if len(test.needErrs) != 0 && !test.needErrs[0] {
+			if len(test.needErrs) == 0 {
 				// Get the updated DataUpload object from the fake client
 				updatedDu := &velerov2alpha1api.DataUpload{}
 				require.NoError(t, r.client.Get(ctx, types.NamespacedName{Name: duName, Namespace: namespace}, updatedDu))
 				// Assert that the DataUpload object has been updated with the progress
-				assert.Equal(t, test.progress.TotalBytes, updatedDu.Status.Progress.TotalBytes)
-				assert.Equal(t, test.progress.BytesDone, updatedDu.Status.Progress.BytesDone)
+				if progress.TotalBytes != -1 {
+					assert.Equal(t, test.progress.TotalBytes, updatedDu.Status.Progress.TotalBytes)
+				} else {
+					assert.Equal(t, int64(0), updatedDu.Status.Progress.TotalBytes) // assuming default or original value
+				}
+				if progress.BytesDone != -1 {
+					assert.Equal(t, test.progress.BytesDone, updatedDu.Status.Progress.BytesDone)
+				} else {
+					assert.Equal(t, int64(0), updatedDu.Status.Progress.BytesDone) // assuming default or original value
+				}
+				if progress.Message != "" {
+					assert.Contains(t, updatedDu.Status.Activities, progress.Message)
+
+					// Call with the same message again to verify deduplication
+					r.OnDataUploadProgress(ctx, namespace, duName, progress)
+					require.NoError(t, r.client.Get(ctx, types.NamespacedName{Name: duName, Namespace: namespace}, updatedDu))
+					assert.Equal(t, []string{progress.Message}, updatedDu.Status.Activities)
+				}
 			}
 		})
 	}
@@ -920,9 +978,6 @@ func TestFindDataUploadForPod(t *testing.T) {
 		// Call the findDataUploadForPod function
 		requests := r.findDataUploadForPod(t.Context(), test.pod)
 		test.checkFunc(test.du, requests)
-		stored := &velerov2alpha1api.DataUpload{}
-		require.NoError(t, r.client.Get(ctx, kbclient.ObjectKeyFromObject(test.du), stored))
-		assert.Equal(t, test.du.Status.Phase, stored.Status.Phase)
 		r.client.Delete(ctx, test.du, &kbclient.DeleteOptions{})
 		if test.pod != nil {
 			r.client.Delete(ctx, test.pod, &kbclient.DeleteOptions{})
@@ -1420,14 +1475,12 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 	baseDataUpload := dataUploadBuilder().Result()
 	baseDataUpload.Spec.SourceNamespace = "app-ns"
 	baseDataUpload.Spec.SourcePVC = "test-pvc"
-	baseDataUpload.Spec.CSISnapshot.StorageClass = "business"
 	baseDataUpload.Namespace = velerov1api.DefaultNamespace
 	baseDataUpload.Spec.OperationTimeout = metav1.Duration{Duration: time.Minute * 10}
 
 	type args struct {
-		customLabels          map[string]string
-		customAnnotations     map[string]string
-		temporaryStorageClass string
+		customLabels      map[string]string
+		customAnnotations map[string]string
 	}
 	type want struct {
 		labels      map[string]string
@@ -1439,16 +1492,6 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 		args args
 		want want
 	}{
-		{
-			name: "dedicated temporary class overrides legacy mapping",
-			args: args{temporaryStorageClass: "dedicated"},
-			want: want{labels: map[string]string{velerov1api.DataUploadLabel: baseDataUpload.Name}, annotations: map[string]string{}},
-		},
-		{
-			name: "explicit business class overrides legacy mapping",
-			args: args{temporaryStorageClass: "business"},
-			want: want{labels: map[string]string{velerov1api.DataUploadLabel: baseDataUpload.Name}, annotations: map[string]string{}},
-		},
 		{
 			name: "label has customize values",
 			args: args{
@@ -1518,7 +1561,7 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 				datapath.NewManager(1),
 				nil, // dataPathMgr
 				nil, // exposer (unused in setupExposeParam)
-				map[string]velerotypes.BackupPVC{"business": {StorageClass: "legacy-clone"}},
+				map[string]velerotypes.BackupPVC{},
 				podRes,
 				testclocks.NewFakeClock(time.Now()),
 				"test-node",
@@ -1528,14 +1571,12 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 				"upload-priority",
 				tt.args.customLabels,
 				tt.args.customAnnotations,
+				nil, // snapshotMetadataServiceConfigs
+				nil, // tolerations
 			)
 
 			// Act
-			upload := baseDataUpload.DeepCopy()
-			if tt.args.temporaryStorageClass != "" {
-				upload.Annotations = map[string]string{"hypercdr.io/temporary-storage-class": tt.args.temporaryStorageClass}
-			}
-			got, err := r.setupExposeParam(upload)
+			got, err := r.setupExposeParam(baseDataUpload)
 
 			// Assert no error
 			require.NoError(t, err)
@@ -1548,12 +1589,53 @@ func TestDataUploadSetupExposeParam(t *testing.T) {
 			// Labels and Annotations
 			assert.Equal(t, tt.want.labels, csiParam.HostingPodLabels)
 			assert.Equal(t, tt.want.annotations, csiParam.HostingPodAnnotations)
-			selected := tt.args.temporaryStorageClass
-			if selected == "" {
-				selected = "legacy-clone"
-			}
-			assert.Equal(t, selected, csiParam.BackupPVCConfig["business"].StorageClass)
-			assert.Equal(t, "business", csiParam.StorageClass)
 		})
 	}
+}
+
+type dataUploadSequenceClock struct {
+	*testclocks.FakeClock
+	mu sync.Mutex
+}
+
+func (c *dataUploadSequenceClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.FakeClock.Step(time.Second)
+	return c.FakeClock.Now()
+}
+
+func TestDataUploadCancelConcurrency(t *testing.T) {
+	ctx := t.Context()
+	du := dataUploadBuilder().Cancel(true).Phase(velerov2alpha1api.DataUploadPhaseInProgress).Result()
+
+	r, err := initDataUploaderReconciler()
+	require.NoError(t, err)
+
+	err = r.client.Create(ctx, du)
+	require.NoError(t, err)
+
+	firstTime := time.Now()
+	// manually store the initial time
+	r.cancelledDataUpload.Store(du.Name, firstTime)
+
+	// Custom clock that returns a different time each call
+	r.Clock = &dataUploadSequenceClock{FakeClock: testclocks.NewFakeClock(firstTime)}
+
+	var wg sync.WaitGroup
+	routines := 50
+	wg.Add(routines)
+
+	for i := 0; i < routines; i++ {
+		go func() {
+			defer wg.Done()
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: du.Name, Namespace: du.Namespace}})
+		}()
+	}
+
+	wg.Wait()
+
+	v, ok := r.cancelledDataUpload.Load(du.Name)
+	assert.True(t, ok)
+	assert.Equal(t, firstTime, v.(time.Time), "The initially recorded timestamp should be preserved")
 }

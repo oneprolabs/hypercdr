@@ -20,7 +20,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,14 +28,13 @@ import (
 )
 
 var ConcurrentLimitExceed error = errors.New("Concurrent number exceeds")
-var FSBRCreator = newFileSystemBR
+var VGDPCreator = newGeneralDataPath
 var MicroServiceBRWatcherCreator = newMicroServiceBRWatcher
 
 type Manager struct {
 	cocurrentNum int
 	trackerLock  sync.Mutex
 	tracker      map[string]AsyncBR
-	released     map[string]bool
 }
 
 // NewManager creates the data path manager to manage concurrent data path instances
@@ -43,21 +42,19 @@ func NewManager(cocurrentNum int) *Manager {
 	return &Manager{
 		cocurrentNum: cocurrentNum,
 		tracker:      map[string]AsyncBR{},
-		released:     map[string]bool{},
 	}
 }
 
-// CreateFileSystemBR creates a new file system backup/restore data path instance
-func (m *Manager) CreateFileSystemBR(jobName string, requestorType string, ctx context.Context, client client.Client, namespace string, callbacks Callbacks, log logrus.FieldLogger) (AsyncBR, error) {
+// CreateGenericDataPath creates a new generic data path instance
+func (m *Manager) CreateGenericDataPath(jobName string, requestorType string, ctx context.Context, client client.Client, namespace string, callbacks Callbacks, log logrus.FieldLogger) (AsyncBR, error) {
 	m.trackerLock.Lock()
 	defer m.trackerLock.Unlock()
 
-	if len(m.tracker)-len(m.released) >= m.cocurrentNum {
+	if len(m.tracker) >= m.cocurrentNum {
 		return nil, ConcurrentLimitExceed
 	}
 
-	m.tracker[jobName] = FSBRCreator(jobName, requestorType, client, namespace, callbacks, log)
-	delete(m.released, jobName)
+	m.tracker[jobName] = VGDPCreator(jobName, requestorType, client, namespace, callbacks, log)
 
 	return m.tracker[jobName], nil
 }
@@ -69,13 +66,12 @@ func (m *Manager) CreateMicroServiceBRWatcher(ctx context.Context, client client
 	defer m.trackerLock.Unlock()
 
 	if !resume {
-		if len(m.tracker)-len(m.released) >= m.cocurrentNum {
+		if len(m.tracker) >= m.cocurrentNum {
 			return nil, ConcurrentLimitExceed
 		}
 	}
 
 	m.tracker[taskName] = MicroServiceBRWatcherCreator(client, kubeClient, mgr, taskType, taskName, namespace, podName, containerName, associatedObject, callbacks, log)
-	delete(m.released, taskName)
 
 	return m.tracker[taskName], nil
 }
@@ -86,19 +82,6 @@ func (m *Manager) RemoveAsyncBR(jobName string) {
 	defer m.trackerLock.Unlock()
 
 	delete(m.tracker, jobName)
-	delete(m.released, jobName)
-}
-
-func (m *Manager) ReleaseAsyncBRSlot(jobName string) {
-	m.trackerLock.Lock()
-	defer m.trackerLock.Unlock()
-
-	if _, exists := m.tracker[jobName]; exists {
-		if m.released == nil {
-			m.released = map[string]bool{}
-		}
-		m.released[jobName] = true
-	}
 }
 
 // GetAsyncBR returns the file system backup/restore data path instance for the specified job name

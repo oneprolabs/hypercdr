@@ -1,0 +1,53 @@
+.site-footer {
+  padding: 24px 0 34px 0;
+  .social-links {
+      color: $footer-foreground;
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      a {        
+          font-size: 0.75rem; 
+          color: $footer-link-color;
+          &:hover {
+              color: $footer-link-color;
+              text-decoration: underline;
+          }
+      }
+      li {
+          display: inline-block;
+          padding: 5px;          
+          &:hover {
+            color: $footer-link-color;
+            a {
+              text-decoration: underline;
+            }
+          }
+      }
+  }
+  .copyright {
+    font-size: 0.75rem; 
+    font-weight: $font-weight-light;
+    color: $footer-copyright;
+  }
+  .logo {
+    max-width: 146px;
+    height: auto;
+    margin-left: 30px;
+  }
+  .cncf-affiliation {
+    color: $footer-foreground;
+    a {
+      color: $footer-link-color;
+      border-bottom: 0;
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+    .cncf-logo {
+      display: inline-block;
+      margin-top: 0.25rem;
+      max-width: 300px;
+      height: auto;
+    }
+  }
+}

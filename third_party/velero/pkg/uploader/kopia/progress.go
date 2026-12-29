@@ -22,7 +22,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/vmware-tanzu/velero/pkg/uploader"
+	"github.com/velero-io/velero/pkg/uploader"
 
 	"github.com/kopia/kopia/snapshot/upload"
 )
@@ -179,12 +179,5 @@ func (p *Progress) Enabled() bool {
 }
 
 func (p *Progress) GetIncrementalSize() int64 {
-	incrementalBytes := atomic.LoadInt64(&p.estimatedTotalBytes) - atomic.LoadInt64(&p.cachedBytes)
-	// Kopia's cached-byte callbacks can include a few bytes that are not part of
-	// its final logical-size estimate. Incremental bytes are a size, so never
-	// expose that accounting skew as a negative value in Velero status.
-	if incrementalBytes < 0 {
-		return 0
-	}
-	return incrementalBytes
+	return p.estimatedTotalBytes - p.cachedBytes
 }

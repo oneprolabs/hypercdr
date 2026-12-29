@@ -20,19 +20,19 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	v1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/plugin/framework/common"
-	proto "github.com/vmware-tanzu/velero/pkg/plugin/generated"
-	protoibav1 "github.com/vmware-tanzu/velero/pkg/plugin/generated/itemblockaction/v1"
-	"github.com/vmware-tanzu/velero/pkg/plugin/velero"
-	mocks "github.com/vmware-tanzu/velero/pkg/plugin/velero/mocks/itemblockaction/v1"
-	velerotest "github.com/vmware-tanzu/velero/pkg/test"
+	v1 "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/plugin/framework/common"
+	proto "github.com/velero-io/velero/pkg/plugin/generated"
+	protoibav1 "github.com/velero-io/velero/pkg/plugin/generated/itemblockaction/v1"
+	"github.com/velero-io/velero/pkg/plugin/velero"
+	mocks "github.com/velero-io/velero/pkg/plugin/velero/mocks/itemblockaction/v1"
+	velerotest "github.com/velero-io/velero/pkg/test"
 )
 
 func TestItemBlockActionGRPCServerGetRelatedItems(t *testing.T) {

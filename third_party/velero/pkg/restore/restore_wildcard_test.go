@@ -23,8 +23,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/archive"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/archive"
 )
 
 func TestExpandNamespaceWildcards(t *testing.T) {
@@ -92,6 +92,15 @@ func TestExpandNamespaceWildcards(t *testing.T) {
 			expectedIncludeMatches: []string{"app-dev", "app-prod", "app-test"},
 			expectedExcludeMatches: []string{"app-test"},
 			expectedWildcardResult: []string{"app-dev", "app-prod"},
+		},
+		{
+			name:              "Error: wildcard * in excludes",
+			includeNamespaces: []string{"test*"},
+			excludeNamespaces: []string{"*"},
+			backupResources: map[string]*archive.ResourceItems{
+				"namespaces": {ItemsByNamespace: map[string][]string{"test1": {}}},
+			},
+			expectedError: "wildcard '*' is not allowed in restore excludes",
 		},
 		{
 			name:                   "Empty backup - no matches",

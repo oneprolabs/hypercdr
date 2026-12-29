@@ -18,11 +18,6 @@ package backend
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
@@ -30,15 +25,15 @@ import (
 	"github.com/kopia/kopia/repo/content"
 	"github.com/kopia/kopia/repo/encryption"
 	"github.com/kopia/kopia/repo/format"
-	"github.com/kopia/kopia/repo/hashing"
 	"github.com/kopia/kopia/repo/splitter"
 
-	"github.com/vmware-tanzu/velero/pkg/repository/udmrepo"
+	"github.com/velero-io/velero/pkg/repository/udmrepo"
 )
 
 const (
-	DefaultCacheLimitMB    = 5000
-	maxCacheDurationSecond = 30
+	DefaultCacheLimitMB     = 5000
+	maxCacheDurationSecond  = 30
+	defaultHashingAlgorithm = "HMAC-SHA256-128"
 )
 
 func setupLimits(ctx context.Context, flags map[string]string) throttling.Limits {
@@ -55,7 +50,7 @@ func setupLimits(ctx context.Context, flags map[string]string) throttling.Limits
 func SetupNewRepositoryOptions(ctx context.Context, flags map[string]string) repo.NewRepositoryOptions {
 	return repo.NewRepositoryOptions{
 		BlockFormat: format.ContentFormat{
-			Hash:       optionalHaveStringWithDefault(udmrepo.StoreOptionGenHashAlgo, flags, hashing.DefaultAlgorithm),
+			Hash:       optionalHaveStringWithDefault(udmrepo.StoreOptionGenHashAlgo, flags, defaultHashingAlgorithm),
 			Encryption: optionalHaveStringWithDefault(udmrepo.StoreOptionGenEncryptAlgo, flags, encryption.DefaultAlgorithm),
 		},
 
@@ -72,34 +67,21 @@ func SetupNewRepositoryOptions(ctx context.Context, flags map[string]string) rep
 func SetupConnectOptions(ctx context.Context, repoOptions udmrepo.RepoOptions) repo.ConnectOptions {
 	cacheLimit := optionalHaveIntWithDefault(ctx, udmrepo.StoreOptionCacheLimit, repoOptions.StorageOptions, DefaultCacheLimitMB) << 20
 	cacheDir := optionalHaveString(udmrepo.StoreOptionCacheDir, repoOptions.StorageOptions)
-	drillRoot := os.Getenv("HCDR_DRILL_DATA_CACHE_PATH")
-	drillCache := os.Getenv("HCDR_DRILL_DATA_CACHE") == "true" && drillRoot != "" && strings.HasPrefix(filepath.Clean(cacheDir), filepath.Clean(drillRoot)+"/")
-	if drillCache {
-		if budget, err := strconv.ParseInt(os.Getenv("HCDR_DRILL_DATA_CACHE_BUDGET_BYTES"), 10, 64); err == nil && budget > 0 {
-			cacheLimit = budget
-		}
-	}
 
 	// 80% for data cache and 20% for metadata cache and align to KB
 	dataCacheLimit := (cacheLimit / 5 * 4) >> 10
 	metadataCacheLimit := (cacheLimit / 5) >> 10
-	contentCacheSize := (dataCacheLimit / 5 * 4) << 10
-	contentCacheLimit := dataCacheLimit << 10
-	if strings.HasPrefix(filepath.Clean(cacheDir), "/var/cache/hypercdr/") && !drillCache {
-		contentCacheSize = -1
-		contentCacheLimit = -1
-	}
 
 	return repo.ConnectOptions{
 		CachingOptions: content.CachingOptions{
 			CacheDirectory: cacheDir,
 			// softLimit 80%
-			ContentCacheSizeBytes:  contentCacheSize,
+			ContentCacheSizeBytes:  (dataCacheLimit / 5 * 4) << 10,
 			MetadataCacheSizeBytes: (metadataCacheLimit / 5 * 4) << 10,
 			// hardLimit 100%
-			ContentCacheSizeLimitBytes:  contentCacheLimit,
+			ContentCacheSizeLimitBytes:  dataCacheLimit << 10,
 			MetadataCacheSizeLimitBytes: metadataCacheLimit << 10,
-			MaxListCacheDuration:        content.DurationSeconds(time.Duration(maxCacheDurationSecond) * time.Second),
+			MaxListCacheDuration:        content.DurationSeconds(maxCacheDurationSecond),
 		},
 		ClientOptions: repo.ClientOptions{
 			Hostname:    optionalHaveString(udmrepo.GenOptionOwnerDomain, repoOptions.GeneralOptions),

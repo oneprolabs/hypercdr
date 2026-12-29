@@ -22,10 +22,12 @@ import (
 )
 
 const (
-	ResticType           = "restic"
 	KopiaType            = "kopia"
+	BlockType            = "velero-block"
 	SnapshotRequesterTag = "snapshot-requester"
 	SnapshotUploaderTag  = "snapshot-uploader"
+	CBTChangeIDTag       = "cbt-change-id"
+	CBTVolumeIDTag       = "cbt-volume-id"
 )
 
 type PersistentVolumeMode string
@@ -41,23 +43,26 @@ const (
 // It will return an error if it's invalid.
 func ValidateUploaderType(t string) (string, error) {
 	t = strings.TrimSpace(t)
-	if t != KopiaType {
-		return "", fmt.Errorf("invalid uploader type '%s', valid type: '%s'", t, KopiaType)
+	if t != KopiaType && t != BlockType {
+		return "", fmt.Errorf("invalid uploader type '%s', valid types: '%s', '%s'", t, KopiaType, BlockType)
 	}
 
 	return "", nil
 }
 
 type SnapshotInfo struct {
-	ID   string `json:"id"`
-	Size int64  `json:"Size"`
+	ID              string
+	SnapshotSize    int64
+	IncrementalSize int64
+	SourceSize      int64
+	Fallback        bool
 }
 
 // Progress which defined two variables to record progress
 type Progress struct {
-	TotalBytes int64       `json:"totalBytes,omitempty"`
-	BytesDone  int64       `json:"doneBytes,omitempty"`
-	CacheStats *CacheStats `json:"cacheStats,omitempty"`
+	TotalBytes int64  `json:"totalBytes,omitempty"`
+	BytesDone  int64  `json:"doneBytes,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 // UploaderProgress which defined generic interface to update progress

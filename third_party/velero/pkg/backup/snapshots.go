@@ -24,10 +24,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	kbclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/features"
-	"github.com/vmware-tanzu/velero/pkg/label"
-	"github.com/vmware-tanzu/velero/pkg/util/boolptr"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/features"
+	"github.com/velero-io/velero/pkg/label"
+	"github.com/velero-io/velero/pkg/util/boolptr"
 )
 
 // GetBackupCSIResources is used to get CSI snapshot related resources.
@@ -42,9 +42,6 @@ func GetBackupCSIResources(
 	volumeSnapshotContents []snapshotv1api.VolumeSnapshotContent,
 	volumeSnapshotClasses []snapshotv1api.VolumeSnapshotClass,
 ) {
-	if boolptr.IsSetToFalse(backup.Spec.SnapshotVolumes) && !boolptr.IsSetToTrue(backup.Spec.SnapshotMoveData) {
-		return nil, nil, nil
-	}
 	if boolptr.IsSetToTrue(backup.Spec.SnapshotMoveData) {
 		backupLog.Info("backup SnapshotMoveData is set to true, skip VolumeSnapshot resource persistence.")
 	} else if features.IsEnabled(velerov1api.CSIFeatureFlag) {

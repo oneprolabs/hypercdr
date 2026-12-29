@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 
-	"github.com/vmware-tanzu/velero/pkg/uploader"
+	"github.com/velero-io/velero/pkg/uploader"
 )
 
 type fakeProgressUpdater struct{}
@@ -101,17 +101,5 @@ func TestProgress(t *testing.T) {
 		p.UploadFinished()
 		p.ProgressBytes(numBytes, numBytes)
 		p.FinishedFile(fileName, nil)
-	}
-}
-
-func TestGetIncrementalSizeNeverReturnsNegativeBytes(t *testing.T) {
-	p := &Progress{estimatedTotalBytes: 210427776, cachedBytes: 210427803}
-	if got := p.GetIncrementalSize(); got != 0 {
-		t.Fatalf("expected negative Kopia accounting skew to be clamped to zero, got %d", got)
-	}
-
-	p.cachedBytes = 200000000
-	if got := p.GetIncrementalSize(); got != 10427776 {
-		t.Fatalf("expected positive incremental bytes to be preserved, got %d", got)
 	}
 }

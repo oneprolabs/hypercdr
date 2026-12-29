@@ -17,9 +17,9 @@ limitations under the License.
 package config
 
 import (
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 
-	"github.com/vmware-tanzu/velero/pkg/util/azure"
+	"github.com/velero-io/velero/pkg/util/azure"
 )
 
 // GetAzureResticEnvVars gets the environment variables that restic

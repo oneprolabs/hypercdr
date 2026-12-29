@@ -17,13 +17,13 @@ limitations under the License.
 package common
 
 import (
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors/errbase"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/protoadapt"
 
-	proto "github.com/vmware-tanzu/velero/pkg/plugin/generated"
-	"github.com/vmware-tanzu/velero/pkg/util/logging"
+	proto "github.com/velero-io/velero/pkg/plugin/generated"
+	"github.com/velero-io/velero/pkg/util/logging"
 )
 
 // NewGRPCErrorWithCode wraps err in a gRPC status error with the error's stack trace
@@ -81,5 +81,5 @@ func ErrorStack(err error) *proto.Stack {
 }
 
 type StackTracer interface {
-	StackTrace() errors.StackTrace
+	StackTrace() errbase.StackTrace
 }

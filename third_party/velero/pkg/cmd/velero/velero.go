@@ -19,42 +19,41 @@ package velero
 import (
 	"flag"
 	"fmt"
-	"github.com/vmware-tanzu/velero/internal/persistentcache"
 	"os"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"k8s.io/klog/v2"
 
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/debug"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/podvolume"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/repomantenance"
+	"github.com/velero-io/velero/pkg/cmd/cli/debug"
+	"github.com/velero-io/velero/pkg/cmd/cli/podvolume"
+	"github.com/velero-io/velero/pkg/cmd/cli/repomantenance"
 
-	"github.com/vmware-tanzu/velero/pkg/client"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/backup"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/backuplocation"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/bug"
-	cliclient "github.com/vmware-tanzu/velero/pkg/cmd/cli/client"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/completion"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/create"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/delete"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/describe"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/get"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/install"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/plugin"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/repo"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/restore"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/schedule"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/snapshotlocation"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/uninstall"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/version"
-	"github.com/vmware-tanzu/velero/pkg/cmd/server"
-	runplugin "github.com/vmware-tanzu/velero/pkg/cmd/server/plugin"
-	veleroflag "github.com/vmware-tanzu/velero/pkg/cmd/util/flag"
-	"github.com/vmware-tanzu/velero/pkg/features"
+	"github.com/velero-io/velero/pkg/client"
+	"github.com/velero-io/velero/pkg/cmd/cli/backup"
+	"github.com/velero-io/velero/pkg/cmd/cli/backuplocation"
+	"github.com/velero-io/velero/pkg/cmd/cli/bug"
+	cliclient "github.com/velero-io/velero/pkg/cmd/cli/client"
+	"github.com/velero-io/velero/pkg/cmd/cli/completion"
+	"github.com/velero-io/velero/pkg/cmd/cli/create"
+	"github.com/velero-io/velero/pkg/cmd/cli/delete"
+	"github.com/velero-io/velero/pkg/cmd/cli/describe"
+	"github.com/velero-io/velero/pkg/cmd/cli/get"
+	"github.com/velero-io/velero/pkg/cmd/cli/install"
+	"github.com/velero-io/velero/pkg/cmd/cli/plugin"
+	"github.com/velero-io/velero/pkg/cmd/cli/repo"
+	"github.com/velero-io/velero/pkg/cmd/cli/restore"
+	"github.com/velero-io/velero/pkg/cmd/cli/schedule"
+	"github.com/velero-io/velero/pkg/cmd/cli/snapshotlocation"
+	"github.com/velero-io/velero/pkg/cmd/cli/uninstall"
+	"github.com/velero-io/velero/pkg/cmd/cli/version"
+	"github.com/velero-io/velero/pkg/cmd/server"
+	runplugin "github.com/velero-io/velero/pkg/cmd/server/plugin"
+	veleroflag "github.com/velero-io/velero/pkg/cmd/util/flag"
+	"github.com/velero-io/velero/pkg/features"
 
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/datamover"
-	"github.com/vmware-tanzu/velero/pkg/cmd/cli/nodeagent"
+	"github.com/velero-io/velero/pkg/cmd/cli/datamover"
+	"github.com/velero-io/velero/pkg/cmd/cli/nodeagent"
 )
 
 func NewCommand(name string) *cobra.Command {
@@ -105,10 +104,6 @@ operations can also be performed as 'velero backup get' and 'velero schedule cre
 	c.PersistentFlags().Var(&cmdColorzied, "colorized", "Show colored output in TTY. Overrides 'colorized' value from $HOME/.config/velero/config.json if present. Enabled by default")
 
 	c.AddCommand(
-		&cobra.Command{Use: "cache-clean", Hidden: true, RunE: func(cmd *cobra.Command, args []string) error { return persistentcache.Clean(persistentcache.Root) }},
-		newCacheLifecycleCommand("cache-isolate", persistentcache.Isolate),
-		newCacheLifecycleCommand("cache-rollback", persistentcache.RestoreIsolated),
-		newCacheLifecycleCommand("cache-delete-isolated", persistentcache.DeleteIsolated),
 		backup.NewCommand(f),
 		schedule.NewCommand(f),
 		restore.NewCommand(f),
@@ -137,6 +132,11 @@ operations can also be performed as 'velero backup get' and 'velero schedule cre
 
 	// init and add the klog flags
 	klog.InitFlags(flag.CommandLine)
+	// Opt into the new klog behavior so that -stderrthreshold is honored even
+	// when -logtostderr=true (the default).
+	// Ref: kubernetes/klog#212, kubernetes/klog#432
+	flag.CommandLine.Set("legacy_stderr_threshold_behavior", "false") //nolint:errcheck // flag is registered by klog.InitFlags above
+	flag.CommandLine.Set("stderrthreshold", "INFO")                   //nolint:errcheck // flag is registered by klog.InitFlags above
 	c.PersistentFlags().AddGoFlagSet(flag.CommandLine)
 
 	return c

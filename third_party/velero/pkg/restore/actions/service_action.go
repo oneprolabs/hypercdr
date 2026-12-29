@@ -21,15 +21,15 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	corev1api "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 
-	"github.com/vmware-tanzu/velero/pkg/plugin/velero"
-	"github.com/vmware-tanzu/velero/pkg/util/boolptr"
+	"github.com/velero-io/velero/pkg/plugin/velero"
+	"github.com/velero-io/velero/pkg/util/boolptr"
 )
 
 const annotationLastAppliedConfig = "kubectl.kubernetes.io/last-applied-configuration"
@@ -94,21 +94,18 @@ func deleteHealthCheckNodePort(service *corev1api.Service) error {
 
 	// Search HealthCheckNodePort from server's last-applied-configuration
 	// annotation(HealthCheckNodePort is specified by `kubectl apply` command)
-	lastAppliedConfig, ok := service.Annotations[annotationLastAppliedConfig]
-	if ok {
-		appliedServiceUnstructured := new(map[string]any)
-		if err := json.Unmarshal([]byte(lastAppliedConfig), appliedServiceUnstructured); err != nil {
+	if lastAppliedConfig, ok := service.Annotations[annotationLastAppliedConfig]; ok {
+		var appliedConfig struct {
+			Spec struct {
+				HealthCheckNodePort *int32 `json:"healthCheckNodePort"`
+			} `json:"spec"`
+		}
+
+		if err := json.Unmarshal([]byte(lastAppliedConfig), &appliedConfig); err != nil {
 			return errors.WithStack(err)
 		}
 
-		healthCheckNodePort, exist, err := unstructured.NestedFloat64(*appliedServiceUnstructured, "spec", "healthCheckNodePort")
-		if err != nil {
-			return errors.WithStack(err)
-		}
-
-		// Found healthCheckNodePort in lastAppliedConfig annotation,
-		// and the value is not 0. No need to delete, return.
-		if exist && healthCheckNodePort != 0 {
+		if appliedConfig.Spec.HealthCheckNodePort != nil && *appliedConfig.Spec.HealthCheckNodePort != 0 {
 			return nil
 		}
 	}
@@ -120,7 +117,7 @@ func deleteHealthCheckNodePort(service *corev1api.Service) error {
 			continue
 		}
 		fields := new(map[string]any)
-		if err := json.Unmarshal(entry.FieldsV1.Raw, fields); err != nil {
+		if err := json.Unmarshal(entry.FieldsV1.GetRawBytes(), fields); err != nil {
 			return errors.WithStack(err)
 		}
 
@@ -197,7 +194,7 @@ func deleteNodePorts(service *corev1api.Service) error {
 							// unnamed port
 							unnamedPortInts.Insert(nodePortInt)
 						} else {
-							explicitNodePorts.Insert(portName.(string))
+							explicitNodePorts.Insert(fmt.Sprint(portName))
 						}
 					}
 				}
@@ -225,7 +222,7 @@ func deleteNodePorts(service *corev1api.Service) error {
 			continue
 		}
 		fields := new(map[string]any)
-		if err := json.Unmarshal(entry.FieldsV1.Raw, fields); err != nil {
+		if err := json.Unmarshal(entry.FieldsV1.GetRawBytes(), fields); err != nil {
 			return errors.WithStack(err)
 		}
 

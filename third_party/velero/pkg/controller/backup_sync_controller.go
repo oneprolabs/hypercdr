@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -33,13 +33,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/constant"
-	"github.com/vmware-tanzu/velero/pkg/label"
-	"github.com/vmware-tanzu/velero/pkg/persistence"
-	"github.com/vmware-tanzu/velero/pkg/plugin/clientmgmt"
-	"github.com/vmware-tanzu/velero/pkg/util/kube"
-	veleroutil "github.com/vmware-tanzu/velero/pkg/util/velero"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/constant"
+	"github.com/velero-io/velero/pkg/label"
+	"github.com/velero-io/velero/pkg/persistence"
+	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
+	"github.com/velero-io/velero/pkg/podvolume"
+	"github.com/velero-io/velero/pkg/util/kube"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -95,18 +96,6 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.Errorf("BackupStorageLocation is in unavailable state, skip syncing backup from it.")
 		return ctrl.Result{}, nil
 	}
-	onDemand := onDemandStorage(location)
-	if onDemand && !storageRequestPending(location, "sync") {
-		return ctrl.Result{}, nil
-	}
-	syncSucceeded := false
-	if onDemand {
-		defer func() {
-			if err := completeStorageRequest(ctx, b.client, location, "sync", syncSucceeded); err != nil {
-				log.WithError(err).Error("Failed to acknowledge requested backup sync")
-			}
-		}()
-	}
 
 	pluginManager := b.newPluginManager(log)
 	defer pluginManager.CleanupClients()
@@ -120,16 +109,7 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// get a list of all the backups that are stored in the backup storage location
-	var res []string
-	if onDemand {
-		name := location.Annotations["hypercdr.io/sync-backup"]
-		if name == "" {
-			return ctrl.Result{}, errors.New("requested backup name is required")
-		}
-		res = []string{name}
-	} else {
-		res, err = backupStore.ListBackups()
-	}
+	res, err := backupStore.ListBackups()
 	if err != nil {
 		log.WithError(err).Error("Error listing backups in backup store")
 		return ctrl.Result{}, nil
@@ -157,9 +137,6 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		clusterBackupsSet.Insert(b.Name)
 	}
 	backupsToSync := backupStoreBackups.Difference(clusterBackupsSet)
-	if onDemand {
-		backupsToSync = backupStoreBackups
-	}
 
 	if count := backupsToSync.Len(); count > 0 {
 		log.Infof("Found %v backups in the backup location that do not exist in the cluster and need to be synced", count)
@@ -175,15 +152,9 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exist, err := backupStore.BackupExists(location.Spec.ObjectStorage.Bucket, backupName)
 		if err != nil {
 			log.WithError(errors.WithStack(err)).Error("Error checking backup exist from backup store")
-			if onDemand {
-				return ctrl.Result{}, err
-			}
 			continue
 		}
 		if !exist {
-			if onDemand {
-				return ctrl.Result{}, errors.New("requested backup does not exist in storage")
-			}
 			log.Debugf("backup %s doesn't exist in backup store, skip", backupName)
 			continue
 		}
@@ -191,23 +162,52 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		backup, err := backupStore.GetBackupMetadata(backupName)
 		if err != nil {
 			log.WithError(errors.WithStack(err)).Error("Error getting backup metadata from backup store")
-			if onDemand {
-				return ctrl.Result{}, err
-			}
 			continue
 		}
 
-		if backup.Status.Phase == velerov1api.BackupPhaseWaitingForPluginOperations ||
-			backup.Status.Phase == velerov1api.BackupPhaseWaitingForPluginOperationsPartiallyFailed ||
-			backup.Status.Phase == velerov1api.BackupPhaseFinalizing ||
-			backup.Status.Phase == velerov1api.BackupPhaseFinalizingPartiallyFailed {
+		// Only sync backup metadata that has reached a phase Velero itself writes to
+		// object storage. Anything else (including an empty or New phase) would be
+		// created in the cluster as a backup that still looks pending, which the backup
+		// queue controller would then pick up and run as if it were a newly requested
+		// backup.
+		switch backup.Status.Phase {
+		case velerov1api.BackupPhaseCompleted,
+			velerov1api.BackupPhasePartiallyFailed,
+			velerov1api.BackupPhaseFailed:
+			// finished backups are synced as-is
+		case velerov1api.BackupPhaseWaitingForPluginOperations,
+			velerov1api.BackupPhaseWaitingForPluginOperationsPartiallyFailed,
+			velerov1api.BackupPhaseFinalizing,
+			velerov1api.BackupPhaseFinalizingPartiallyFailed:
 			if backup.Status.Expiration == nil || backup.Status.Expiration.After(time.Now()) {
 				log.Debugf("Skipping non-expired incomplete backup %v", backup.Name)
 				continue
 			}
 			log.Debugf("%v Backup is past expiration, syncing for garbage collection", backup.Status.Phase)
 			backup.Status.Phase = velerov1api.BackupPhasePartiallyFailed
+		default:
+			log.Infof("Skipping backup %v, phase %q in the backup store is not a phase that can be synced", backup.Name, backup.Status.Phase)
+			continue
 		}
+
+		// process the pod volume backups from object store, if any
+		podVolumeBackups, err := backupStore.GetPodVolumeBackups(backupName)
+		if err != nil {
+			log.WithError(errors.WithStack(err)).Error("Error getting pod volume backups for this backup from backup store")
+			continue
+		}
+
+		if err := podvolume.ValidateUploaders(podVolumeBackups); err != nil {
+			log.WithError(err).Debug("Skipping backup on PVB uploader validation failure")
+			continue
+		}
+
+		// A synced backup is a record of a backup that already ran somewhere else, not
+		// a backup to run here. Hooks are only read while a backup is being executed,
+		// so they have no consumer for a synced backup and are dropped rather than
+		// stored as an executable payload.
+		backup.Spec.Hooks = velerov1api.BackupHooks{}
+
 		backup.Namespace = b.namespace
 		backup.ResourceVersion = ""
 
@@ -228,35 +228,26 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		switch {
 		case err != nil && apierrors.IsAlreadyExists(err):
 			log.Debug("Backup already exists in cluster")
-			if !onDemand {
-				continue
-			}
-			if err := b.client.Get(ctx, client.ObjectKeyFromObject(backup), backup); err != nil {
-				return ctrl.Result{}, err
-			}
+			continue
 		case err != nil && !apierrors.IsAlreadyExists(err):
 			log.WithError(errors.WithStack(err)).Error("Error syncing backup into cluster")
-			if onDemand {
-				return ctrl.Result{}, err
-			}
 			continue
 		default:
 			log.Info("Successfully synced backup into cluster")
 		}
 
-		// process the pod volume backups from object store, if any
-		podVolumeBackups, err := backupStore.GetPodVolumeBackups(backupName)
-		if err != nil {
-			log.WithError(errors.WithStack(err)).Error("Error getting pod volume backups for this backup from backup store")
-			if onDemand {
-				return ctrl.Result{}, err
-			}
-			continue
-		}
-
 		for _, podVolumeBackup := range podVolumeBackups {
 			log := log.WithField("podVolumeBackup", podVolumeBackup.Name)
 			log.Debug("Checking this pod volume backup to see if it needs to be synced into the cluster")
+
+			switch podVolumeBackup.Status.Phase {
+			case velerov1api.PodVolumeBackupPhaseCompleted,
+				velerov1api.PodVolumeBackupPhaseFailed,
+				velerov1api.PodVolumeBackupPhaseCanceled:
+			default:
+				log.Infof("Skipping pod volume backup %v, phase %q in the backup store is not a phase that can be synced", podVolumeBackup.Name, podVolumeBackup.Status.Phase)
+				continue
+			}
 
 			for i, ownerRef := range podVolumeBackup.OwnerReferences {
 				if ownerRef.APIVersion == velerov1api.SchemeGroupVersion.String() && ownerRef.Kind == "Backup" && ownerRef.Name == backup.Name {
@@ -280,9 +271,6 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				continue
 			case err != nil && !apierrors.IsAlreadyExists(err):
 				log.WithError(errors.WithStack(err)).Error("Error syncing pod volume backup into cluster")
-				if onDemand {
-					return ctrl.Result{}, err
-				}
 				continue
 			default:
 				log.Debug("Synced pod volume backup into cluster")
@@ -290,9 +278,7 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
-	if !onDemand {
-		b.deleteOrphanedBackups(ctx, location.Name, backupStoreBackups, log)
-	}
+	b.deleteOrphanedBackups(ctx, location.Name, backupStoreBackups, log)
 
 	// update the location's last-synced time field
 	statusPatch := client.MergeFrom(location.DeepCopy())
@@ -301,7 +287,6 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.WithError(errors.WithStack(err)).Error("Error patching backup location's last-synced time")
 		return ctrl.Result{}, nil
 	}
-	syncSucceeded = true
 
 	return ctrl.Result{}, nil
 }
@@ -321,11 +306,11 @@ func (b *backupSyncReconciler) filterBackupOwnerReferences(ctx context.Context, 
 			case err != nil && apierrors.IsNotFound(err):
 				log.Warnf("Removing missing schedule ownership reference %s/%s from backup", backup.Namespace, v.Name)
 				continue
+			case err != nil && !apierrors.IsNotFound(err):
+				log.WithError(errors.WithStack(err)).Error("Error finding schedule ownership reference, keeping schedule on backup")
 			case schedule.UID != v.UID:
 				log.Warnf("Removing schedule ownership reference with mismatched UIDs. Expected %s, got %s", v.UID, schedule.UID)
 				continue
-			case err != nil && !apierrors.IsNotFound(err):
-				log.WithError(errors.WithStack(err)).Error("Error finding schedule ownership reference, keeping schedule on backup")
 			}
 		default:
 			log.Warnf("Unable to check ownership reference for unknown kind, %s", v.Kind)
@@ -354,9 +339,7 @@ func (b *backupSyncReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	return ctrl.NewControllerManagedBy(mgr).
 		// Filter all BSL events, because this controller is supposed to run periodically, not by event.
-		For(&velerov1api.BackupStorageLocation{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
-			return onDemandStorage(object) && storageRequestPending(object, "sync")
-		}))).
+		For(&velerov1api.BackupStorageLocation{}, builder.WithPredicates(kube.FalsePredicate{})).
 		WatchesRawSource(backupSyncSource).
 		Named(constant.ControllerBackupSync).
 		Complete(b)
@@ -435,9 +418,6 @@ func backupSyncSourceOrderFunc(objList client.ObjectList) client.ObjectList {
 }
 
 func (b *backupSyncReconciler) locationFilterFunc(location *velerov1api.BackupStorageLocation) bool {
-	if onDemandStorage(location) {
-		return storageRequestPending(location, "sync")
-	}
 	syncPeriod := b.defaultBackupSyncPeriod
 	if location.Spec.BackupSyncPeriod != nil {
 		syncPeriod = location.Spec.BackupSyncPeriod.Duration

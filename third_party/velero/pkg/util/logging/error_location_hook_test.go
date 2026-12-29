@@ -20,7 +20,7 @@ import (
 	"errors"
 	"testing"
 
-	pkgerrs "github.com/pkg/errors"
+	pkgerrs "github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,7 +55,7 @@ func TestFire(t *testing.T) {
 			expectedEntryFields: map[string]any{
 				logrus.ErrorKey:    pkgerrs.New("a pkg/errors error"),
 				errorFileField:     "",
-				errorFunctionField: "github.com/vmware-tanzu/velero/pkg/util/logging.TestFire",
+				errorFunctionField: "github.com/velero-io/velero/pkg/util/logging.TestFire",
 			},
 		},
 		{

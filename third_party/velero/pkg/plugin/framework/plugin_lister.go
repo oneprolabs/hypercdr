@@ -19,12 +19,12 @@ package framework
 import (
 	"context"
 
+	"github.com/cockroachdb/errors"
 	plugin "github.com/hashicorp/go-plugin"
-	"github.com/pkg/errors"
 	"google.golang.org/grpc"
 
-	"github.com/vmware-tanzu/velero/pkg/plugin/framework/common"
-	proto "github.com/vmware-tanzu/velero/pkg/plugin/generated"
+	"github.com/velero-io/velero/pkg/plugin/framework/common"
+	proto "github.com/velero-io/velero/pkg/plugin/generated"
 )
 
 // PluginIdentifier uniquely identifies a plugin by command, kind, and name.

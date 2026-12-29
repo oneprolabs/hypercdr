@@ -18,21 +18,19 @@ package repository
 
 import (
 	"context"
+	"crypto/fips140"
 	"fmt"
-	"os"
-	"strconv"
 	"time"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/vmware-tanzu/velero/internal/credentials"
-	"github.com/vmware-tanzu/velero/internal/persistentcache"
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/repository"
-	"github.com/vmware-tanzu/velero/pkg/repository/provider"
-	"github.com/vmware-tanzu/velero/pkg/util/filesystem"
+	"github.com/velero-io/velero/internal/credentials"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/repository"
+	"github.com/velero-io/velero/pkg/repository/provider"
+	"github.com/velero-io/velero/pkg/util/filesystem"
 )
 
 // Manager manages backup repositories.
@@ -112,10 +110,6 @@ func NewManager(
 		log:        log,
 	}
 
-	mgr.providers[velerov1api.BackupRepositoryTypeRestic] = provider.NewResticRepositoryProvider(credentials.CredentialGetter{
-		FromFile:   credentialFileStore,
-		FromSecret: credentialSecretStore,
-	}, mgr.fileSystem, mgr.log)
 	mgr.providers[velerov1api.BackupRepositoryTypeKopia] = provider.NewUnifiedRepoProvider(credentials.CredentialGetter{
 		FromFile:   credentialFileStore,
 		FromSecret: credentialSecretStore,
@@ -180,7 +174,13 @@ func (m *manager) PrepareRepo(repo *velerov1api.BackupRepository) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	return prd.PrepareRepo(context.Background(), param)
+
+	// Disable FIPS-140 compliance check, because Kopia doesn't support FIPS-140 yet.
+	var prepareErr error
+	fips140.WithoutEnforcement(func() {
+		prepareErr = prd.PrepareRepo(context.Background(), param)
+	})
+	return prepareErr
 }
 
 func (m *manager) PruneRepo(repo *velerov1api.BackupRepository) error {
@@ -194,19 +194,6 @@ func (m *manager) PruneRepo(repo *velerov1api.BackupRepository) error {
 	param, err := m.assembleRepoParam(repo)
 	if err != nil {
 		return errors.WithStack(err)
-	}
-	if repo.Spec.RepositoryType == velerov1api.BackupRepositoryTypeKopia && os.Getenv("HCDR_CACHE_PERSISTENCE") == "true" {
-		budget, parseErr := strconv.ParseInt(os.Getenv("HCDR_CACHE_BUDGET_BYTES"), 10, 64)
-		if parseErr == nil {
-			lease, cacheErr := persistentcache.Acquire(persistentcache.Root, string(param.BackupLocation.UID)+"/"+string(repo.UID)+"/maintenance", budget)
-			if cacheErr == nil {
-				defer lease.Close()
-				param.CacheDir = lease.Path
-				m.log.Info("Using persistent Kopia maintenance cache")
-			} else {
-				m.log.WithError(cacheErr).Warn("Persistent maintenance cache unavailable; using temporary cache")
-			}
-		}
 	}
 
 	if err := prd.BoostRepoConnect(context.Background(), param); err != nil {
@@ -244,11 +231,11 @@ func (m *manager) Forget(ctx context.Context, repo *velerov1api.BackupRepository
 		return errors.WithStack(err)
 	}
 
-	if err := prd.BoostRepoConnect(context.Background(), param); err != nil {
+	if err := prd.BoostRepoConnect(ctx, param); err != nil {
 		return errors.WithStack(err)
 	}
 
-	return prd.Forget(context.Background(), snapshot, param)
+	return prd.Forget(ctx, snapshot, param)
 }
 
 func (m *manager) BatchForget(ctx context.Context, repo *velerov1api.BackupRepository, snapshots []string) []error {
@@ -264,11 +251,20 @@ func (m *manager) BatchForget(ctx context.Context, repo *velerov1api.BackupRepos
 		return []error{errors.WithStack(err)}
 	}
 
-	if err := prd.BoostRepoConnect(context.Background(), param); err != nil {
-		return []error{errors.WithStack(err)}
+	// Disable FIPS-140 compliance check, because Kopia doesn't support FIPS-140 yet.
+	var connectErr error
+	fips140.WithoutEnforcement(func() {
+		connectErr = prd.BoostRepoConnect(ctx, param)
+	})
+	if connectErr != nil {
+		return []error{errors.WithStack(connectErr)}
 	}
 
-	return prd.BatchForget(context.Background(), snapshots, param)
+	forgetErr := make([]error, 0)
+	fips140.WithoutEnforcement(func() {
+		forgetErr = prd.BatchForget(ctx, snapshots, param)
+	})
+	return forgetErr
 }
 
 func (m *manager) DefaultMaintenanceFrequency(repo *velerov1api.BackupRepository) (time.Duration, error) {
@@ -291,8 +287,6 @@ func (m *manager) ClientSideCacheLimit(repo *velerov1api.BackupRepository) (int6
 
 func (m *manager) getRepositoryProvider(repo *velerov1api.BackupRepository) (provider.Provider, error) {
 	switch repo.Spec.RepositoryType {
-	case "", velerov1api.BackupRepositoryTypeRestic:
-		return m.providers[velerov1api.BackupRepositoryTypeRestic], nil
 	case velerov1api.BackupRepositoryTypeKopia:
 		return m.providers[velerov1api.BackupRepositoryTypeKopia], nil
 	default:

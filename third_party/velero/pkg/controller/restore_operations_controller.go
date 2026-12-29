@@ -20,7 +20,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,14 +30,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/constant"
-	"github.com/vmware-tanzu/velero/pkg/itemoperation"
-	"github.com/vmware-tanzu/velero/pkg/itemoperationmap"
-	"github.com/vmware-tanzu/velero/pkg/metrics"
-	"github.com/vmware-tanzu/velero/pkg/persistence"
-	"github.com/vmware-tanzu/velero/pkg/plugin/clientmgmt"
-	"github.com/vmware-tanzu/velero/pkg/util/kube"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/constant"
+	"github.com/velero-io/velero/pkg/itemoperation"
+	"github.com/velero-io/velero/pkg/itemoperationmap"
+	"github.com/velero-io/velero/pkg/metrics"
+	"github.com/velero-io/velero/pkg/persistence"
+	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
+	"github.com/velero-io/velero/pkg/util/kube"
 )
 
 const (
@@ -282,11 +282,7 @@ func getRestoreItemOperationProgress(
 				failedCount++
 				continue
 			}
-			now := time.Now()
-			if operation.Status.ObserveProgress(operationProgress.NCompleted, operationProgress.Started, now) {
-				changes = true
-			}
-			if operation.Status.NCompleted < operationProgress.NCompleted {
+			if operation.Status.NCompleted != operationProgress.NCompleted {
 				operation.Status.NCompleted = operationProgress.NCompleted
 				changes = true
 			}
@@ -329,8 +325,8 @@ func getRestoreItemOperationProgress(
 				completedCount++
 				continue
 			}
-			// Cancel when the operation has made no progress for its timeout period.
-			if operation.Status.ProgressTimedOut(now, restore.Spec.ItemOperationTimeout.Duration) {
+			// cancel operation if past timeout period
+			if operation.Status.Created.Time.Add(restore.Spec.ItemOperationTimeout.Duration).Before(time.Now()) {
 				_ = ria.Cancel(operation.Spec.OperationID, restore)
 				operation.Status.Phase = itemoperation.OperationPhaseFailed
 				operation.Status.Error = "Asynchronous action timed out"

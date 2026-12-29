@@ -17,16 +17,19 @@ limitations under the License.
 package podvolume
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	corev1api "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/podvolume/configs"
-	repotypes "github.com/vmware-tanzu/velero/pkg/repository/types"
-	"github.com/vmware-tanzu/velero/pkg/uploader"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/label"
+	"github.com/velero-io/velero/pkg/podvolume/configs"
+	repotypes "github.com/velero-io/velero/pkg/repository/types"
+	"github.com/velero-io/velero/pkg/uploader"
 )
 
 const (
@@ -62,12 +65,12 @@ func GetVolumeBackupsForPod(podVolumeBackups []*velerov1api.PodVolumeBackup, pod
 
 // GetPvbRepositoryType returns the repositoryType according to the PVB information
 func GetPvbRepositoryType(pvb *velerov1api.PodVolumeBackup) string {
-	return getRepositoryType(pvb.Spec.UploaderType)
+	return getRepositoryType()
 }
 
 // GetPvrRepositoryType returns the repositoryType according to the PVR information
 func GetPvrRepositoryType(pvr *velerov1api.PodVolumeRestore) string {
-	return getRepositoryType(pvr.Spec.UploaderType)
+	return getRepositoryType()
 }
 
 // getVolumeBackupInfoForPod returns a map, of volume name -> VolumeBackupInfo,
@@ -87,8 +90,8 @@ func getVolumeBackupInfoForPod(podVolumeBackups []*velerov1api.PodVolumeBackup, 
 		}
 
 		// If the volume came from a projected or DownwardAPI source, skip its restore.
-		// This allows backups affected by https://github.com/vmware-tanzu/velero/issues/3863
-		// or https://github.com/vmware-tanzu/velero/issues/4053 to be restored successfully.
+		// This allows backups affected by https://github.com/velero-io/velero/issues/3863
+		// or https://github.com/velero-io/velero/issues/4053 to be restored successfully.
 		if volumeHasNonRestorableSource(pvb.Spec.Volume, pod.Spec.Volumes) {
 			continue
 		}
@@ -97,7 +100,7 @@ func getVolumeBackupInfoForPod(podVolumeBackups []*velerov1api.PodVolumeBackup, 
 			snapshotID:     pvb.Status.SnapshotID,
 			snapshotSize:   pvb.Status.Progress.TotalBytes,
 			uploaderType:   getUploaderTypeOrDefault(pvb.Spec.UploaderType),
-			repositoryType: getRepositoryType(pvb.Spec.UploaderType),
+			repositoryType: getRepositoryType(),
 		}
 	}
 
@@ -111,7 +114,7 @@ func getVolumeBackupInfoForPod(podVolumeBackups []*velerov1api.PodVolumeBackup, 
 	}
 
 	for k, v := range fromAnnntation {
-		volumes[k] = volumeBackupInfo{v, 0, uploader.ResticType, velerov1api.BackupRepositoryTypeRestic}
+		volumes[k] = volumeBackupInfo{v, 0, uploader.KopiaType, velerov1api.BackupRepositoryTypeKopia}
 	}
 
 	return volumes
@@ -135,7 +138,7 @@ func GetSnapshotIdentifier(podVolumeBackups *velerov1api.PodVolumeBackupList) ma
 			VolumeNamespace:       item.Spec.Pod.Namespace,
 			BackupStorageLocation: item.Spec.BackupStorageLocation,
 			SnapshotID:            item.Status.SnapshotID,
-			RepositoryType:        getRepositoryType(item.Spec.UploaderType),
+			RepositoryType:        getRepositoryType(),
 			UploaderType:          item.Spec.UploaderType,
 			Source:                item.Status.Path,
 			RepoIdentifier:        item.Spec.RepoIdentifier,
@@ -164,27 +167,14 @@ func getUploaderTypeOrDefault(uploaderType string) string {
 	if uploaderType != "" {
 		return uploaderType
 	}
-	return uploader.ResticType
+	return uploader.KopiaType
 }
 
-// getRepositoryType returns the hardcode repositoryType for different backup methods - Restic or Kopia,uploaderType
-// indicates the method.
-// For Restic backup method, it is always hardcode to BackupRepositoryTypeRestic, never changed.
-// For Kopia backup method, this means we hardcode repositoryType as BackupRepositoryTypeKopia for Unified Repo,
-// at present (Kopia backup method is using Unified Repo). However, it doesn't mean we could deduce repositoryType
-// from uploaderType for Unified Repo.
-// TODO: post v1.10, refactor this function for Kopia backup method. In future, when we have multiple implementations of
-// Unified Repo (besides Kopia), we will add the repositoryType to BSL, because by then, we are not able to hardcode
-// the repositoryType to BackupRepositoryTypeKopia for Unified Repo.
-func getRepositoryType(uploaderType string) string {
-	switch uploaderType {
-	case "", uploader.ResticType:
-		return velerov1api.BackupRepositoryTypeRestic
-	case uploader.KopiaType:
-		return velerov1api.BackupRepositoryTypeKopia
-	default:
-		return ""
-	}
+// getRepositoryType returns the hardcode repositoryType.
+// TODO: In future, when we have multiple implementations of Unified Repo (besides Kopia), we will add the repositoryType to BSL,
+// because by then, we are not able to hardcode the repositoryType to BackupRepositoryTypeKopia for Unified Repo.
+func getRepositoryType() string {
+	return velerov1api.BackupRepositoryTypeKopia
 }
 
 func isPVBMatchPod(pvb *velerov1api.PodVolumeBackup, podName string, namespace string) bool {
@@ -227,4 +217,30 @@ func getPodSnapshotAnnotations(obj metav1.Object) map[string]string {
 	}
 
 	return res
+}
+
+// ValidateUploaders checks that every PVB uses a supported uploader.
+func ValidateUploaders(pvbs []*velerov1api.PodVolumeBackup) error {
+	for _, pvb := range pvbs {
+		if _, err := uploader.ValidateUploaderType(pvb.Spec.UploaderType); err != nil {
+			return fmt.Errorf("pod volume backup %q: %w", pvb.Name, err)
+		}
+	}
+
+	return nil
+}
+
+// ValidateBackupUploadersIfAny checks the backup's in-cluster PVBs before processing.
+func ValidateBackupUploadersIfAny(ctx context.Context, kbClient client.Client, backup *velerov1api.Backup) error {
+	var pvbList velerov1api.PodVolumeBackupList
+	if err := kbClient.List(ctx, &pvbList, client.InNamespace(backup.Namespace), client.MatchingLabels{velerov1api.BackupNameLabel: label.GetValidName(backup.Name)}); err != nil {
+		return fmt.Errorf("error listing pod volume backups for backup %q: %w", backup.Name, err)
+	}
+
+	pvbs := make([]*velerov1api.PodVolumeBackup, 0, len(pvbList.Items))
+	for i := range pvbList.Items {
+		pvbs = append(pvbs, &pvbList.Items[i])
+	}
+
+	return ValidateUploaders(pvbs)
 }

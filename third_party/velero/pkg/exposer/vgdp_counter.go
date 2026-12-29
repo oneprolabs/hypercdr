@@ -2,15 +2,16 @@ package exposer
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 
-	"github.com/pkg/errors"
+	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 
-	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	velerov2alpha1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v2alpha1"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	velerov2alpha1api "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
 
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
@@ -23,6 +24,7 @@ type dynamicQueueLength struct {
 }
 
 type VgdpCounter struct {
+	lock               sync.Mutex
 	client             ctlclient.Client
 	allowedQueueLength int
 
@@ -164,6 +166,9 @@ func (w *VgdpCounter) initListeners(ctx context.Context, mgr manager.Manager) er
 }
 
 func (w *VgdpCounter) IsConstrained(ctx context.Context, log logrus.FieldLogger) bool {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+
 	id := atomic.LoadUint64(&w.duState.changeID)
 	if id != w.duCacheState.changeID {
 		duList := &velerov2alpha1api.DataUploadList{}
