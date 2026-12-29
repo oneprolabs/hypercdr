@@ -122,6 +122,23 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 			return Task{}, err
 		}
 	}
+	pointID := input.RestorePointID
+	if pointID == "" {
+		pointID, _ = input.Payload["restorePointId"].(string)
+	}
+	pointRecovery := pointID != "" && (input.Type == "drill" || input.Type == "restore" || input.Type == "takeover")
+	if pointRecovery {
+		// Plan cleanup locks the plan before updating its restore points.
+		// Follow that order even when the task only identifies a point.
+		if _, err := tx.Exec(`
+			select id from protection_plans
+			where tenant_id=$2 and id = (
+				select protection_plan_id from restore_points where id=$1 and tenant_id=$2
+			) for update
+		`, pointID, tenantID); err != nil {
+			return Task{}, err
+		}
+	}
 	if err := validateTaskReferences(tx, input, tenantID); err != nil {
 		return Task{}, err
 	}
@@ -220,23 +237,11 @@ func (s *PostgresStore) CreateTask(input TaskInput) (Task, error) {
 			return Task{}, ErrRestorePointLocked
 		}
 	}
-	pointID := input.RestorePointID
-	if pointID == "" {
-		pointID, _ = input.Payload["restorePointId"].(string)
-	}
-	if pointID != "" && (input.Type == "drill" || input.Type == "restore" || input.Type == "takeover") {
-		var pointPlan, state string
+	if pointRecovery {
+		var state string
 		var timestamp time.Time
-		if err := tx.QueryRow(`select coalesce(protection_plan_id::text,''),coalesce(metadata->>'retentionState',''),coalesce(task_created_at,created_at) from restore_points where id=$1 and tenant_id=$2 and status='available'`, pointID, tenantID).Scan(&pointPlan, &state, &timestamp); err != nil {
+		if err := tx.QueryRow(`select coalesce(metadata->>'retentionState',''),coalesce(task_created_at,created_at) from restore_points where id=$1 and tenant_id=$2 and status='available'`, pointID, tenantID).Scan(&state, &timestamp); err != nil {
 			return Task{}, err
-		}
-		if pointPlan != input.ProtectionPlanID {
-			if err := quotaPlanLock(tx, pointPlan); err != nil {
-				return Task{}, err
-			}
-			if err := tx.QueryRow(`select coalesce(metadata->>'retentionState',''),coalesce(task_created_at,created_at) from restore_points where id=$1 and tenant_id=$2 and status='available'`, pointID, tenantID).Scan(&state, &timestamp); err != nil {
-				return Task{}, err
-			}
 		}
 		busy, err := pointBusy(tx, pointID)
 		if err != nil {
