@@ -3,9 +3,12 @@ package kube
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
@@ -250,17 +254,24 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 	probe := func(name, command string) error {
 		no := false
 		user := int64(65532)
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: &corev1.PodSecurityContext{RunAsUser: &user, RunAsGroup: &user, FSGroup: &user, RunAsNonRoot: func() *bool { value := true; return &value }()}, Containers: []corev1.Container{{Name: "probe", Image: image, Command: []string{"/comm-agent", "storage-validation-probe", command, "/data"}, SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: func() *bool { value := true; return &value }(), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")}, Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")}}, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: name == "restored"}}}}, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name, ReadOnly: name == "restored"}}}}}}
-		if _, err := r.clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, SecurityContext: &corev1.PodSecurityContext{RunAsUser: &user, RunAsGroup: &user, FSGroup: &user, RunAsNonRoot: func() *bool { value := true; return &value }()}, Containers: []corev1.Container{{Name: "probe", Image: image, TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError, Command: []string{"/comm-agent", "storage-validation-probe", command, "/data"}, SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: func() *bool { value := true; return &value }(), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")}, Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")}}, VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: name == "restored"}}}}, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name, ReadOnly: name == "restored"}}}}}}
+		if name == "restored" && result.Driver == "ebs.csi.eks.amazonaws.com" {
+			// The read-only snapshot clone retains the source pod's SELinux labels.
+			// An explicit per-run level lets EBS CSI label the mount without rewriting files.
+			pod.Spec.SecurityContext.SELinuxOptions = &corev1.SELinuxOptions{Level: storageValidationSELinuxLevel(digest)}
+		}
+		current, err := r.clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
+		if err != nil {
 			return err
 		}
-		return wait.PollUntilContextCancel(ctx, time.Second, true, func(check context.Context) (bool, error) {
-			current, err := r.clientset.CoreV1().Pods(namespace).Get(check, name, metav1.GetOptions{})
+		err = wait.PollUntilContextCancel(ctx, time.Second, true, func(check context.Context) (bool, error) {
+			updated, err := r.clientset.CoreV1().Pods(namespace).Get(check, name, metav1.GetOptions{})
 			if err != nil {
 				return false, err
 			}
+			current = updated
 			if current.Status.Phase == corev1.PodFailed {
-				return false, fmt.Errorf("probe failed: %s %s", current.Status.Reason, current.Status.Message)
+				return false, storageValidationProbeFailure(current)
 			}
 			for _, status := range current.Status.ContainerStatuses {
 				if status.State.Waiting != nil && (status.State.Waiting.Reason == "ImagePullBackOff" || status.State.Waiting.Reason == "InvalidImageName" || status.State.Waiting.Reason == "CreateContainerConfigError") {
@@ -269,6 +280,10 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 			}
 			return current.Status.Phase == corev1.PodSucceeded, nil
 		})
+		if errors.Is(err, context.DeadlineExceeded) {
+			return r.storageValidationProbeTimeout(current, err)
+		}
+		return err
 	}
 	if !stage("provision-source", func() error { return claim("source", probeStorageClass, false) }) {
 		return
@@ -329,4 +344,62 @@ func (r *KubernetesClusterReader) validateStorageClass(ctx context.Context, agen
 	}
 	result.Status = "passed"
 	return
+}
+
+func storageValidationProbeFailure(pod *corev1.Pod) error {
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.Name != "probe" || status.State.Terminated == nil {
+			continue
+		}
+		terminated := status.State.Terminated
+		summary := fmt.Sprintf("probe container exited with code %d", terminated.ExitCode)
+		if terminated.Reason != "" {
+			summary += " (" + terminated.Reason + ")"
+		}
+		if message := strings.TrimSpace(terminated.Message); message != "" {
+			summary += ": " + message
+		}
+		return fmt.Errorf("%s", summary)
+	}
+	if message := strings.TrimSpace(pod.Status.Reason + " " + pod.Status.Message); message != "" {
+		return fmt.Errorf("probe pod failed: %s", message)
+	}
+	return fmt.Errorf("probe pod failed without a container termination status")
+}
+
+func (r *KubernetesClusterReader) storageValidationProbeTimeout(pod *corev1.Pod, cause error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	selector := fields.SelectorFromSet(fields.Set{"involvedObject.uid": string(pod.UID), "type": corev1.EventTypeWarning})
+	events, err := r.clientset.CoreV1().Events(pod.Namespace).List(ctx, metav1.ListOptions{FieldSelector: selector.String()})
+	var latest *corev1.Event
+	if err == nil {
+		for index := range events.Items {
+			event := &events.Items[index]
+			if latest == nil || event.LastTimestamp.After(latest.LastTimestamp.Time) {
+				latest = event
+			}
+		}
+	}
+	if latest != nil {
+		return fmt.Errorf("probe pod %s (%s): %s: %s: %w", pod.Name, pod.Status.Phase, latest.Reason, latest.Message, cause)
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse && condition.Message != "" {
+			return fmt.Errorf("probe pod %s (%s): %s: %w", pod.Name, pod.Status.Phase, condition.Message, cause)
+		}
+	}
+	return fmt.Errorf("probe pod %s (%s): %w", pod.Name, pod.Status.Phase, cause)
+}
+
+func storageValidationSELinuxLevel(digest [sha256.Size]byte) string {
+	first := binary.BigEndian.Uint16(digest[:2]) % 1024
+	second := binary.BigEndian.Uint16(digest[2:4]) % 1023
+	if second >= first {
+		second++
+	}
+	if first > second {
+		first, second = second, first
+	}
+	return fmt.Sprintf("s0:c%d,c%d", first, second)
 }
