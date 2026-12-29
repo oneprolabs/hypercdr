@@ -42,6 +42,7 @@ else:
             docker.write_text('#!/bin/sh\nexit 0\n')
             docker.chmod(0o755)
             env = dict(os.environ, PATH=f'{binary}:'+os.environ['PATH'], TEST_PACKAGE=str(package), TEST_VERSION=version, TEST_TAG=tag)
+            env["HCDR_DEFAULT_ADMIN_PASSWORD"] = "Fixture-Only-Password-123!"
             result = subprocess.run(['bash', str(ROOT/'deploy/online/install.sh'), '--version', requested, '--base-url', 'https://example.test', '--yes'], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             self.assertEqual(marker.read_text(), version)
