@@ -167,3 +167,13 @@ func TestCanceledSnapshotUploadExplainsObservedCause(t *testing.T) {
 		}
 	}
 }
+
+func TestCanceledSnapshotUploadWithoutStatusMessage(t *testing.T) {
+	volume := map[string]any{"items": []map[string]any{{
+		"phase": "Canceled", "namespace": "app", "volume": "data", "name": "upload",
+	}}}
+	want := "app/data (upload): Volume backup was canceled before data transfer completed."
+	if got := backupVolumeFailureMessage(volume); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

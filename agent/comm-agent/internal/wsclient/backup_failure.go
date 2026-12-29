@@ -130,6 +130,14 @@ func backupVolumeFailureMessage(volume map[string]any) string {
 					message = "The backup mover Pod stopped before the CSI volume backup completed. Check its provisioning, attachment and mount events, then retry. " + message
 				}
 			}
+			if strings.TrimSpace(message) == "" {
+				phase := stringFromAny(item["phase"])
+				if strings.EqualFold(phase, "Canceled") {
+					message = "Volume backup was canceled before data transfer completed."
+				} else {
+					message = fmt.Sprintf("Volume backup ended in phase %s. Inspect the volume operation events and node-agent logs.", phase)
+				}
+			}
 			failures = append(failures, fmt.Sprintf("%s/%s (%s): %s", stringFromAny(item["namespace"]), stringFromAny(item["volume"]), stringFromAny(item["name"]), message))
 		}
 	}
