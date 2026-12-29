@@ -3,6 +3,7 @@ package kube
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -615,6 +616,17 @@ func (r *KubernetesAgentRuntime) cacheCleanupStatus(ctx context.Context, namespa
 	return map[string]any{"status": state, "active": active, "failed": failed, "succeeded": succeeded}
 }
 
+func veleroUpgradePullPolicy(image string) corev1.PullPolicy {
+	_, digest, _ := strings.Cut(image, "@")
+	value, sha256 := strings.CutPrefix(digest, "sha256:")
+	if sha256 && len(value) == 64 {
+		if _, err := hex.DecodeString(value); err == nil {
+			return corev1.PullIfNotPresent
+		}
+	}
+	return corev1.PullAlways
+}
+
 func (r *KubernetesAgentRuntime) UpgradeVelero(ctx context.Context, options VeleroUpgradeOptions) error {
 	namespace := firstNonEmpty(options.Namespace, "hypercdr-agent")
 	deploymentName := firstNonEmpty(options.DeploymentName, "velero")
@@ -640,10 +652,11 @@ func (r *KubernetesAgentRuntime) UpgradeVelero(ctx context.Context, options Vele
 		{"velero-plugin-for-gcp", options.GCPPluginImage},
 	} {
 		if strings.TrimSpace(plugin.image) != "" {
-			initContainers = append(initContainers, map[string]any{"name": plugin.name, "image": plugin.image, "imagePullPolicy": "Always"})
+			initContainers = append(initContainers, map[string]any{"name": plugin.name, "image": plugin.image, "imagePullPolicy": veleroUpgradePullPolicy(plugin.image)})
 		}
 	}
-	serverContainer := map[string]any{"name": "velero", "image": options.Image, "imagePullPolicy": "Always"}
+	pullPolicy := veleroUpgradePullPolicy(options.Image)
+	serverContainer := map[string]any{"name": "velero", "image": options.Image, "imagePullPolicy": pullPolicy}
 	if options.ConcurrentBackups > 0 {
 		serverContainer["args"] = []string{"server", "--default-volumes-to-fs-backup", "--features=EnableCSI", fmt.Sprintf("--concurrent-backups=%d", options.ConcurrentBackups), "--plugin-dir=/plugins"}
 	} else {
@@ -671,7 +684,7 @@ func (r *KubernetesAgentRuntime) UpgradeVelero(ctx context.Context, options Vele
 	if _, err := r.client.AppsV1().Deployments(namespace).Patch(ctx, deploymentName, types.StrategicMergePatchType, deploymentPatch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("update velero deployment: %w", err)
 	}
-	nodeAgentContainer := map[string]any{"name": "node-agent", "image": options.Image, "imagePullPolicy": "Always"}
+	nodeAgentContainer := map[string]any{"name": "node-agent", "image": options.Image, "imagePullPolicy": pullPolicy}
 	cacheCapability := ""
 	isolationCapability := ""
 	if supportsCacheIsolationImage(options.Image) {

@@ -18,6 +18,22 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestVeleroUpgradePullPolicy(t *testing.T) {
+	const tagged = "registry.example/velero:v1.19.0-hcdr.21"
+	for _, test := range []struct {
+		image string
+		want  corev1.PullPolicy
+	}{
+		{tagged, corev1.PullAlways},
+		{tagged + "@sha256:bad-digest", corev1.PullAlways},
+		{tagged + "@sha256:" + strings.Repeat("a", 64), corev1.PullIfNotPresent},
+	} {
+		if got := veleroUpgradePullPolicy(test.image); got != test.want {
+			t.Errorf("%s pull policy = %s, want %s", test.image, got, test.want)
+		}
+	}
+}
+
 func TestUpgradeOADPUpdatesQualifiedCatalogAndWaitsForReadyRuntime(t *testing.T) {
 	catalog := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "operators.coreos.com/v1alpha1", "kind": "CatalogSource", "metadata": map[string]any{"name": "hypercdr-oadp", "namespace": "openshift-marketplace"}, "spec": map[string]any{"image": "registry/old:1"}}}
 	subscription := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "operators.coreos.com/v1alpha1", "kind": "Subscription", "metadata": map[string]any{"name": "hypercdr-oadp-operator", "namespace": "openshift-adp"}, "spec": map[string]any{"name": "oadp-operator", "channel": "stable-1.3"}, "status": map[string]any{"installedCSV": "oadp-operator.v1.3.10"}}}
