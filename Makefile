@@ -63,6 +63,7 @@ verify: lint test
 	bash scripts/tests/csi-release-delivery.sh
 	bash scripts/tests/pr-review-notification.sh
 	git diff --check -- . ':!third_party/velero'
-	test "$$(cat third_party/velero/UPSTREAM_BASELINE)" = "c253c7fe37d78c9b7e55c68544f7c5b2608712d8"
-	bash -n third_party/velero/deployments/build-velero-image.sh third_party/velero/hack/build-restic.sh
+	test "$$(cat third_party/velero/UPSTREAM_BASELINE)" = "037f46918b63b9d4141e4051a22380802c2d615a"
+	bash -n third_party/velero/deployments/build-velero-image.sh
+	bash -n third_party/velero/deployments/prepare-patched-source.sh
 	find scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
