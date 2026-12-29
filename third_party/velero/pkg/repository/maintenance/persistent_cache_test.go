@@ -16,7 +16,7 @@ import (
 )
 
 func TestMaintenanceJobPersistentCacheCapability(t *testing.T) {
-	for _, scenario := range []string{"enabled", "disabled", "image-mismatch", "unsupported"} {
+	for _, scenario := range []string{"legacy-path", "default-index-path", "unexpected-path", "disabled", "image-mismatch", "unsupported"} {
 		t.Run(scenario, func(t *testing.T) {
 			scheme := runtime.NewScheme()
 			require.NoError(t, appsv1.AddToScheme(scheme))
@@ -26,6 +26,14 @@ func TestMaintenanceJobPersistentCacheCapability(t *testing.T) {
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "node-agent", Image: "velero:test", Env: []corev1.EnvVar{{Name: "HCDR_CACHE_PERSISTENCE", Value: "true"}, {Name: "HCDR_CACHE_BUDGET_BYTES", Value: "5368709120"}}, VolumeMounts: []corev1.VolumeMount{{Name: "hypercdr-kopia-cache", MountPath: "/var/cache/hypercdr"}}}}, Volumes: []corev1.Volume{{Name: "hypercdr-kopia-cache", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/hypercdr/kopia-cache"}}}}},
 			}}}
 			switch scenario {
+			case "default-index-path":
+				daemon.Spec.Template.Spec.Volumes[0].HostPath.Path = "/var/lib/hypercdr/cache/index"
+			case "unexpected-path":
+				daemon.Spec.Template.Spec.Volumes[0].HostPath.Path = "/var/lib"
+				deployment.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{
+					{Name: "HCDR_CACHE_PERSISTENCE", Value: "true"},
+					{Name: "HCDR_CACHE_BUDGET_BYTES", Value: "5368709120"},
+				}
 			case "disabled":
 				daemon.Spec.Template.Spec.Containers[0].Env[0].Value = "false"
 			case "image-mismatch":
@@ -37,7 +45,7 @@ func TestMaintenanceJobPersistentCacheCapability(t *testing.T) {
 			repo := &velerov1.BackupRepository{ObjectMeta: metav1.ObjectMeta{Name: "repo", Namespace: "agent"}}
 			job, err := buildJob(cli, t.Context(), repo, "store", nil, logrus.InfoLevel, logging.NewFormatFlag(), logrus.New())
 			require.NoError(t, err)
-			if scenario == "enabled" {
+			if scenario == "legacy-path" || scenario == "default-index-path" {
 				require.NotNil(t, job.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser)
 				require.Zero(t, *job.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser)
 				require.False(t, *job.Spec.Template.Spec.Containers[0].SecurityContext.RunAsNonRoot)

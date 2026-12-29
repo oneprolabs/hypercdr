@@ -567,8 +567,13 @@ func buildJob(
 		return nil, err
 	}
 
-	// Get the environment variables from the Velero server deployment
-	envVars := veleroutil.GetEnvVarsFromVeleroServer(deployment)
+	// Only enable persistent caching when the maintenance job has its own cache mount.
+	envVars := make([]corev1api.EnvVar, 0)
+	for _, env := range veleroutil.GetEnvVarsFromVeleroServer(deployment) {
+		if env.Name != "HCDR_CACHE_PERSISTENCE" && env.Name != "HCDR_CACHE_BUDGET_BYTES" {
+			envVars = append(envVars, env)
+		}
+	}
 
 	// Get the referenced storage from the Velero server deployment
 	envFromSources := veleroutil.GetEnvFromSourcesFromVeleroServer(deployment)
@@ -589,26 +594,22 @@ func buildJob(
 			}
 		}
 		if cacheEnabled && daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] == "v1" && daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] == container.Image && container.Image == veleroutil.GetVeleroServerImage(deployment) {
-			filtered := make([]corev1api.EnvVar, 0, len(envVars))
-			for _, env := range envVars {
-				if env.Name != "HCDR_CACHE_PERSISTENCE" && env.Name != "HCDR_CACHE_BUDGET_BYTES" {
-					filtered = append(filtered, env)
-				}
-			}
-			envVars = filtered
-			for _, env := range container.Env {
-				if env.ValueFrom == nil && (env.Name == "HCDR_CACHE_PERSISTENCE" || env.Name == "HCDR_CACHE_BUDGET_BYTES") {
-					envVars = append(envVars, env)
-				}
-			}
 			for _, mount := range container.VolumeMounts {
 				if mount.Name == "hypercdr-kopia-cache" && mount.MountPath == "/var/cache/hypercdr" && !mount.ReadOnly && mount.SubPath == "" && mount.SubPathExpr == "" {
 					for _, volume := range daemon.Spec.Template.Spec.Volumes {
-						if volume.Name == mount.Name && volume.HostPath != nil && volume.HostPath.Path == "/var/lib/hypercdr/kopia-cache" {
+						if volume.Name == mount.Name && volume.HostPath != nil &&
+							(volume.HostPath.Path == "/var/lib/hypercdr/kopia-cache" || volume.HostPath.Path == "/var/lib/hypercdr/cache/index") {
 							volumeMounts = append(volumeMounts, mount)
 							volumes = append(volumes, volume)
 							cacheMounted = true
 						}
+					}
+				}
+			}
+			if cacheMounted {
+				for _, env := range container.Env {
+					if env.ValueFrom == nil && (env.Name == "HCDR_CACHE_PERSISTENCE" || env.Name == "HCDR_CACHE_BUDGET_BYTES") {
+						envVars = append(envVars, env)
 					}
 				}
 			}
