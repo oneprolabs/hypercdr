@@ -332,11 +332,15 @@ func TestVeleroUpgradeIsNotAvailableForMatchingImageAndVersionWithDifferentDiges
 	target := store.ComponentRelease{
 		Version:     "v1.17.1",
 		Image:       cluster.VeleroImage,
-		ImageDigest: "sha256:registry-index",
+		ImageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 	}
 
 	if veleroUpgradeIsAvailable(cluster, target) {
 		t.Fatal("matching Velero image and version must not display Update when digest kinds differ")
+	}
+	cluster.VeleroImage = target.Image + "@" + target.ImageDigest
+	if veleroUpgradeIsAvailable(cluster, target) {
+		t.Fatal("matching tag and published digest must not display Update when the runtime reports another digest kind")
 	}
 }
 

@@ -68,6 +68,16 @@ func immutableImageReference(image, digest string) string {
 	return image + "@" + digest
 }
 
+// Velero image tags carry capability markers consumed by the agent during rollout.
+func pinVeleroImage(image, digest string) string {
+	image, digest = strings.TrimSpace(image), strings.TrimSpace(digest)
+	if image == "" || !validImageDigest(digest) {
+		return image
+	}
+	taggedImage, _, _ := strings.Cut(image, "@")
+	return taggedImage + "@" + digest
+}
+
 func (r *Router) listClusters(w http.ResponseWriter, req *http.Request) {
 	clusters, err := r.store.ListClusters()
 	if err != nil {
@@ -220,7 +230,8 @@ func agentUpgradeIsAvailable(cluster store.Cluster, target store.ComponentReleas
 func veleroUpgradeIsAvailable(cluster store.Cluster, target store.ComponentRelease) bool {
 	identityMatches := strings.TrimSpace(cluster.VeleroImage) == strings.TrimSpace(target.Image) &&
 		strings.TrimSpace(cluster.VeleroVersion) == strings.TrimSpace(target.Version)
-	immutableIdentityMatches := strings.TrimSpace(cluster.VeleroImage) == immutableImageReference(target.Image, target.ImageDigest)
+	immutableIdentityMatches := strings.TrimSpace(cluster.VeleroImage) == immutableImageReference(target.Image, target.ImageDigest) ||
+		strings.TrimSpace(cluster.VeleroImage) == pinVeleroImage(target.Image, target.ImageDigest)
 	digestMatches := strings.TrimSpace(target.ImageDigest) != "" &&
 		cluster.VeleroImageDigest == target.ImageDigest && cluster.VeleroNodeAgentImageDigest == target.ImageDigest
 	fullyReady := cluster.VeleroServerReady && cluster.VeleroNodeAgentDesired > 0 &&
@@ -1466,7 +1477,9 @@ func (r *Router) upgradeClusterVelero(w http.ResponseWriter, req *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "release_manifest_plugins_missing", "message": "The active HyperCDR release does not contain a complete Velero plugin manifest."})
 		return
 	}
-	veleroIdentityMatches := strings.TrimSpace(cluster.VeleroImage) == targetImage && strings.TrimSpace(cluster.VeleroVersion) == strings.TrimSpace(target.Version)
+	pinnedImage := pinVeleroImage(targetImage, targetDigest)
+	currentImage := strings.TrimSpace(cluster.VeleroImage)
+	veleroIdentityMatches := (currentImage == targetImage || currentImage == pinnedImage) && strings.TrimSpace(cluster.VeleroVersion) == strings.TrimSpace(target.Version)
 	veleroDigestMatches := cluster.VeleroImageDigest == targetDigest && cluster.VeleroNodeAgentImageDigest == targetDigest
 	if !input.Repair && (veleroIdentityMatches || veleroDigestMatches) && cluster.VeleroServerReady && cluster.VeleroNodeAgentDesired > 0 && cluster.VeleroNodeAgentReady == cluster.VeleroNodeAgentDesired {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "velero_already_current", "message": "Velero server and all node agents already use the target image."})
@@ -1504,9 +1517,11 @@ func (r *Router) upgradeClusterVelero(w http.ResponseWriter, req *http.Request) 
 	task, err := r.store.CreateTask(store.TaskInput{ClusterID: clusterID, Type: "velero-upgrade", Status: "queued", CommandID: store.NewPublicID(), Payload: map[string]any{
 		"requestedBy": requestActor(req),
 		"operation":   map[bool]string{true: "repair", false: "upgrade"}[input.Repair],
-		"clusterId":   clusterID, "namespace": r.dataProtectionNamespaceForCluster(clusterID), "image": targetImage, "version": target.Version, "releaseId": target.ID,
+		"clusterId":   clusterID, "namespace": r.dataProtectionNamespaceForCluster(clusterID), "image": pinnedImage, "version": target.Version, "releaseId": target.ID,
 		"expectedDigest": targetDigest, "deploymentName": "velero", "daemonSetName": "node-agent",
-		"awsPluginImage": awsPlugin.Image, "azurePluginImage": azurePlugin.Image, "gcpPluginImage": gcpPlugin.Image,
+		"awsPluginImage":    pinVeleroImage(awsPlugin.Image, awsPlugin.ImageDigest),
+		"azurePluginImage":  pinVeleroImage(azurePlugin.Image, azurePlugin.ImageDigest),
+		"gcpPluginImage":    pinVeleroImage(gcpPlugin.Image, gcpPlugin.ImageDigest),
 		"concurrentBackups": syncSettings.MaxSyncTasks, "nodeAgentConcurrency": syncSettings.NodeTransferConcurrency, "prepareQueueLength": store.DefaultSyncPrepareQueueLength,
 		"cacheStorageClass": cacheStorageClass, "cacheResidentThresholdMB": 1024, "cacheLimitMB": 5120,
 		"crdsUrl": func() string {

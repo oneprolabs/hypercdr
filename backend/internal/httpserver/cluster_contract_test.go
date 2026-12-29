@@ -265,5 +265,20 @@ func TestClusterVeleroUpgradeResponseMatchesContract(t *testing.T) {
 	if dispatch.Payload.Type != "velero-upgrade" || dispatch.Payload.TaskID != body["id"] {
 		t.Fatalf("wrong persisted task dispatched: %+v", dispatch)
 	}
+	upgrade := dispatch.Payload.VeleroUpgrade
+	if upgrade == nil {
+		t.Fatal("missing Velero upgrade payload")
+	}
+	for name, image := range map[string]string{
+		"velero":                            upgrade.Image,
+		"velero-plugin-for-aws":             upgrade.AWSPluginImage,
+		"velero-plugin-for-microsoft-azure": upgrade.AzurePluginImage,
+		"velero-plugin-for-gcp":             upgrade.GCPPluginImage,
+	} {
+		target := manifest[name]
+		if want := target.Image + "@" + target.ImageDigest; image != want {
+			t.Errorf("%s upgrade image = %q, want %q", name, image, want)
+		}
+	}
 	r.workers.Wait()
 }
