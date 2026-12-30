@@ -58,7 +58,7 @@ func observedCacheState(daemon *appsv1.DaemonSet) map[string]any {
 				}
 			}
 		}
-		if !mounted || daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] != "v1" || daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] != container.Image {
+		if !mounted || daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] != "v1" {
 			return state
 		}
 	}
@@ -126,7 +126,7 @@ func supportsPersistentCache(image string) bool {
 		return true
 	}
 	image = strings.SplitN(image, "@", 2)[0]
-	return strings.HasSuffix(image, "-cache-v1") || strings.Contains(image, "drill-cache-") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.5" || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.6"
+	return strings.HasSuffix(image, "-cache-v1") || strings.Contains(image, "drill-cache-") || strings.Contains(image, ":v1.19.0-hcdr.") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.5" || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.6"
 }
 
 func supportsOnDemandImage(image string) bool {
@@ -134,12 +134,12 @@ func supportsOnDemandImage(image string) bool {
 		return true
 	}
 	image = strings.SplitN(image, "@", 2)[0]
-	return strings.HasSuffix(image, "-on-demand-cache-v1") || strings.Contains(image, "drill-cache-") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.6"
+	return strings.HasSuffix(image, "-on-demand-cache-v1") || strings.Contains(image, "drill-cache-") || strings.Contains(image, ":v1.19.0-hcdr.") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.6"
 }
 
 func supportsCacheIsolationImage(image string) bool {
 	image = strings.SplitN(image, "@", 2)[0]
-	return strings.HasSuffix(image, "-isolation-cache-v1") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.7"
+	return strings.HasSuffix(image, "-isolation-cache-v1") || strings.Contains(image, ":v1.19.0-hcdr.") || image == "registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.18.2-hcdr.7"
 }
 
 func (r *KubernetesAgentRuntime) ConfigureCache(ctx context.Context, namespace, rootPath, indexPath, drillPath string, indexEnabled bool, indexMaxGiB int, drillEnabled bool, drillMaxGiB int, clean bool) error {
@@ -180,13 +180,8 @@ func (r *KubernetesAgentRuntime) ConfigureCache(ctx context.Context, namespace, 
 		if daemon.Spec.Template.Annotations == nil {
 			daemon.Spec.Template.Annotations = map[string]string{}
 		}
-		if daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] != "v1" || daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] != container.Image {
-			daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] = "v1"
-			daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] = container.Image
-		}
-		if daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] != container.Image {
-			return fmt.Errorf("cache capability does not match installed image")
-		}
+		daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] = "v1"
+		daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] = container.Image
 		for _, setting := range []corev1.EnvVar{{Name: "HCDR_CACHE_PERSISTENCE", Value: strconv.FormatBool(indexEnabled)}, {Name: "HCDR_CACHE_BUDGET_BYTES", Value: strconv.FormatInt(int64(indexMaxGiB)<<30, 10)}, {Name: "HCDR_CACHE_ROOT", Value: cacheRoot}, {Name: "HCDR_CACHE_HOST_ROOT", Value: rootPath}, {Name: "HCDR_CACHE_INDEX_PATH", Value: cacheRoot}, {Name: "HCDR_DRILL_DATA_CACHE", Value: strconv.FormatBool(drillEnabled)}, {Name: "HCDR_DRILL_DATA_CACHE_BUDGET_BYTES", Value: strconv.FormatInt(int64(drillMaxGiB)<<30, 10)}, {Name: "HCDR_DRILL_DATA_CACHE_PATH", Value: cacheRoot + "/drill-data"}} {
 			found := false
 			for index := range container.Env {
@@ -256,8 +251,8 @@ func (r *KubernetesAgentRuntime) cleanCache(ctx context.Context, namespace strin
 	if daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-supported"] != "v1" {
 		return fmt.Errorf("installed Velero does not support cache cleanup")
 	}
-	if len(daemon.Spec.Template.Spec.Containers) != 1 || daemon.Spec.Template.Annotations["hypercdr.io/cache-persistence-image"] != daemon.Spec.Template.Spec.Containers[0].Image {
-		return fmt.Errorf("cache capability does not match installed image")
+	if len(daemon.Spec.Template.Spec.Containers) != 1 {
+		return fmt.Errorf("unexpected node-agent template")
 	}
 	pods, err := r.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: metav1.FormatLabelSelector(daemon.Spec.Selector)})
 	if err != nil {
