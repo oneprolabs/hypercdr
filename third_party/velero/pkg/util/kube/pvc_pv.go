@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/util/retry"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	snapshotv1api "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
@@ -336,15 +337,31 @@ func CreatePreboundRestorePVC(ctx context.Context, client corev1client.CoreV1Int
 		return nil, errors.Errorf("restore PV %s must be retained before handoff", pv.Name)
 	}
 
-	reserved := pv.DeepCopy()
-	reserved.Spec.ClaimRef = &corev1api.ObjectReference{
-		APIVersion: "v1",
-		Kind:       "PersistentVolumeClaim",
-		Namespace:  target.Namespace,
-		Name:       target.Name,
-	}
-	delete(reserved.Annotations, KubeAnnBoundByController)
-	if _, err := client.PersistentVolumes().Update(ctx, reserved, metav1.UpdateOptions{}); err != nil {
+	firstAttempt := true
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		reserved := pv.DeepCopy()
+		if !firstAttempt {
+			current, getErr := client.PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
+			if getErr != nil {
+				return getErr
+			}
+			reserved = current.DeepCopy()
+		}
+		firstAttempt = false
+		if reserved.Spec.PersistentVolumeReclaimPolicy != corev1api.PersistentVolumeReclaimRetain {
+			return errors.Errorf("restore PV %s must be retained before handoff", pv.Name)
+		}
+		reserved.Spec.ClaimRef = &corev1api.ObjectReference{
+			APIVersion: "v1",
+			Kind:       "PersistentVolumeClaim",
+			Namespace:  target.Namespace,
+			Name:       target.Name,
+		}
+		delete(reserved.Annotations, KubeAnnBoundByController)
+		_, updateErr := client.PersistentVolumes().Update(ctx, reserved, metav1.UpdateOptions{})
+		return updateErr
+	})
+	if err != nil {
 		return nil, errors.Wrapf(err, "reserve restore PV %s for %s/%s", pv.Name, target.Namespace, target.Name)
 	}
 

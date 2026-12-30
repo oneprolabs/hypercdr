@@ -2638,6 +2638,36 @@ func TestCreatePreboundRestorePVC(t *testing.T) {
 	assert.Empty(t, target.Spec.VolumeName)
 }
 
+func TestCreatePreboundRestorePVCRetriesResourceVersionConflict(t *testing.T) {
+	ctx := t.Context()
+	pv := &corev1api.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: "restored-pv", ResourceVersion: "7"},
+		Spec: corev1api.PersistentVolumeSpec{
+			PersistentVolumeReclaimPolicy: corev1api.PersistentVolumeReclaimRetain,
+		},
+	}
+	current := pv.DeepCopy()
+	current.ResourceVersion = "8"
+	client := fake.NewSimpleClientset(current)
+	updates := 0
+	client.PrependReactor("update", "persistentvolumes", func(action clientTesting.Action) (bool, runtime.Object, error) {
+		updates++
+		if updates == 1 {
+			return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "persistentvolumes"}, pv.Name, errors.New("resource version changed"))
+		}
+		return false, nil, nil
+	})
+	target := &corev1api.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "drill", Name: "data"}}
+	created, err := CreatePreboundRestorePVC(ctx, client.CoreV1(), pv, target)
+	require.NoError(t, err)
+	require.Equal(t, 2, updates)
+	require.Equal(t, pv.Name, created.Spec.VolumeName)
+	reserved, err := client.CoreV1().PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, target.Namespace, reserved.Spec.ClaimRef.Namespace)
+	require.Equal(t, target.Name, reserved.Spec.ClaimRef.Name)
+}
+
 func TestWaitPreboundRestorePVCChecksClaimIdentity(t *testing.T) {
 	ctx := t.Context()
 	claim := &corev1api.PersistentVolumeClaim{
