@@ -603,6 +603,52 @@ func TestCreateBackupTaskResolvesProtectionPlanForApp(t *testing.T) {
 	}
 }
 
+func TestCreatePlanBackupPreservesResourceFilters(t *testing.T) {
+	repo := newTestStore(t)
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	server := httptest.NewServer(NewRouter(config.Config{}, logger, repo))
+	defer server.Close()
+
+	clusterID, appID := seedBackupTarget(t, repo)
+	plan, err := repo.CreateProtectionPlan(store.ProtectionPlanInput{
+		SourceClusterID: clusterID,
+		AppIDs:          []string{appID},
+		ScopeType:       "all",
+		ResourceSelection: store.ResourceSelection{
+			Mode:         "exclude",
+			IncludeRules: []store.ResourceFilterRule{{Mode: "label", Label: "app=mysql"}},
+			ExcludeRules: []store.ResourceFilterRule{{Mode: "object", Resource: "ConfigMap", Names: []string{"debug"}}},
+		},
+		Status: "active",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := postJSON(t, server.URL+"/api/v1/tasks/backup", map[string]any{
+		"clusterId": clusterID, "protectionPlanId": plan.ID,
+	})
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected backup with resolved protection plan to return 201, got %d", resp.StatusCode)
+	}
+	var body struct {
+		Task store.Task `json:"task"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Task.ProtectionPlanID != plan.ID {
+		t.Fatalf("expected task protection plan %q, got %q", plan.ID, body.Task.ProtectionPlanID)
+	}
+	selection := resourceSelectionPayload(body.Task.Payload)
+	if len(selection.IncludeRules) != 1 || selection.IncludeRules[0].Label != "app=mysql" ||
+		len(selection.ExcludeRules) != 1 || selection.ExcludeRules[0].Names[0] != "debug" {
+		t.Fatalf("backup did not retain plan filters: %+v", selection)
+	}
+}
+
 func TestUnregisterClusterOfflineIsBlockedBeforeTaskCreation(t *testing.T) {
 	repo := newTestStore(t)
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))

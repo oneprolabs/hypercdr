@@ -109,6 +109,7 @@ func (r *Router) createBackupTask(w http.ResponseWriter, req *http.Request) {
 			body.StorageRepo = storageName
 			body.Scope = plan.ScopeType
 			body.IncludedResources = plan.IncludedResources
+			body.ResourceSelection = plan.ResourceSelection
 			body.LabelSelector = plan.LabelSelector
 			body.ExcludedResources = plan.ExcludedResources
 			body.IncludeClusterResources = plan.IncludeClusterScoped

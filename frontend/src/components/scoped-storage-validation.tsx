@@ -336,6 +336,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
   const countLabel = (count: number) => `${count} storage configuration${count === 1 ? '' : 's'}`;
   const ready = rows.length > 0 && pending.length === 0 && !conflict;
   const rowChoices = (row: Row) => Object.keys(row.candidates).sort();
+  const unavailableSnapshotNamespaces = [...new Set(rows.filter(row => rowChoices(row).length === 0).flatMap(row => row.volumes.map(volume => volume.namespace)))];
   const backupClassChoices = (row: Row) => Object.keys(row.existing)
     .filter(name => row.backupDetails[name]?.owned)
     .sort();
@@ -719,7 +720,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
         <div className="hbdr-prepare-storage-step-heading">
           <span aria-hidden="true">1</span>
           <h3>Create a HyperCDR backup StorageClass</h3>
-          <button className="hbdr-sv-refresh" type="button" disabled={inlineControlsDisabled || !rows.some(row => row.supportsExisting)} onClick={() => {
+          <button className="hbdr-sv-refresh" type="button" title={!rows.some(row => row.supportsExisting) ? 'No business StorageClass is available for creating a backup class. Check Agent inventory and permissions.' : inlineControlsDisabled ? 'Wait for the current storage operation to finish.' : undefined} disabled={inlineControlsDisabled || !rows.some(row => row.supportsExisting)} onClick={() => {
             const row = rows.find(item => item.supportsExisting && item.requiresBackupStorageClass && backupClassChoices(item).length === 0)
               || (actionRow?.supportsExisting ? actionRow : rows.find(item => item.supportsExisting));
             if (!row) return;
@@ -774,7 +775,6 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
             const snapshotChoices = rowChoices(row);
             const backupChoices = backupClassChoices(row);
             const needsBackupClass = row.requiresBackupStorageClass && !selection.temporaryParameters && !backupChoices.includes(backupName);
-            const snapshotReason = row.volumes.find(volume => volume.reason)?.reason;
             const checking = activeInlineRow?.key === row.key;
             const applying = submittingApply === row.key || checking || (inlineCheck?.key === row.key &&
               (inlineBusy || (checkPassed && !inlineCheck.saveError)));
@@ -782,7 +782,7 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
             return <tr key={row.key}>
               <th scope="row"><StorageCellText>{row.storageClass || 'Unknown'}</StorageCellText></th><td><StorageCellText>{row.driver || 'Unavailable'}</StorageCellText></td>
               <td title={row.volumes.map(volume => `${volume.namespace}/${volume.name}`).join(', ')}>{row.volumes.length} PVC{row.volumes.length === 1 ? '' : 's'}</td>
-              <td>{snapshotChoices.length === 0 ? <span title={snapshotReason}>Unavailable</span> : <select title={selected || undefined} aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled} onChange={event => {
+              <td>{snapshotChoices.length === 0 ? <span className="hbdr-prepare-snapshot-unavailable">Unavailable</span> : <select title={selected || undefined} aria-label={`Snapshot class for ${row.storageClass}`} value={selected} disabled={inlineControlsDisabled} onChange={event => {
                 setClearError('');
                 setConfirmClear('');
                 dismissCheck(row);
@@ -818,6 +818,11 @@ export function ScopedStorageValidation({ rows, storage, loading, inventoryError
             </tr>;
           })}
         </StorageSetupTable>
+        {unavailableSnapshotNamespaces.length > 0 && <aside className="hbdr-prepare-snapshot-guidance" role="status">
+          <strong>Some volumes have no usable snapshot class.</strong>
+          <p>{unavailableSnapshotNamespaces.join(', ')}</p>
+          <p>Configure a compatible snapshot class, or choose <strong>Skip CSI snapshot setup for now</strong> and use <strong>File-level backup</strong> in DR setup.</p>
+        </aside>}
         {checkingReset && <p role="status">Checking plan usage…</p>}
         {clearing && <p role="status">Resetting configuration…</p>}
         {clearError && <div className="hbdr-prepare-clear-confirm">

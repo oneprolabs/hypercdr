@@ -67,6 +67,7 @@ func (r *Router) createRecoveryTask(w http.ResponseWriter, req *http.Request, ta
 		recoveryPlan = plan
 		recoveryAppID = plan.AppID
 	}
+	var uncheckedDependencies, missingDependencies []string
 	if body.RestorePointID != "" {
 		point, ok, err := r.store.GetRestorePoint(body.RestorePointID)
 		if err != nil {
@@ -89,6 +90,29 @@ func (r *Router) createRecoveryTask(w http.ResponseWriter, req *http.Request, ta
 				"status":  point.Status,
 			})
 			return
+		}
+		if taskType == "drill" && point.BackupTaskID != "" {
+			backup, found, err := r.store.GetTask(point.BackupTaskID)
+			if err != nil {
+				r.logger.Warn("failed to load backup dependency selections", "task_id", point.BackupTaskID, "error", err)
+			}
+			if found && backup.TenantID == point.TenantID {
+				selection := resourceSelectionPayload(backup.Payload)
+				index, ready := restorePointContentIndex(point)
+				if ready && index.Status == "ready" && !index.Truncated {
+					missingDependencies = missingBackupDependencies(selection, index.Resources, point.SourceNamespace)
+				} else {
+					for _, rule := range selection.IncludeRules {
+						for _, dependency := range rule.Dependencies {
+							if dependency.Selected != nil && !*dependency.Selected {
+								uncheckedDependencies = append(uncheckedDependencies, dependency.Kind+"/"+dependency.Name)
+							}
+						}
+					}
+					slices.Sort(uncheckedDependencies)
+					uncheckedDependencies = slices.Compact(uncheckedDependencies)
+				}
+			}
 		}
 		if protectionPlanID != "" && point.ProtectionPlanID != "" && protectionPlanID != point.ProtectionPlanID {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "restore_point_plan_mismatch", "message": "The selected restore point does not belong to the selected protection plan."})
@@ -296,6 +320,8 @@ func (r *Router) createRecoveryTask(w http.ResponseWriter, req *http.Request, ta
 			"requestedBy":                requestActor(req),
 			"protectionPlanId":           protectionPlanID,
 			"restorePointId":             body.RestorePointID,
+			"uncheckedDependencies":      uncheckedDependencies,
+			"missingDependencies":        missingDependencies,
 			"veleroBackupName":           body.VeleroBackupName,
 			"storageRepo":                body.StorageRepo,
 			"sourceNamespace":            body.SourceNamespace,

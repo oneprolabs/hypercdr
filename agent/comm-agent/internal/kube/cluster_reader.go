@@ -374,12 +374,27 @@ func (r *KubernetesClusterReader) ReadNamespaceAPIs(ctx context.Context, namespa
 			}
 			if len(list.Items) > 0 {
 				itemsMu.Lock()
-				items = append(items, NamespaceAPI{Scope: "namespace", Namespace: namespace, Group: resource.Group, Version: resource.Version, Resource: resource.Resource, Kind: resource.Kind, Count: len(list.Items)})
+				names := make([]string, 0, len(list.Items))
+				for _, item := range list.Items {
+					names = append(names, item.GetName())
+				}
+				dependencies := map[string][]NamespaceDependency{}
+				objectLabels := map[string]map[string]string{}
+				for _, item := range list.Items {
+					if labels := item.GetLabels(); len(labels) > 0 {
+						objectLabels[item.GetName()] = labels
+					}
+					if refs := referencedDependencies(item); len(refs) > 0 {
+						dependencies[item.GetName()] = refs
+					}
+				}
+				items = append(items, NamespaceAPI{Scope: "namespace", Namespace: namespace, Group: resource.Group, Version: resource.Version, Resource: resource.Resource, Kind: resource.Kind, Count: len(list.Items), Names: names, Dependencies: dependencies, ObjectLabels: objectLabels})
 				itemsMu.Unlock()
 			}
 		}()
 	}
 	workers.Wait()
+	r.addServiceDependencies(ctx, namespace, items)
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Group != items[j].Group {
 			return items[i].Group < items[j].Group
@@ -390,6 +405,158 @@ func (r *KubernetesClusterReader) ReadNamespaceAPIs(ctx context.Context, namespa
 		return items[i].Resource < items[j].Resource
 	})
 	return items, nil
+}
+
+func (r *KubernetesClusterReader) addServiceDependencies(ctx context.Context, namespace string, items []NamespaceAPI) {
+	hasDeployments, hasServices := false, false
+	for _, item := range items {
+		hasDeployments = hasDeployments || (item.Group == "apps" && item.Resource == "deployments")
+		hasServices = hasServices || (item.Group == "" && item.Resource == "services")
+	}
+	if !hasDeployments || !hasServices {
+		return
+	}
+	deployments, err := r.dynamic.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return
+	}
+	services, err := r.dynamic.Resource(schema.GroupVersionResource{Group: "", Version: "v1", Resource: "services"}).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return
+	}
+	for _, deployment := range deployments.Items {
+		labels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+		if len(labels) == 0 {
+			continue
+		}
+		for _, service := range services.Items {
+			selector, _, _ := unstructured.NestedStringMap(service.Object, "spec", "selector")
+			if len(selector) == 0 || !labelsMatch(selector, labels) {
+				continue
+			}
+			for index := range items {
+				if items[index].Kind != "Deployment" {
+					continue
+				}
+				if items[index].Dependencies == nil {
+					items[index].Dependencies = map[string][]NamespaceDependency{}
+				}
+				items[index].Dependencies[deployment.GetName()] = appendUniqueDependency(items[index].Dependencies[deployment.GetName()], NamespaceDependency{Kind: "Service", Name: service.GetName()})
+			}
+		}
+	}
+}
+
+func labelsMatch(selector, labels map[string]string) bool {
+	for key, value := range selector {
+		if labels[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func appendUniqueDependency(existing []NamespaceDependency, dependency NamespaceDependency) []NamespaceDependency {
+	for _, item := range existing {
+		if item.Kind == dependency.Kind && item.Name == dependency.Name {
+			return existing
+		}
+	}
+	return append(existing, dependency)
+}
+
+func referencedDependencies(item unstructured.Unstructured) []NamespaceDependency {
+	refs := make([]NamespaceDependency, 0)
+	add := func(kind, name string) {
+		if strings.TrimSpace(name) != "" {
+			refs = append(refs, NamespaceDependency{Kind: kind, Name: name})
+		}
+	}
+	template, found, _ := unstructured.NestedMap(item.Object, "spec", "template", "spec")
+	switch item.GetKind() {
+	case "Pod":
+		template, found, _ = unstructured.NestedMap(item.Object, "spec")
+	case "CronJob":
+		template, found, _ = unstructured.NestedMap(item.Object, "spec", "jobTemplate", "spec", "template", "spec")
+	}
+	if !found {
+		return nil
+	}
+	sa, _, _ := unstructured.NestedString(template, "serviceAccountName")
+	if sa == "" {
+		sa = "default"
+	}
+	add("ServiceAccount", sa)
+	volumes, _, _ := unstructured.NestedSlice(template, "volumes")
+	for _, raw := range volumes {
+		v, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if pvc, ok, _ := unstructured.NestedMap(v, "persistentVolumeClaim"); ok {
+			if n, ok, _ := unstructured.NestedString(pvc, "claimName"); ok {
+				add("PersistentVolumeClaim", n)
+			}
+		}
+		if cm, ok, _ := unstructured.NestedMap(v, "configMap"); ok {
+			if n, ok, _ := unstructured.NestedString(cm, "name"); ok {
+				add("ConfigMap", n)
+			}
+		}
+		if sec, ok, _ := unstructured.NestedMap(v, "secret"); ok {
+			if n, ok, _ := unstructured.NestedString(sec, "secretName"); ok {
+				add("Secret", n)
+			}
+		}
+	}
+	for _, field := range []string{"containers", "initContainers"} {
+		containers, _, _ := unstructured.NestedSlice(template, field)
+		for _, raw := range containers {
+			c, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			envFrom, _, _ := unstructured.NestedSlice(c, "envFrom")
+			for _, raw := range envFrom {
+				e, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if cm, ok, _ := unstructured.NestedMap(e, "configMapRef"); ok {
+					if n, ok, _ := unstructured.NestedString(cm, "name"); ok {
+						add("ConfigMap", n)
+					}
+				}
+				if sec, ok, _ := unstructured.NestedMap(e, "secretRef"); ok {
+					if n, ok, _ := unstructured.NestedString(sec, "name"); ok {
+						add("Secret", n)
+					}
+				}
+			}
+			env, _, _ := unstructured.NestedSlice(c, "env")
+			for _, raw := range env {
+				e, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				vf, ok, _ := unstructured.NestedMap(e, "valueFrom")
+				if !ok {
+					continue
+				}
+				if cm, ok, _ := unstructured.NestedMap(vf, "configMapKeyRef"); ok {
+					if n, ok, _ := unstructured.NestedString(cm, "name"); ok {
+						add("ConfigMap", n)
+					}
+				}
+				if sec, ok, _ := unstructured.NestedMap(vf, "secretKeyRef"); ok {
+					if n, ok, _ := unstructured.NestedString(sec, "name"); ok {
+						add("Secret", n)
+					}
+				}
+			}
+		}
+	}
+	return refs
 }
 
 func resourceKey(resource APIResource) string {

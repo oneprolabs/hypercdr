@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"hypercdr-platform/agent/comm-agent/internal/kube"
@@ -16,6 +17,7 @@ type abortableTaskRun struct {
 	cancel                context.CancelFunc
 	done                  chan struct{}
 	readinessOwnsDeadline bool
+	skipWorkloadReady     atomic.Bool
 }
 
 func isAbortableTask(taskType string) bool {

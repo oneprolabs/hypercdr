@@ -27,18 +27,15 @@ server load.
 
 ## Custom scope presentation
 
-Custom is an advanced namespace resource-type selector. It lists only resource
-types that currently have objects in the selected namespace, their object
-counts, and a concise type classification. Every row is independently
-selectable; the platform does not add cluster-scoped resource types to the
-operator's explicit Custom selection.
+Object rules select named objects of a resource kind. An Include Object rule
+shows dependencies discovered from the selected objects. The operator may
+deselect individual dependencies.
 
-Dependency discovery and target readiness are deliberately not presented as
-backup-selection guarantees. Target environment validation belongs to the
-Drill preflight workflow, while Custom answers only which namespace resource
-types enter the backup or restore scope.
+Label rules match object metadata labels across kinds in the selected
+namespace. Multiple labels in one rule must all match. The Matching Objects
+column displays the catalog's matches as Kind/Name. The agent resolves labels
+against live objects when the backup starts.
 
-All discovered namespace types remain selected initially. Runtime or
-platform-managed types such as Event and aggregated action APIs are visibly
-classified so an operator may explicitly exclude them; they are never silently
-removed based on API group or resource name.
+The namespace catalog reports `objectLabels` for each resource kind, keyed by
+object name. An empty map means the scan found no labeled objects of that
+kind. An absent or null field indicates that label data is unavailable.

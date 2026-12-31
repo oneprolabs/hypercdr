@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,31 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 	if e.applier == nil {
 		return errors.New("kubernetes manifest applier is not configured")
 	}
+	isLabelRule := func(rule protocol.ResourceFilterRule) bool {
+		return rule.Mode == "label" && strings.TrimSpace(rule.Label) != ""
+	}
+	selection := manifest.ResourceSelection
+	if selection.Mode != "all" && (slices.ContainsFunc(selection.IncludeRules, isLabelRule) || slices.ContainsFunc(selection.ExcludeRules, isLabelRule)) {
+		if len(manifest.Spec.IncludedNamespaces) != 1 {
+			return errors.New("label filters require a single source namespace")
+		}
+		resolver, ok := e.applier.(interface {
+			ResolveBackupResourceFilters(context.Context, []string, protocol.ResourceSelection) (map[string]map[string][]string, error)
+		})
+		if !ok {
+			return errors.New("label filter resource discovery is unavailable")
+		}
+		discoveryCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		resolved, err := resolver.ResolveBackupResourceFilters(discoveryCtx, manifest.Spec.IncludedNamespaces, selection)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("resolve backup filters: %w", err)
+		}
+		if err := manifest.ApplyResolvedResourceFilters(resolved); err != nil {
+			return err
+		}
+	}
+
 	if manifest.Spec.SnapshotMoveData != nil && *manifest.Spec.SnapshotMoveData {
 		preflightCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
@@ -115,7 +141,17 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 			if err := preflight.CheckConfiguredSnapshotRuntime(preflightCtx, manifest.Metadata.Namespace); err != nil {
 				return err
 			}
-			annotations, err = preflight.PrepareConfiguredSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces, *manifest.SnapshotStorage, manifest.SnapshotPVCs, manifest.Spec.LabelSelector)
+			if scoped, supported := e.applier.(interface {
+				PrepareConfiguredSnapshotBackupWithPVCFilter(context.Context, []string, []protocol.SnapshotStorageConfiguration, bool, *protocol.LabelSelector, []string, []string) (map[string]string, error)
+			}); supported {
+				annotations, err = scoped.PrepareConfiguredSnapshotBackupWithPVCFilter(preflightCtx, manifest.Spec.IncludedNamespaces, *manifest.SnapshotStorage, manifest.SnapshotPVCs, manifest.Spec.LabelSelector, manifest.SnapshotPVCNames, manifest.SnapshotPVCExcludeNames)
+			} else if scoped, supported := e.applier.(interface {
+				PrepareConfiguredSnapshotBackupForPVCs(context.Context, []string, []protocol.SnapshotStorageConfiguration, bool, *protocol.LabelSelector, []string) (map[string]string, error)
+			}); supported {
+				annotations, err = scoped.PrepareConfiguredSnapshotBackupForPVCs(preflightCtx, manifest.Spec.IncludedNamespaces, *manifest.SnapshotStorage, manifest.SnapshotPVCs, manifest.Spec.LabelSelector, manifest.SnapshotPVCNames)
+			} else {
+				annotations, err = preflight.PrepareConfiguredSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces, *manifest.SnapshotStorage, manifest.SnapshotPVCs, manifest.Spec.LabelSelector)
+			}
 		} else {
 			preflight, ok := e.applier.(interface {
 				PrepareSnapshotBackup(context.Context, []string) (map[string]string, error)
@@ -123,7 +159,17 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 			if !ok {
 				return errors.New("snapshot prerequisite checker unavailable; refusing unchecked snapshot capture")
 			}
-			annotations, err = preflight.PrepareSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces)
+			if scoped, supported := e.applier.(interface {
+				PrepareSnapshotBackupWithPVCFilter(context.Context, []string, []string, []string) (map[string]string, error)
+			}); supported && (manifest.SnapshotPVCNames != nil || manifest.SnapshotPVCExcludeNames != nil) {
+				annotations, err = scoped.PrepareSnapshotBackupWithPVCFilter(preflightCtx, manifest.Spec.IncludedNamespaces, manifest.SnapshotPVCNames, manifest.SnapshotPVCExcludeNames)
+			} else if scoped, supported := e.applier.(interface {
+				PrepareSnapshotBackupForPVCs(context.Context, []string, []string) (map[string]string, error)
+			}); supported && manifest.SnapshotPVCNames != nil {
+				annotations, err = scoped.PrepareSnapshotBackupForPVCs(preflightCtx, manifest.Spec.IncludedNamespaces, manifest.SnapshotPVCNames)
+			} else {
+				annotations, err = preflight.PrepareSnapshotBackup(preflightCtx, manifest.Spec.IncludedNamespaces)
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("snapshot prerequisites failed: %w", err)
@@ -151,20 +197,25 @@ func (e KubernetesBackupExecutor) SubmitBackup(ctx context.Context, manifest vel
 		manifest.Metadata.Annotations = merged
 	}
 	// Native Velero policies take precedence over Pod opt-in/opt-out annotations
-	// in both the server and CSI plugin. Keep one stable policy per mode: no
-	// per-task resources or source workload mutations are needed.
+	// in both the server and CSI plugin. Unfiltered backups share a stable
+	// policy; custom filters belong to the individual Backup.
 	action := "fs-backup"
 	if manifest.Spec.SnapshotMoveData != nil && *manifest.Spec.SnapshotMoveData {
 		action = "snapshot"
 	}
 	policyName := "hypercdr-volume-policy-v1-" + action
+	policyYAML := "version: v1\nvolumePolicies:\n- conditions: {}\n  action:\n    type: " + action + "\n"
+	if manifest.ResourcePolicyYAML != "" {
+		policyName = manifest.Metadata.Name
+		policyYAML += strings.TrimPrefix(manifest.ResourcePolicyYAML, "version: v1\n")
+	}
 	policy := kube.Manifest{
 		"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]any{
 			"name": policyName, "namespace": manifest.Metadata.Namespace,
 			"labels": map[string]any{"hypercdr.io/managed-by": "hypercdr"},
 		},
-		"data": map[string]any{"policy.yaml": "version: v1\nvolumePolicies:\n- conditions: {}\n  action:\n    type: " + action + "\n"},
+		"data": map[string]any{"policy.yaml": policyYAML},
 	}
 	if _, err := e.applier.ApplyManifest(ctx, policy); err != nil {
 		return fmt.Errorf("configure %s volume policy: %w", action, err)

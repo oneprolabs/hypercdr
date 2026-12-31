@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -60,7 +61,8 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 			})
 			volume.Spec.StorageClassName = storageClass
 			client := fake.NewSimpleClientset(claim, volume)
-			if scenario.name == "aggregated-provisioner" {
+			hasStorage := scenario.name == "aggregated-provisioner" || scenario.name == "no-class" || scenario.name == "missing-api" || scenario.name == "forbidden"
+			if hasStorage {
 				staleClaimClass := "old-claim-class"
 				claim.Spec.StorageClassName = &staleClaimClass
 				retain := corev1.PersistentVolumeReclaimRetain
@@ -90,7 +92,7 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 			if items[0].Fields["reasonCode"] != expectedCodes[scenario.name] {
 				t.Fatalf("wrong actionable reason code: %+v", items[0])
 			}
-			if scenario.name == "aggregated-provisioner" {
+			if hasStorage {
 				if items[0].Fields["requiresBackupStorageClass"] != "true" {
 					t.Fatal("the Retain business class must require a separate backup class")
 				}
@@ -98,8 +100,11 @@ func TestSnapshotVolumeInventoryIsReadOnlyAndIdentityScoped(t *testing.T) {
 				if err := json.Unmarshal([]byte(items[0].Fields["existingTemporaryClasses"]), &classes); err != nil || len(classes) != 1 || classes["same-provisioner"] == "" {
 					t.Fatalf("unexpected backup storage candidates: %v, %v", classes, err)
 				}
-				if items[0].Fields["snapshotStorageCandidates"] == "{}" {
+				if scenario.name == "aggregated-provisioner" && items[0].Fields["snapshotStorageCandidates"] == "{}" {
 					t.Fatal("expected a snapshot class for the actual CSI driver")
+				}
+				if scenario.name != "aggregated-provisioner" && strings.Contains(items[0].Fields["snapshotStorageCandidates"], "snapshots") {
+					t.Fatal("unexpected snapshot class for unavailable snapshot inventory")
 				}
 			}
 			for _, action := range append(client.Actions(), dynamicClient.Actions()...) {

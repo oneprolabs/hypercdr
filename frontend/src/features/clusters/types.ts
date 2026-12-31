@@ -199,6 +199,9 @@ export type ClusterNamespaceAPI = {
   resource: string;
   kind: string;
   count: number;
+  names?: string[];
+  dependencies?: Record<string, Array<{ kind: string; name: string }>>;
+  objectLabels?: Record<string, Record<string, string>> | null;
 };
 
 export type ClusterNode = {

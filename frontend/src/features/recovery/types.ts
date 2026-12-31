@@ -102,6 +102,8 @@ export type ApiProtectionPlan = {
     mode: 'all' | 'custom' | 'exclude';
     namespaceScoped?: string[];
     clusterScoped?: string[];
+    includeRules?: Array<{ mode: 'label' | 'object'; resource?: string; names?: string[]; label?: string; dependency?: boolean; dependencies?: Array<{ kind: string; name: string; selected?: boolean }> }>;
+    excludeRules?: Array<{ mode: 'label' | 'object'; resource?: string; names?: string[]; label?: string; dependency?: boolean; dependencies?: Array<{ kind: string; name: string; selected?: boolean }> }>;
   };
   labelSelector?: { matchLabels?: Record<string, string>; matchExpressions?: Array<{ key: string; operator: string; values?: string[] }> };
   excludedResources?: string[];

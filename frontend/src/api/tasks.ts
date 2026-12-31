@@ -31,6 +31,7 @@ export const createBackupTask = (input: Record<string, unknown>) => apiPost<ApiT
 export const createRecoveryTask = (mode: 'restore' | 'drill' | 'takeover', input: Record<string, unknown>) => apiPost<ApiTask>(`/api/v1/tasks/${mode}`, input);
 export const cancelTask = (id: string) => apiPost<ApiTaskCancelResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/cancel`, {});
 export const abortTask = (id: string) => apiPost<ApiTaskCancelResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/abort`, {});
+export const skipTaskReadiness = (id: string) => apiPost<{ taskId: string; skipWaitForWorkloadReady: boolean }>(`/api/v1/tasks/${encodeURIComponent(id)}/skip-readiness`, {});
 export const retryTemporaryCleanup = (id: string) => apiPost<{ status: string }>(`/api/v1/tasks/${encodeURIComponent(id)}/retry-temporary-cleanup`, {});
 export const cleanupDrillTask = (id: string, namespaces?: string[]) => apiPost<ApiTaskResponse>(`/api/v1/tasks/${encodeURIComponent(id)}/cleanup-drill`, namespaces ? { namespaces } : {});
 

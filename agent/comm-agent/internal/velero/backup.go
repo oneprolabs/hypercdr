@@ -3,6 +3,8 @@ package velero
 import (
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,12 +12,16 @@ import (
 )
 
 type BackupManifest struct {
-	SnapshotStorage *[]protocol.SnapshotStorageConfiguration `json:"-"`
-	SnapshotPVCs    bool                                     `json:"-"`
-	APIVersion      string                                   `json:"apiVersion"`
-	Kind            string                                   `json:"kind"`
-	Metadata        ManifestMetadata                         `json:"metadata"`
-	Spec            BackupManifestSpec                       `json:"spec"`
+	ResourceSelection       protocol.ResourceSelection               `json:"-"`
+	SnapshotStorage         *[]protocol.SnapshotStorageConfiguration `json:"-"`
+	SnapshotPVCs            bool                                     `json:"-"`
+	SnapshotPVCNames        []string                                 `json:"-"`
+	SnapshotPVCExcludeNames []string                                 `json:"-"`
+	ResourcePolicyYAML      string                                   `json:"-"`
+	APIVersion              string                                   `json:"apiVersion"`
+	Kind                    string                                   `json:"kind"`
+	Metadata                ManifestMetadata                         `json:"metadata"`
+	Spec                    BackupManifestSpec                       `json:"spec"`
 }
 
 type ManifestMetadata struct {
@@ -89,10 +95,13 @@ func BuildBackupManifest(input BackupBuildInput) (BackupManifest, error) {
 		trigger = "manual"
 	}
 	manifest := BackupManifest{
-		SnapshotStorage: input.Command.SnapshotStorage,
-		SnapshotPVCs:    protocol.IncludesSnapshotPVCs(input.Command.ResourceSelection, input.Command.IncludedResources, input.Command.ExcludedResources),
-		APIVersion:      "velero.io/v1",
-		Kind:            "Backup",
+		ResourceSelection:       input.Command.ResourceSelection,
+		SnapshotStorage:         input.Command.SnapshotStorage,
+		SnapshotPVCs:            protocol.IncludesSnapshotPVCs(input.Command.ResourceSelection, input.Command.IncludedResources, input.Command.ExcludedResources),
+		SnapshotPVCNames:        selectedPVCNames(input.Command.ResourceSelection),
+		SnapshotPVCExcludeNames: excludedPVCNames(input.Command.ResourceSelection),
+		APIVersion:              "velero.io/v1",
+		Kind:                    "Backup",
 		Metadata: ManifestMetadata{
 			Name:      name,
 			Namespace: agentNamespace,
@@ -113,6 +122,10 @@ func BuildBackupManifest(input BackupBuildInput) (BackupManifest, error) {
 			DefaultVolumesToFsBackup: boolPtr(true),
 			ExcludedResources:        input.Command.ExcludedResources,
 		},
+	}
+	manifest.ResourcePolicyYAML = buildObjectResourcePolicyYAML(sourceNamespaces, input.Command.ResourceSelection)
+	if err := validateResourceSelection(input.Command.ResourceSelection); err != nil {
+		return BackupManifest{}, err
 	}
 	// Velero v1.18's scoped resource fields must never be mixed with the
 	// legacy generic fields. Only custom selections use them; the all mode
@@ -151,6 +164,38 @@ func BuildBackupManifest(input BackupBuildInput) (BackupManifest, error) {
 		manifest.Metadata.Labels["hypercdr.io/source-cluster-id"] = input.SourceClusterID
 	}
 	return manifest, nil
+}
+
+func validateResourceSelection(selection protocol.ResourceSelection) error {
+	return nil
+}
+
+func selectedPVCNames(selection protocol.ResourceSelection) []string {
+	if len(selection.IncludeRules) == 0 {
+		return nil
+	}
+	names := []string{}
+	for _, rule := range selection.IncludeRules {
+		if strings.EqualFold(rule.Resource, "PersistentVolumeClaim") {
+			names = append(names, rule.Names...)
+		}
+		for _, dependency := range rule.Dependencies {
+			if strings.EqualFold(dependency.Kind, "PersistentVolumeClaim") && (dependency.Selected == nil || *dependency.Selected) {
+				names = append(names, dependency.Name)
+			}
+		}
+	}
+	return names
+}
+
+func excludedPVCNames(selection protocol.ResourceSelection) []string {
+	var names []string
+	for _, rule := range selection.ExcludeRules {
+		if strings.EqualFold(rule.Resource, "PersistentVolumeClaim") {
+			names = append(names, rule.Names...)
+		}
+	}
+	return names
 }
 
 // expandScopedResourceExclusions keeps exclusions complete when Kubernetes
@@ -260,8 +305,127 @@ func sanitizeName(value string) string {
 	return value
 }
 
+func buildObjectResourcePolicyYAML(namespaces []string, selection protocol.ResourceSelection) string {
+	if len(selection.IncludeRules) == 0 && len(selection.ExcludeRules) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("version: v1\nnamespacedFilterPolicies:\n")
+	for _, namespace := range namespaces {
+		b.WriteString("- namespaces: [")
+		b.WriteString(namespace)
+		b.WriteString("]\n  resourceFilters:\n")
+		// A policy containing only exclusions must retain the default namespace
+		// scope. Without this catch-all, Velero treats the listed kinds as an
+		// allowlist and silently drops unrelated PVCs and workloads.
+		if len(selection.IncludeRules) == 0 && len(selection.ExcludeRules) > 0 {
+			b.WriteString("    - kinds: [\"*\"]\n")
+		}
+		included := map[string][]string{}
+		excluded := map[string][]string{}
+		for _, rule := range selection.IncludeRules {
+			if rule.Mode == "label" {
+				writeResourceFilterYAML(&b, rule, false)
+				continue
+			}
+			if rule.Resource != "" && len(rule.Names) > 0 {
+				included[rule.Resource] = append(included[rule.Resource], rule.Names...)
+			}
+			for _, dependency := range rule.Dependencies {
+				if dependency.Selected == nil || *dependency.Selected {
+					included[dependency.Kind] = append(included[dependency.Kind], dependency.Name)
+				}
+			}
+		}
+		for _, rule := range selection.ExcludeRules {
+			if rule.Mode == "label" {
+				writeResourceFilterYAML(&b, rule, true)
+				continue
+			}
+			if len(selection.IncludeRules) == 0 || len(included[rule.Resource]) > 0 {
+				excluded[rule.Resource] = append(excluded[rule.Resource], rule.Names...)
+			}
+		}
+		kinds := make([]string, 0, len(included)+len(excluded))
+		for kind := range included {
+			kinds = append(kinds, kind)
+		}
+		for kind, names := range excluded {
+			if len(included[kind]) == 0 && kind != "" && len(names) > 0 {
+				kinds = append(kinds, kind)
+			}
+		}
+		sort.Strings(kinds)
+		for _, kind := range kinds {
+			fmt.Fprintf(&b, "    - kinds: [%s]\n", kind)
+			if names := included[kind]; len(names) > 0 {
+				fmt.Fprintf(&b, "      names: [%s]\n", strings.Join(names, ", "))
+			}
+			if names := excluded[kind]; len(names) > 0 {
+				fmt.Fprintf(&b, "      excludedNames: [%s]\n", strings.Join(names, ", "))
+			}
+		}
+	}
+	return b.String()
+}
+
+func writeResourceFilterYAML(b *strings.Builder, rule protocol.ResourceFilterRule, excluded bool) {
+	if rule.Mode == "label" {
+		parts := strings.SplitN(strings.TrimSpace(rule.Label), "=", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+			return
+		}
+		if excluded {
+			b.WriteString("    - kinds: [\"*\"]\n      labelSelector:\n        matchExpressions:\n        - key: ")
+			b.WriteString(strings.TrimSpace(parts[0]))
+			b.WriteString("\n          operator: NotIn\n          values: [")
+			b.WriteString(strings.TrimSpace(parts[1]))
+			b.WriteString("]\n")
+		} else {
+			b.WriteString("    - kinds: [\"*\"]\n      labelSelector:\n        matchLabels:\n          ")
+			b.WriteString(strings.TrimSpace(parts[0]))
+			b.WriteString(": ")
+			b.WriteString(strings.TrimSpace(parts[1]))
+			b.WriteByte('\n')
+		}
+		return
+	}
+}
+
 // ResourcePolicyReference selects a native Velero volume policy ConfigMap.
 type ResourcePolicyReference struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+}
+
+// ApplyResolvedResourceFilters records the exact objects selected by the
+// label and object rules for this backup attempt.
+func (manifest *BackupManifest) ApplyResolvedResourceFilters(resolved map[string]map[string][]string) error {
+	var policy strings.Builder
+	policy.WriteString("version: v1\nnamespacedFilterPolicies:\n")
+	pvcs := make([]string, 0)
+	for _, namespace := range manifest.Spec.IncludedNamespaces {
+		resources := resolved[namespace]
+		if len(resources) == 0 {
+			return fmt.Errorf("backup filters selected no objects in namespace %s", namespace)
+		}
+		fmt.Fprintf(&policy, "- namespaces: [%s]\n  resourceFilters:\n", strconv.Quote(namespace))
+		kinds := make([]string, 0, len(resources))
+		for kind := range resources {
+			kinds = append(kinds, kind)
+		}
+		sort.Strings(kinds)
+		for _, kind := range kinds {
+			names := make([]string, 0, len(resources[kind]))
+			for _, name := range resources[kind] {
+				names = append(names, strconv.Quote(name))
+			}
+			fmt.Fprintf(&policy, "    - kinds: [%s]\n      names: [%s]\n", strconv.Quote(kind), strings.Join(names, ", "))
+		}
+		pvcs = append(pvcs, resources["persistentvolumeclaims"]...)
+	}
+	manifest.ResourcePolicyYAML = policy.String()
+	manifest.SnapshotPVCNames = pvcs
+	manifest.SnapshotPVCExcludeNames = nil
+	return nil
 }

@@ -15,17 +15,39 @@ import (
 )
 
 func (a *DynamicManifestApplier) PrepareSnapshotBackup(ctx context.Context, namespaces []string) (map[string]string, error) {
-	return a.prepareSnapshotBackup(ctx, namespaces, nil, true, nil)
+	return a.prepareSnapshotBackup(ctx, namespaces, nil, true, nil, nil, nil)
+}
+
+func (a *DynamicManifestApplier) PrepareSnapshotBackupForPVCs(ctx context.Context, namespaces, pvcNames []string) (map[string]string, error) {
+	return a.prepareSnapshotBackup(ctx, namespaces, nil, true, nil, pvcNames, nil)
+}
+
+func (a *DynamicManifestApplier) PrepareSnapshotBackupWithPVCFilter(ctx context.Context, namespaces, pvcNames, excludedPVCNames []string) (map[string]string, error) {
+	return a.prepareSnapshotBackup(ctx, namespaces, nil, true, nil, pvcNames, excludedPVCNames)
 }
 
 func (a *DynamicManifestApplier) PrepareConfiguredSnapshotBackup(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector) (map[string]string, error) {
 	if configurations == nil {
 		configurations = []protocol.SnapshotStorageConfiguration{}
 	}
-	return a.prepareSnapshotBackup(ctx, namespaces, configurations, includePVCs, selector)
+	return a.prepareSnapshotBackup(ctx, namespaces, configurations, includePVCs, selector, nil, nil)
 }
 
-func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector) (map[string]string, error) {
+func (a *DynamicManifestApplier) PrepareConfiguredSnapshotBackupForPVCs(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector, pvcNames []string) (map[string]string, error) {
+	if configurations == nil {
+		configurations = []protocol.SnapshotStorageConfiguration{}
+	}
+	return a.prepareSnapshotBackup(ctx, namespaces, configurations, includePVCs, selector, pvcNames, nil)
+}
+
+func (a *DynamicManifestApplier) PrepareConfiguredSnapshotBackupWithPVCFilter(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector, pvcNames, excludedPVCNames []string) (map[string]string, error) {
+	if configurations == nil {
+		configurations = []protocol.SnapshotStorageConfiguration{}
+	}
+	return a.prepareSnapshotBackup(ctx, namespaces, configurations, includePVCs, selector, pvcNames, excludedPVCNames)
+}
+
+func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, namespaces []string, configurations []protocol.SnapshotStorageConfiguration, includePVCs bool, selector *protocol.LabelSelector, pvcNames, excludedPVCNames []string) (map[string]string, error) {
 	if len(namespaces) == 0 {
 		return nil, fmt.Errorf("snapshot backup requires explicit namespaces")
 	}
@@ -48,6 +70,14 @@ func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, name
 		claimSelector = parsed.String()
 	}
 	var volumes []SnapshotVolumeRequirement
+	selectedPVCs := map[string]bool{}
+	for _, name := range pvcNames {
+		selectedPVCs[name] = true
+	}
+	excludedPVCs := map[string]bool{}
+	for _, name := range excludedPVCNames {
+		excludedPVCs[name] = true
+	}
 	seen := map[string]bool{}
 	for _, namespace := range namespaces {
 		if namespace == "" || namespace == "*" || seen[namespace] {
@@ -69,6 +99,12 @@ func (a *DynamicManifestApplier) prepareSnapshotBackup(ctx context.Context, name
 			return nil, fmt.Errorf("read snapshot classes: %w", err)
 		}
 		for _, claim := range claims.Items {
+			if pvcNames != nil && !selectedPVCs[claim.GetName()] {
+				continue
+			}
+			if excludedPVCs[claim.GetName()] {
+				continue
+			}
 			if claim.GetDeletionTimestamp() != nil {
 				return nil, fmt.Errorf("snapshot PVC %s/%s is being deleted", namespace, claim.GetName())
 			}

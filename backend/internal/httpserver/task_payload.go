@@ -46,11 +46,13 @@ func resourceSelectionPayload(payload map[string]any) store.ResourceSelection {
 		}
 		return raw
 	case map[string]any:
-		return store.ResourceSelection{
-			Mode:            firstNonEmptyString(stringFromMap(raw, "mode"), "all"),
-			NamespaceScoped: stringSlicePayload(raw, "namespaceScoped"),
-			ClusterScoped:   stringSlicePayload(raw, "clusterScoped"),
+		encoded, _ := json.Marshal(raw)
+		var selection store.ResourceSelection
+		if err := json.Unmarshal(encoded, &selection); err == nil {
+			selection.Mode = firstNonEmptyString(selection.Mode, "all")
+			return selection
 		}
+		return store.ResourceSelection{Mode: "all"}
 	default:
 		return store.ResourceSelection{Mode: "all"}
 	}
@@ -61,7 +63,23 @@ func protocolResourceSelection(selection store.ResourceSelection) protocol.Resou
 		Mode:            selection.Mode,
 		NamespaceScoped: selection.NamespaceScoped,
 		ClusterScoped:   selection.ClusterScoped,
+		IncludeRules:    resourceFilterRules(selection.IncludeRules),
+		ExcludeRules:    resourceFilterRules(selection.ExcludeRules),
 	}
+}
+
+func resourceFilterRules(rules []store.ResourceFilterRule) []protocol.ResourceFilterRule {
+	result := make([]protocol.ResourceFilterRule, len(rules))
+	for index, rule := range rules {
+		converted := protocol.ResourceFilterRule{Mode: rule.Mode, Resource: rule.Resource, Names: rule.Names, Label: rule.Label}
+		for _, dependency := range rule.Dependencies {
+			converted.Dependencies = append(converted.Dependencies, protocol.ResourceDependency{
+				Kind: dependency.Kind, Name: dependency.Name, Selected: dependency.Selected,
+			})
+		}
+		result[index] = converted
+	}
+	return result
 }
 
 func labelSelectorPayload(payload map[string]any) store.LabelSelector {

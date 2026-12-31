@@ -41,6 +41,7 @@ func Contracts() []Contract {
 		contract(MessagePlatformRegisterRejected, PlatformToAgent, "control", RegisterRejectedPayload{}, false, MessageKindResponse),
 		contract(MessagePlatformTaskDispatch, PlatformToAgent, "command", TaskDispatchPayload{}, false, MessageKindRequest),
 		contract(MessagePlatformTaskCancel, PlatformToAgent, "command", TaskCancelPayload{}, false, MessageKindRequest),
+		contract(MessagePlatformReadinessControl, PlatformToAgent, "command", ReadinessControlPayload{}, false, MessageKindRequest),
 		contract(MessagePlatformInventoryRequest, PlatformToAgent, "query", InventoryRequestPayload{}, false, MessageKindRequest),
 		contract(MessagePlatformLogRequest, PlatformToAgent, "query", LogRequestPayload{}, false, MessageKindRequest),
 		contract(MessagePlatformBackupContentRequest, PlatformToAgent, "query", BackupContentRequestPayload{}, false, MessageKindRequest),

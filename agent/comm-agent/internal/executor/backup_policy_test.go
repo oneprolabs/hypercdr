@@ -61,3 +61,30 @@ func TestBackupPolicyFailureDoesNotSubmitBackup(t *testing.T) {
 		t.Fatalf("backup was not stopped: %v %#v", err, a.manifests)
 	}
 }
+
+func TestCustomBackupPolicyIsScopedToBackup(t *testing.T) {
+	applier := &snapshotPreflightApplier{}
+	executor := KubernetesBackupExecutor{applier: applier}
+	for index, name := range []string{"backup-first", "backup-second"} {
+		manifest, err := velero.BuildBackupManifest(velero.BackupBuildInput{
+			Command: protocol.BackupCommand{
+				SourceNamespace: "app", VeleroBackupName: name, DataProtectionMode: "live-filesystem",
+				ResourceSelection: protocol.ResourceSelection{Mode: "exclude", IncludeRules: []protocol.ResourceFilterRule{
+					{Mode: "object", Resource: "ConfigMap", Names: []string{name}},
+				}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := executor.SubmitBackup(context.Background(), manifest); err != nil {
+			t.Fatal(err)
+		}
+		policy := applier.manifests[index*2]
+		ref := applier.last(t)["spec"].(map[string]any)["resourcePolicy"].(map[string]any)
+		if policy["metadata"].(map[string]any)["name"] != name || ref["name"] != name ||
+			!strings.Contains(policy["data"].(map[string]any)["policy.yaml"].(string), "names: ["+name+"]") {
+			t.Fatalf("backup %s does not reference its own policy", name)
+		}
+	}
+}

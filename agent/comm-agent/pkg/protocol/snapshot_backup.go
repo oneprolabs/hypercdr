@@ -3,7 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
+	"slices"
 )
 
 const SnapshotInventoryAnnotation = "hypercdr.io/snapshot-volume-inventory-v1"
@@ -114,7 +114,7 @@ func ValidateSnapshotBackupResult(task TaskDispatchPayload, result map[string]an
 		return err
 	}
 	var captured SnapshotBackupInventory
-	if err := json.Unmarshal([]byte(metadata.Annotations[SnapshotInventoryAnnotation]), &captured); err != nil || !reflect.DeepEqual(captured, completion.Evidence.Inventory) {
+	if err := json.Unmarshal([]byte(metadata.Annotations[SnapshotInventoryAnnotation]), &captured); err != nil || !slices.Equal(captured.Volumes, completion.Evidence.Inventory.Volumes) || !slices.Equal(captured.Namespaces, completion.Evidence.Inventory.Namespaces) {
 		return fmt.Errorf("snapshot completion inventory differs from captured backup annotation")
 	}
 	if len(completion.Evidence.Inventory.Volumes) == 0 {

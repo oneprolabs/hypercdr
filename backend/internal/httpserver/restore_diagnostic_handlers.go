@@ -63,6 +63,33 @@ func namespaceReadinessFromCatalog(resources []protocol.BackupResourceSummary, s
 	return result
 }
 
+func missingBackupDependencies(selection store.ResourceSelection, resources []protocol.BackupResourceSummary, namespace string) []string {
+	present := map[string]bool{}
+	for _, resource := range resources {
+		if !resource.ClusterScoped && resource.Namespace == namespace {
+			present[strings.ToLower(resource.Kind)+"/"+resource.Name] = true
+		}
+	}
+	var missing []string
+	for _, rule := range selection.IncludeRules {
+		if rule.Mode != "object" {
+			continue
+		}
+		if !slices.ContainsFunc(rule.Names, func(name string) bool {
+			return present[strings.ToLower(rule.Resource)+"/"+name]
+		}) {
+			continue
+		}
+		for _, dependency := range rule.Dependencies {
+			if !present[strings.ToLower(dependency.Kind)+"/"+dependency.Name] {
+				missing = append(missing, dependency.Kind+"/"+dependency.Name)
+			}
+		}
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing)
+}
+
 func readinessExpectationsFromCatalog(resources []protocol.BackupResourceSummary, sourceNamespaces []string) (bool, []string) {
 	namespaces := map[string]struct{}{}
 	for _, namespace := range sourceNamespaces {

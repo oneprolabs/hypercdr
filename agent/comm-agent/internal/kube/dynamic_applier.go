@@ -12,12 +12,14 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
 type DynamicManifestApplier struct {
 	client          dynamic.Interface
+	discovery       discovery.DiscoveryInterface
 	coreClient      corev1client.CoreV1Interface
 	storageRequests sync.Map
 }
@@ -45,7 +47,11 @@ func NewDynamicManifestApplier(kubeconfigPath string) (*DynamicManifestApplier, 
 	if err != nil {
 		return nil, err
 	}
-	return &DynamicManifestApplier{client: client, coreClient: coreClient}, nil
+	discoveryClient, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &DynamicManifestApplier{client: client, coreClient: coreClient, discovery: discoveryClient}, nil
 }
 
 func (a *DynamicManifestApplier) ApplyManifest(ctx context.Context, manifest Manifest) (AppliedObject, error) {

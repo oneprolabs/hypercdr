@@ -1,18 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Layers3, LoaderCircle, Minus, AlertTriangle } from 'lucide-react';
+import { Check, Layers3, LoaderCircle, Minus, AlertTriangle, Trash2 } from 'lucide-react';
 
 export type ScopedResourceOption = {
   key: string;
   label: string;
+  kind?: string;
   detail?: string;
   count?: number;
   defaultSelected?: boolean;
+  names?: string[];
+  objectLabels?: Record<string, Record<string, string>> | null;
+  dependencies?: Record<string, Array<{ kind: string; name: string }>>;
 };
 
 export type ScopedResourceSelection = {
   mode: 'all' | 'custom' | 'exclude';
   namespaceScoped: string[];
   clusterScoped: string[];
+  includeRules?: ResourceFilterRule[];
+  excludeRules?: ResourceFilterRule[];
+};
+
+export type ResourceFilterRule = {
+  mode: 'label' | 'object';
+  resource?: string;
+  names?: string[];
+  label?: string;
+  dependency?: boolean;
+  dependencies?: Array<{ kind: string; name: string; selected?: boolean }>;
 };
 
 type Props = {
@@ -35,7 +50,13 @@ export type ScopedResourceDrafts = {
   lastMode?: 'custom' | 'exclude';
 };
 
-export const resourceSelectionValid = (value: ScopedResourceSelection) => value.mode !== 'custom' || value.namespaceScoped.length > 0 || value.clusterScoped.length > 0;
+export const resourceSelectionValid = (value: ScopedResourceSelection) => {
+  if (value.mode === 'all') return true;
+  const hasRule = [...(value.includeRules || []), ...(value.excludeRules || [])].some(rule =>
+    rule.mode === 'label' ? Boolean(rule.label?.trim()) : Boolean(rule.resource && rule.names?.length)
+  );
+  return hasRule;
+};
 
 const toggle = (items: string[], key: string) => items.includes(key) ? items.filter(item => item !== key) : [...items, key].sort();
 
@@ -53,7 +74,6 @@ function ProtectionResourceSelector({ value, onChange, namespaceResources, compa
   const [loadError, setLoadError] = useState('');
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const custom = value.mode !== 'all';
-  const include = value.mode === 'custom';
   const remember = () => {
     if (value.mode !== 'all') {
       cache.current[value.mode] = { ...value, namespaceScoped: [...value.namespaceScoped], clusterScoped: [...value.clusterScoped] };
@@ -83,54 +103,154 @@ function ProtectionResourceSelector({ value, onChange, namespaceResources, compa
     }
     if (mounted.current) changeMode(cache.current.lastMode || 'exclude');
   };
-  // Keep saved choices visible even if the latest inventory has no objects of
-  // that type; otherwise a selection could silently disappear from the editor.
-  const resources = [...namespaceResources];
-  value.namespaceScoped.forEach(key => {
-    if (!resources.some(item => item.key === key)) resources.push({ key, label: key, detail: 'Not present in current inventory' });
-  });
-  const excluded = resources.filter(item => include ? !value.namespaceScoped.includes(item.key) : value.namespaceScoped.includes(item.key));
-  const dependencies = excluded.filter(item => ['secrets', 'configmaps', 'persistentvolumeclaims'].includes(item.key));
-  const changeSelection = (namespaceScoped: string[]) => onChange({ ...value, namespaceScoped: [...namespaceScoped].sort() });
-  const valid = resourceSelectionValid(value);
+  const resources = namespaceResources;
+  const includeRules = value.includeRules || [];
+  const excludeRules = value.excludeRules || [];
+  const [labelDrafts, setLabelDrafts] = useState<Record<string, string>>({});
+  const [invalidLabels, setInvalidLabels] = useState<Record<string, boolean>>({});
+  const labelPattern = /^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\/)?[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?=[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
+  useEffect(() => {
+    const closePickers = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      document.querySelectorAll<HTMLDetailsElement>('.hbdr-resource-object-picker[open], .hbdr-resource-filter-dependencies-picker[open], .hbdr-resource-label-overflow[open]').forEach(picker => {
+        if (!picker.contains(target)) picker.open = false;
+      });
+    };
+    document.addEventListener('click', closePickers);
+    return () => document.removeEventListener('click', closePickers);
+  }, []);
+  const updateRules = (kind: 'includeRules' | 'excludeRules', rules: ResourceFilterRule[]) => onChange({ ...value, [kind]: rules });
+  const addRule = (kind: 'includeRules' | 'excludeRules', mode: 'label' | 'object') => updateRules(kind, [...(kind === 'includeRules' ? includeRules : excludeRules), mode === 'label' ? { mode, label: '' } : { mode, resource: resources[0]?.kind || resources[0]?.label || '', names: [] }]);
+  const removeRule = (kind: 'includeRules' | 'excludeRules', index: number) => updateRules(kind, (kind === 'includeRules' ? includeRules : excludeRules).filter((_, itemIndex) => itemIndex !== index));
+  const editRule = (kind: 'includeRules' | 'excludeRules', index: number, patch: Partial<ResourceFilterRule>) => {
+    const current = kind === 'includeRules' ? includeRules : excludeRules;
+    let nextPatch = patch;
+    if (kind === 'includeRules' && current[index]?.mode === 'object' && patch.names) {
+      const rule = current[index];
+      const option = resources.find(item => (item.kind || item.label) === (patch.resource ?? rule.resource));
+      const dependencyKey = (item: { kind: string; name: string }) => `${item.kind}/${item.name}`;
+      const previous = new Map(rule.dependencies?.map(item => [dependencyKey(item), item.selected]));
+      const dependencies = new Map<string, NonNullable<ResourceFilterRule['dependencies']>[number]>();
+      for (const name of patch.names) {
+        for (const item of option?.dependencies?.[name] || []) {
+          const key = dependencyKey(item);
+          dependencies.set(key, { ...item, selected: previous.get(key) ?? true });
+        }
+      }
+      nextPatch = { ...patch, dependencies: [...dependencies.values()] };
+    }
+    const updated = current.map((rule, itemIndex) => itemIndex === index ? { ...rule, ...nextPatch } : rule);
+    updateRules(kind, updated);
+  };
+  const emptyMatchingObjects = (message: string) => <div className="hbdr-resource-filter-dependencies-picker hbdr-resource-matches-empty" role="status">
+    <span>{message}</span><b aria-hidden="true">▾</b>
+  </div>;
+  const renderMatchingObjects = (label: string) => {
+    const pairs = label.split(';').map(item => item.trim()).filter(Boolean).map(item => {
+      const separator = item.indexOf('=');
+      return [item.slice(0, separator), item.slice(separator + 1)];
+    });
+    if (!pairs.length) return emptyMatchingObjects('No label entered');
+    const hasLabelCatalog = resources.some(resource => resource.objectLabels != null);
+    if (!hasLabelCatalog) return emptyMatchingObjects(customResourcesLoaded ? 'Label catalog unavailable' : 'Loading objects…');
+    const matches = resources.flatMap(resource => Object.entries(resource.objectLabels || {})
+      .filter(([, labels]) => pairs.every(([key, value]) => labels[key] === value))
+      .map(([name]) => `${resource.kind || resource.label}/${name}`)).sort();
+    const objects = [...new Set(matches)];
+    if (!objects.length) return emptyMatchingObjects('No matching objects');
+    return <details className="hbdr-resource-filter-dependencies-picker">
+      <summary aria-label={`Matching objects (${objects.length})`}>
+        <span className="hbdr-resource-filter-dependencies">
+          {objects.slice(0, 2).map(object => <em key={object} title={object}>{object}</em>)}
+          {objects.length > 2 && <i>+{objects.length - 2} more</i>}
+        </span><b>▾</b>
+      </summary>
+      <ul className="hbdr-resource-filter-dependencies-menu hbdr-resource-matches-list">
+        {objects.map(object => <li key={object}>{object}</li>)}
+      </ul>
+    </details>;
+  };
+  const renderRules = (kind: 'includeRules' | 'excludeRules', title: string, description: string) => {
+    const rules = kind === 'includeRules' ? includeRules : excludeRules;
+    const hasLabelRules = rules.some(rule => rule.mode === 'label');
+    const hasDependencyRules = kind === 'includeRules' && rules.some(rule => rule.mode === 'object');
+    const resultHeading = hasLabelRules ? (hasDependencyRules ? 'Matches / Dependencies' : 'Matching Objects') : 'Dependencies';
+    return <section className={`hbdr-resource-filter-rules ${kind === 'excludeRules' ? 'is-exclude' : ''}`} aria-label={title}>
+      <div className="hbdr-resource-filter-rules-head"><div><strong>{title}</strong><span>{description}</span></div><div><button type="button" onClick={() => addRule(kind, 'label')}>＋ Label rule</button><button type="button" onClick={() => addRule(kind, 'object')}>＋ Object rule</button></div></div>
+      {rules.length > 0 && <div className="hbdr-resource-filter-table-head"><span>Filter</span><span>Selection</span><span>Objects / labels</span><span>{resultHeading}</span><span>Actions</span></div>}
+      {rules.length === 0 && <p className="hbdr-resource-scope-hint">No rules added.</p>}
+      {rules.map((rule, index) => {
+        const ruleKey = `${kind}-${index}`;
+        const labels = (rule.label || '').split(';').map(item => item.trim()).filter(Boolean);
+        return <div key={ruleKey} className={`hbdr-resource-filter-rule${rule.dependency ? ' is-dependency' : ''}`}>
+        <span className="hbdr-resource-filter-rule-mode">{rule.dependency ? 'Dependency' : rule.mode === 'label' ? 'Label' : 'Objects'}</span>
+        {rule.mode === 'label' ? <div className="hbdr-resource-label-editor">
+          <div className="hbdr-resource-label-chips">
+            {labels.slice(0, 2).map((label, labelIndex) => <React.Fragment key={label}>
+              {labelIndex > 0 && <b>AND</b>}
+              <em title={label}>{label}<button type="button" onClick={() => editRule(kind, index, { label: labels.filter(item => item !== label).join('; ') })} aria-label={`Remove ${label}`}>×</button></em>
+            </React.Fragment>)}
+
+          </div>
+          <input className={invalidLabels[ruleKey] ? 'is-invalid' : ''} value={labelDrafts[ruleKey] || ''} placeholder="Add label, e.g. app=mysql · press Enter"
+            onChange={event => {
+              const draft = event.target.value;
+              setLabelDrafts(previous => ({ ...previous, [ruleKey]: draft }));
+              setInvalidLabels(previous => ({ ...previous, [ruleKey]: Boolean(draft.trim()) && !labelPattern.test(draft.trim()) }));
+            }}
+            onKeyDown={event => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              const draft = (labelDrafts[ruleKey] || '').trim();
+              if (!draft) return;
+              if (!labelPattern.test(draft)) {
+                setInvalidLabels(previous => ({ ...previous, [ruleKey]: true }));
+                return;
+              }
+              if (!labels.includes(draft)) editRule(kind, index, { label: [...labels, draft].join('; ') });
+              setLabelDrafts(previous => ({ ...previous, [ruleKey]: '' }));
+              setInvalidLabels(previous => ({ ...previous, [ruleKey]: false }));
+            }}
+            aria-label={`${title} label`} aria-invalid={invalidLabels[ruleKey] || undefined}
+            title={invalidLabels[ruleKey] ? 'Use label format key=value, for example app=mysql' : undefined} />
+          {labels.length > 2 && <details className="hbdr-resource-label-overflow">
+            <summary aria-label={`Show all ${labels.length} labels`}>+{labels.length - 2} more <span aria-hidden="true">▾</span></summary>
+            <ul className="hbdr-resource-filter-dependencies-menu hbdr-resource-matches-list">
+              {labels.map(label => <li key={label}><span>{label}</span><button type="button" onClick={() => editRule(kind, index, { label: labels.filter(item => item !== label).join('; ') })} aria-label={`Remove label ${label}`}>×</button></li>)}
+            </ul>
+          </details>}
+        </div> : <>
+          <label className="hbdr-resource-filter-field"><select value={rule.resource || ''} onChange={event => editRule(kind, index, { resource: event.target.value, names: [] })} aria-label={`${title} kind`}><option value="">Choose resource type</option>{resources.map(item => <option key={item.key} value={item.kind || item.label}>{item.label}</option>)}</select></label>
+          <details className="hbdr-resource-object-picker">
+            <summary aria-label={`${title} objects`}><span>{(rule.names || []).length ? <>{(rule.names || []).slice(0, 2).map(name => <em key={name}>{name}</em>)}{(rule.names || []).length > 2 && <i>+{(rule.names || []).length - 2} more</i>}</> : <small>Select objects</small>}</span><b>▾</b></summary>
+            <div className="hbdr-resource-object-picker-menu">
+              {(resources.find(item => (item.kind || item.label) === rule.resource)?.names || []).map(name => <label key={name}><input type="checkbox" checked={(rule.names || []).includes(name)} onChange={event => editRule(kind, index, { names: event.target.checked ? [...(rule.names || []), name] : (rule.names || []).filter(item => item !== name) })} /><span>{name}</span></label>)}
+              {!(resources.find(item => (item.kind || item.label) === rule.resource)?.names || []).length && <small>No objects found</small>}
+            </div>
+          </details>
+        </>}
+        {rule.mode === 'label' ? renderMatchingObjects(rule.label || '') : <details className="hbdr-resource-filter-dependencies-picker"><summary><span className="hbdr-resource-filter-dependencies">{rule.dependencies?.filter(item => item.selected !== false).length ? <>{rule.dependencies.filter(item => item.selected !== false).slice(0, 2).map(item => <em key={`${item.kind}/${item.name}`}>{item.kind}/{item.name}</em>)}{rule.dependencies.filter(item => item.selected !== false).length > 2 && <i>+{rule.dependencies.filter(item => item.selected !== false).length - 2} more</i>}</> : <small>—</small>}</span><b>▾</b></summary>{(rule.dependencies || []).length > 0 && <div className="hbdr-resource-filter-dependencies-menu">{(rule.dependencies || []).map(item => <label key={`${item.kind}/${item.name}`}><input type="checkbox" checked={item.selected !== false} onChange={event => editRule(kind, index, { dependencies: (rule.dependencies || []).map(candidate => candidate.kind === item.kind && candidate.name === item.name ? { ...candidate, selected: event.target.checked } : candidate) })} /><span>{item.kind}/{item.name}</span></label>)}</div>}</details>}
+        {!rule.dependency && <button type="button" className="hbdr-resource-filter-remove-rule" onClick={() => removeRule(kind, index)} aria-label={`Remove ${title} rule`} title="Remove rule"><Trash2 size={14} strokeWidth={1.8} /></button>}
+        </div>;
+      })}
+    </section>;
+  };
   return <div className={`hbdr-scoped-resource-selector hbdr-protection-resource-editor ${compact ? 'is-compact' : ''}`}>
     <div className="hbdr-scoped-resource-summary">
       <div className="hbdr-scoped-resource-summary-icon"><Layers3 size={17} /></div>
-      <div><strong>{loading ? 'Loading custom resources' : custom ? `${value.namespaceScoped.length} resource types ${include ? 'included' : 'excluded'}` : 'Default scope'}</strong><span>{loading ? 'Reading namespace resource types…' : custom ? include ? 'Only selected resource types are included.' : 'All resource types are included except your exclusions.' : 'All namespace-scoped resources are included; cluster-scoped resources are excluded.'}</span></div>
+      <div><strong>{loading ? 'Loading custom resources' : custom ? 'Custom resource filters' : 'Default scope'}</strong><span>{loading ? 'Reading namespace resource types…' : custom ? 'Include and Exclude rules control the protected objects.' : 'All namespace-scoped resources are included; cluster-scoped resources are excluded.'}</span></div>
       <div className="hbdr-scoped-resource-mode">
         <button type="button" className={!custom ? 'is-active' : ''} aria-pressed={!custom} onClick={() => changeMode('all')} disabled={loading || disabled}>Default</button>
         <button type="button" className={custom || loading ? 'is-active' : ''} aria-pressed={custom} onClick={() => void selectCustom()} disabled={loading || disabled || Boolean(customUnavailableReason)} aria-busy={loading}>{loading && <LoaderCircle size={12} className="animate-spin" />}Custom</button>
       </div>
     </div>
     {customUnavailableReason && <p className="hbdr-resource-scope-hint">{customUnavailableReason}</p>}
+    {custom && !customUnavailableReason && !resourceSelectionValid(value) && <p className="hbdr-resource-scope-hint is-warning" role="alert">Add at least one non-empty Include or Exclude rule to continue.</p>}
     {loadError && <p className="hbdr-resource-scope-warning" role="alert">{loadError}</p>}
     {custom && !customUnavailableReason && <>
-      <div className="hbdr-resource-scope-modes" aria-label="Custom resource selection">
-        <button type="button" aria-pressed={!include} onClick={() => changeMode('exclude')} disabled={disabled}><strong>All types, with exclusions</strong><span>New resource types are included automatically.</span></button>
-        <button type="button" aria-pressed={include} onClick={() => changeMode('custom')} disabled={disabled}><strong>Selected types only</strong><span>New resource types are excluded until selected.</span></button>
-      </div>
-      <p className="hbdr-resource-scope-hint">{include ? 'Check resource types to include in this protection plan.' : 'Check resource types to exclude. Unchecked types remain included.'}</p>
-      <section className="hbdr-resource-type-table" aria-label="Resource type scope">
-        <header className="hbdr-resource-type-head"><div><strong>{include ? 'Include resource type' : 'Exclude resource type'}</strong></div><span>Objects</span><span>Scope</span></header>
-        <div className="hbdr-resource-type-body">
-          {resources.map(item => {
-            const selected = value.namespaceScoped.includes(item.key);
-            const included = include ? selected : !selected;
-            const transient = item.key === 'events' || item.key === 'events.events.k8s.io';
-            const volume = item.key === 'persistentvolumeclaims';
-            return <div className={`hbdr-resource-type-row ${selected ? 'is-selected' : ''}`} key={item.key}>
-              <label className="hbdr-resource-namespace-cell"><input type="checkbox" className="hbdr-resource-scope-checkbox" checked={selected} disabled={disabled} onChange={() => changeSelection(toggle(value.namespaceScoped, item.key))} aria-label={`${include ? 'Include' : 'Exclude'} ${item.label}`} /><span><span className="hbdr-resource-name"><strong>{item.label}</strong>{(volume || transient) && <em className={`hbdr-resource-scope-tag ${volume ? 'is-volume' : 'is-transient'}`} title={volume ? 'PVC resource. Volume data backup depends on the backup configuration.' : 'Temporary event resource.'}>{volume ? 'Volume' : 'Transient'}</em>}</span><small>{item.detail || item.key}</small></span></label>
-              <span className="hbdr-resource-object-count">{item.count ?? '—'}</span>
-              <span className={`hbdr-resource-scope-result ${included ? 'is-included' : 'is-excluded'}`}>{included ? <Check size={13} /> : <Minus size={13} />}{included ? 'Included' : 'Excluded'}</span>
-            </div>;
-          })}
-          {resources.length === 0 && <p className="hbdr-resource-scope-hint">No namespace resources found.</p>}
-        </div>
-        <footer><span aria-live="polite">{include ? `${value.namespaceScoped.length} resource types included` : `All types included, except ${value.namespaceScoped.length} selected types`}</span><button type="button" onClick={() => changeSelection([])} disabled={disabled || value.namespaceScoped.length === 0}>Clear selection</button></footer>
-      </section>
-      {!valid && <p className="hbdr-resource-scope-warning" role="alert">Select at least one resource type to include.</p>}
-      {dependencies.length > 0 && <p className="hbdr-resource-scope-warning"><AlertTriangle size={14} /><span>{dependencies.map(item => item.label).join(', ')} not included. Application recovery may be incomplete.</span></p>}
-      <p className="hbdr-resource-scope-hint">{include ? 'New resource types are excluded until selected.' : 'New resource types are included automatically.'} {include && value.clusterScoped.length > 0 ? `Historical cluster-scoped selection retained: ${value.clusterScoped.join(', ')}.` : 'Cluster-scoped resources are excluded.'}</p>
+      <p className="hbdr-resource-scope-hint">Add Include or Exclude rules. New resource types remain protected unless explicitly excluded.</p>
+      {renderRules('includeRules', 'Include filters', 'Multiple Include rules are combined with OR. Labels within one rule use AND.')}
+      {renderRules('excludeRules', 'Exclude filters', 'Multiple Exclude rules are combined with OR and applied after Include rules.')}
     </>}
   </div>;
 }

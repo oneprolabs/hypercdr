@@ -785,10 +785,24 @@ func mapInventoryNamespaceAPIs(resources []protocol.NamespaceAPIInventory) []sto
 	for _, resource := range resources {
 		items = append(items, store.ClusterNamespaceAPI{
 			Scope: resource.Scope, Namespace: resource.Namespace, Group: resource.Group, Version: resource.Version,
-			Resource: resource.Resource, Kind: resource.Kind, Count: resource.Count,
+			Resource: resource.Resource, Kind: resource.Kind, Count: resource.Count, Names: resource.Names, Dependencies: mapResourceDependencies(resource.Dependencies),
+			ObjectLabels: resource.ObjectLabels,
 		})
 	}
 	return items
+}
+
+func mapResourceDependencies(input map[string][]protocol.ResourceDependency) map[string][]store.ResourceDependency {
+	if len(input) == 0 {
+		return nil
+	}
+	output := make(map[string][]store.ResourceDependency, len(input))
+	for name, deps := range input {
+		for _, dep := range deps {
+			output[name] = append(output[name], store.ResourceDependency{Kind: dep.Kind, Name: dep.Name, Selected: dep.Selected})
+		}
+	}
+	return output
 }
 
 func mapInventoryCapabilities(capabilities []protocol.NamedCapabilityInventory) []store.ClusterCapability {

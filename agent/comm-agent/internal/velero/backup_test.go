@@ -2,6 +2,7 @@ package velero
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"hypercdr-platform/agent/comm-agent/pkg/protocol"
@@ -44,6 +45,34 @@ func TestBuildBackupManifestPopulatesExcludedResourcesFromCommand(t *testing.T) 
 		if manifest.Spec.ExcludedResources[i] != want {
 			t.Errorf("ExcludedResources[%d] = %q, want %q", i, manifest.Spec.ExcludedResources[i], want)
 		}
+	}
+}
+
+func TestBuildBackupManifestBuildsObjectResourcePolicy(t *testing.T) {
+	manifest, err := BuildBackupManifest(BackupBuildInput{TaskID: "object-filter", AgentNamespace: "hypercdr-agent", Command: protocol.BackupCommand{
+		SourceNamespace: "demo", StorageRepo: "repo", ResourceSelection: protocol.ResourceSelection{
+			IncludeRules: []protocol.ResourceFilterRule{{Mode: "object", Resource: "PersistentVolumeClaim", Names: []string{"mysql-data", "cache-data"}}},
+			ExcludeRules: []protocol.ResourceFilterRule{{Mode: "label", Label: "environment=test"}},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("BuildBackupManifest failed: %v", err)
+	}
+	if !strings.Contains(manifest.ResourcePolicyYAML, "PersistentVolumeClaim") || !strings.Contains(manifest.ResourcePolicyYAML, "mysql-data") || !strings.Contains(manifest.ResourcePolicyYAML, "operator: NotIn") || !strings.Contains(manifest.ResourcePolicyYAML, "environment") {
+		t.Fatalf("resource policy YAML missing object and label rules: %s", manifest.ResourcePolicyYAML)
+	}
+}
+
+func TestBuildBackupManifestIncludesSelectedDependencies(t *testing.T) {
+	selected := true
+	manifest, err := BuildBackupManifest(BackupBuildInput{TaskID: "dependency-filter", AgentNamespace: "hypercdr-agent", Command: protocol.BackupCommand{
+		SourceNamespace: "demo", StorageRepo: "repo", ResourceSelection: protocol.ResourceSelection{IncludeRules: []protocol.ResourceFilterRule{{Mode: "object", Resource: "Deployment", Names: []string{"demo-mysql"}, Dependencies: []protocol.ResourceDependency{{Kind: "PersistentVolumeClaim", Name: "demo-mysql-data", Selected: &selected}}}}},
+	}})
+	if err != nil {
+		t.Fatalf("BuildBackupManifest failed: %v", err)
+	}
+	if !strings.Contains(manifest.ResourcePolicyYAML, "demo-mysql-data") {
+		t.Fatalf("selected dependency missing from policy: %s", manifest.ResourcePolicyYAML)
 	}
 }
 
@@ -310,4 +339,22 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestObjectPolicyCombinesDependencyAndExclusionByKind(t *testing.T) {
+	policy := buildObjectResourcePolicyYAML([]string{"demo"}, protocol.ResourceSelection{
+		IncludeRules: []protocol.ResourceFilterRule{
+			{Mode: "object", Resource: "Deployment", Names: []string{"mysql"}, Dependencies: []protocol.ResourceDependency{{Kind: "PersistentVolumeClaim", Name: "data"}}},
+			{Mode: "object", Resource: "PersistentVolumeClaim", Names: []string{"cache"}},
+		},
+		ExcludeRules: []protocol.ResourceFilterRule{
+			{Mode: "object", Resource: "PersistentVolumeClaim", Names: []string{"data"}},
+			{Mode: "object", Resource: "Pod", Names: []string{"debug"}},
+		},
+	})
+	if strings.Count(policy, "kinds: [PersistentVolumeClaim]") != 1 ||
+		!strings.Contains(policy, "names: [data, cache]\n      excludedNames: [data]") ||
+		strings.Contains(policy, "kinds: [Pod]") {
+		t.Fatalf("unexpected policy:\n%s", policy)
+	}
 }

@@ -596,6 +596,17 @@ func (c *Client) readMessages() error {
 				return err
 			}
 			go c.handleBackupContentRequest(request)
+		case protocol.MessagePlatformReadinessControl:
+			var control protocol.Message[protocol.ReadinessControlPayload]
+			if err := json.Unmarshal(data, &control); err != nil {
+				return err
+			}
+			c.taskRunMu.Lock()
+			if run := c.taskRuns[control.Payload.TaskID]; run != nil && control.Payload.SkipWaitForWorkloadReady {
+				run.skipWorkloadReady.Store(true)
+			}
+			c.taskRunMu.Unlock()
+			c.logger.Info("readiness wait control received", "task_id", control.Payload.TaskID, "skip", control.Payload.SkipWaitForWorkloadReady)
 		case protocol.MessagePlatformTaskCancel:
 			var request protocol.Message[protocol.TaskCancelPayload]
 			if err := json.Unmarshal(data, &request); err != nil {
@@ -2872,6 +2883,21 @@ func (c *Client) pollRestoredNamespaceReady(task protocol.TaskDispatchPayload, o
 	}
 	for {
 		if c.taskContext(task).Err() != nil {
+			return
+		}
+		c.taskRunMu.Lock()
+		skipReadiness := false
+		if run := c.taskRuns[task.TaskID]; run != nil {
+			skipReadiness = run.skipWorkloadReady.Load()
+		}
+		c.taskRunMu.Unlock()
+		if skipReadiness {
+			payload := cloneVeleroPayload(lastPayload)
+			payload["readinessStage"] = "skipped"
+			payload["applicationValidationStage"] = "skipped"
+			payload["skipWaitForWorkloadReady"] = true
+			_ = c.sendTaskProgress(task, payload, 0, "Workload readiness wait skipped by user.")
+			_ = c.sendTaskCompleted(task, payload, restoreMessage+"; workload readiness wait skipped")
 			return
 		}
 		readContext, cancelRead := context.WithTimeout(c.taskContext(task), 20*time.Second)

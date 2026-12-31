@@ -195,7 +195,7 @@ export default function ApplicationDrPage(props: {
       const identity = `namespace:${key}`;
       if (seen.has(identity)) continue;
       seen.add(identity);
-      namespaceScoped.push({ key, label: resource.kind, detail: `${resource.group || 'core'}/${resource.version} · ${key}`, count: resource.count });
+      namespaceScoped.push({ key, label: resource.kind, kind: resource.kind, detail: `${resource.group || 'core'}/${resource.version} · ${key}`, count: resource.count, names: resource.names, dependencies: resource.dependencies, objectLabels: resource.objectLabels });
     }
     // Older installed agents may not yet report the complete namespace API
     // catalog. Preserve currently observed standard inventory until rolling
@@ -211,7 +211,7 @@ export default function ApplicationDrPage(props: {
               const identity = `namespace:${key}`;
               if (seen.has(identity)) continue;
               seen.add(identity);
-              namespaceScoped.push({ key, label: resource.kind, detail: `${resource.group || 'core'}/${resource.version} · ${key}` });
+              namespaceScoped.push({ key, label: resource.kind, kind: resource.kind, detail: `${resource.group || 'core'}/${resource.version} · ${key}` });
             }
           }
         }
@@ -224,6 +224,22 @@ export default function ApplicationDrPage(props: {
   const [newExcludeRule, setNewExcludeRule] = useState({ group: '', resource: '', name: '', version: '', labels: '' });
   const [editingRuleIndex, setEditingRuleIndex] = useState<number | null>(null);
   const syncTasks: Record<string, ApiTask> = { ...liveAppTasks, ...submittedSyncTasks };
+  useEffect(() => {
+    if (protectWizardMode !== 'modify' || !protectWizardOpen || discoveredResourceOptions.namespaceScoped.length === 0) return;
+    setProtectConfig(previous => {
+      let changed = false;
+      const includeRules = (previous.resourceSelection.includeRules || []).map(rule => {
+        if (rule.mode !== 'object' || rule.dependencies?.length) return rule;
+        const option = discoveredResourceOptions.namespaceScoped.find(item => (item.kind || item.label) === rule.resource);
+        const dependencies = (rule.names || []).flatMap(name => option?.dependencies?.[name] || []).filter((item, itemIndex, list) => list.findIndex(candidate => candidate.kind === item.kind && candidate.name === item.name) === itemIndex).map(item => ({ ...item, selected: true }));
+        if (!dependencies.length) return rule;
+        changed = true;
+        return { ...rule, dependencies };
+      });
+      if (!changed) return previous;
+      return { ...previous, resourceSelection: { ...previous.resourceSelection, includeRules } };
+    });
+  }, [protectWizardMode, protectWizardOpen, discoveredResourceOptions.namespaceScoped, setProtectConfig]);
   const recoveryTasks: Record<string, ApiTask> = { ...liveRecoveryTasks, ...submittedRecoveryTasks };
   const setSyncTasks = (updater: any) => {
     if (typeof updater === 'function') {
@@ -1193,10 +1209,13 @@ export default function ApplicationDrPage(props: {
       setResourceCatalogLoading(false);
     }
   };
-  const warmWizardResourceCatalog = (app: AppItem | undefined) => {
+  const warmWizardResourceCatalog = (app: AppItem | undefined, fresh = false) => {
     if (!app) return;
-    void refreshResourceCatalog(app)
-      .then(() => setResourceCatalogLoaded(true))
+    void refreshResourceCatalog(app, fresh)
+      .then(async () => {
+        if (fresh) await refreshPlatformData();
+        setResourceCatalogLoaded(true);
+      })
       .catch(() => undefined);
   };
   const allVisibleSelected = selectableCurrentRows.length > 0 && selectableCurrentRows.every(app => selectedNames.includes(app.name));
@@ -1892,7 +1911,7 @@ export default function ApplicationDrPage(props: {
           storageClassMappings: action.config.storageClassMappings,
           imageMappings: action.config.imageMappings,
           serviceNodePortMappings: action.config.serviceNodePortMappings,
-          waitForWorkloads: action.mode === 'drill' ? true : action.config.waitForWorkloads,
+          waitForWorkloads: action.config.waitForWorkloads,
           runValidation: action.mode === 'drill' ? true : action.config.runValidation,
           forceStart: action.config.forceStart,
           contentCatalogLoaded: action.config.contentCatalogLoaded,
@@ -2339,6 +2358,12 @@ export default function ApplicationDrPage(props: {
           mode: plan.resourceSelection?.mode || 'all',
           namespaceScoped: [...(plan.resourceSelection?.namespaceScoped || [])],
           clusterScoped: [...(plan.resourceSelection?.clusterScoped || [])],
+          includeRules: (plan.resourceSelection?.includeRules || []).map(rule => {
+            const option = discoveredResourceOptions.namespaceScoped.find(item => (item.kind || item.label) === rule.resource);
+            const dependencies = rule.dependencies?.length ? rule.dependencies : (rule.mode === 'object' ? (rule.names || []).flatMap(name => option?.dependencies?.[name] || []).filter((item, itemIndex, list) => list.findIndex(candidate => candidate.kind === item.kind && candidate.name === item.name) === itemIndex).map(item => ({ ...item, selected: true })) : []);
+            return { ...rule, names: [...(rule.names || [])], dependencies };
+          }),
+          excludeRules: (plan.resourceSelection?.excludeRules || []).map(rule => ({ ...rule, names: [...(rule.names || [])] })),
         },
         scope: plan.scopeType === 'filtered' ? 'filter' : 'all',
         includeAllResources: plan.scopeType === 'filtered' ? !plan.includedResources?.length : !plan.resourceSelection || plan.resourceSelection.mode === 'all',
@@ -2352,7 +2377,7 @@ export default function ApplicationDrPage(props: {
     setProtectWizardMode('modify');
     setProtectWizardStep(1);
     setProtectWizardOpen(true);
-    warmWizardResourceCatalog(selectedApp);
+    warmWizardResourceCatalog(selectedApp, true);
   };
   const deleteDrConfiguration = async () => {
 	if (selectedRunHasActiveTasks) {

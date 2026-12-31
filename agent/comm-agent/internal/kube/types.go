@@ -18,13 +18,21 @@ type ResourceDiscoveryPreparer interface {
 }
 
 type NamespaceAPI struct {
-	Scope     string
-	Namespace string
-	Group     string
-	Version   string
-	Resource  string
-	Kind      string
-	Count     int
+	Scope        string
+	Namespace    string
+	Group        string
+	Version      string
+	Resource     string
+	Kind         string
+	Count        int
+	Names        []string
+	Dependencies map[string][]NamespaceDependency
+	ObjectLabels map[string]map[string]string
+}
+
+type NamespaceDependency struct {
+	Kind string
+	Name string
 }
 
 type VeleroBackupWaiter interface {

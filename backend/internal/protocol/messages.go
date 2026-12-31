@@ -26,6 +26,7 @@ const (
 	MessagePlatformRegisterRejected     = "platform.register.rejected"
 	MessagePlatformTaskDispatch         = "platform.task.dispatch"
 	MessagePlatformTaskCancel           = "platform.task.cancel"
+	MessagePlatformReadinessControl     = "platform.task.readiness-control"
 	MessagePlatformInventoryRequest     = "platform.inventory.request"
 	MessagePlatformLogRequest           = "platform.log.request"
 	MessagePlatformBackupContentRequest = "platform.backup-content.request"
@@ -162,13 +163,16 @@ type NamedCapabilityInventory struct {
 }
 
 type NamespaceAPIInventory struct {
-	Scope     string `json:"scope,omitempty"`
-	Namespace string `json:"namespace"`
-	Group     string `json:"group"`
-	Version   string `json:"version"`
-	Resource  string `json:"resource"`
-	Kind      string `json:"kind"`
-	Count     int    `json:"count"`
+	Scope        string                          `json:"scope,omitempty"`
+	Namespace    string                          `json:"namespace"`
+	Group        string                          `json:"group"`
+	Version      string                          `json:"version"`
+	Resource     string                          `json:"resource"`
+	Kind         string                          `json:"kind"`
+	Count        int                             `json:"count"`
+	Names        []string                        `json:"names,omitempty"`
+	Dependencies map[string][]ResourceDependency `json:"dependencies,omitempty"`
+	ObjectLabels map[string]map[string]string    `json:"objectLabels"`
 }
 
 type APIResourceInventory struct {
@@ -357,6 +361,12 @@ type TaskCancelPayload struct {
 	TargetTaskID    string `json:"targetTaskId,omitempty"`
 	TargetCommandID string `json:"targetCommandId,omitempty"`
 	Reason          string `json:"reason,omitempty"`
+}
+
+type ReadinessControlPayload struct {
+	TaskID                   string `json:"taskId"`
+	CommandID                string `json:"commandId,omitempty"`
+	SkipWaitForWorkloadReady bool   `json:"skipWaitForWorkloadReady"`
 }
 
 type MessageErrorPayload struct {
@@ -577,9 +587,26 @@ type BackupCommand struct {
 // fields. It is optional so older installed agents safely retain the legacy
 // generic include/exclude behavior during rolling upgrades.
 type ResourceSelection struct {
-	Mode            string   `json:"mode,omitempty"`
-	NamespaceScoped []string `json:"namespaceScoped,omitempty"`
-	ClusterScoped   []string `json:"clusterScoped,omitempty"`
+	Mode            string               `json:"mode,omitempty"`
+	NamespaceScoped []string             `json:"namespaceScoped,omitempty"`
+	ClusterScoped   []string             `json:"clusterScoped,omitempty"`
+	IncludeRules    []ResourceFilterRule `json:"includeRules,omitempty"`
+	ExcludeRules    []ResourceFilterRule `json:"excludeRules,omitempty"`
+}
+
+type ResourceFilterRule struct {
+	Mode         string               `json:"mode,omitempty"`
+	Resource     string               `json:"resource,omitempty"`
+	Names        []string             `json:"names,omitempty"`
+	Label        string               `json:"label,omitempty"`
+	Dependency   bool                 `json:"dependency,omitempty"`
+	Dependencies []ResourceDependency `json:"dependencies,omitempty"`
+}
+
+type ResourceDependency struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Selected *bool  `json:"selected,omitempty"`
 }
 
 type LabelSelector struct {

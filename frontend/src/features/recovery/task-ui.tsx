@@ -1,6 +1,8 @@
-import { getTask, retryTemporaryCleanup } from '../../api/tasks';
+import { getTask, retryTemporaryCleanup, skipTaskReadiness } from '../../api/tasks';
 import { taskStartupPresentation } from './submission-feedback';
 import React from 'react';
+import { createPortal } from 'react-dom';
+import { ConfirmDialog } from '../../components/confirm-dialog';
 import { TakeoverLifecyclePanel } from './takeover-lifecycle-panel';
 import { takeoverPresentation } from './takeover-lifecycle-model';
 import { SYNC_ERROR_CATALOG } from './sync-error-catalog';
@@ -19,6 +21,47 @@ import { followTimeline } from './timeline-scroll';
 import { workloadReadinessEvents, workloadReadinessSnapshot, type WorkloadTimelineEvent } from './workload-readiness';
 import { groupTaskEventsByStage, keyTaskEvents, latestVisibleTaskEvent, reachedTaskStages } from './task-stage-model';
 export { groupTaskEventsByStage, keyTaskEvents, latestVisibleTaskEvent, reachedTaskStages } from './task-stage-model';
+
+function SkipWorkloadReadinessAction({ task, onTaskChange }: { task: ApiTask; onTaskChange?: (task: ApiTask) => void }) {
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [requested, setRequested] = React.useState(false);
+  const [error, setError] = React.useState('');
+  if (requested || task.payload?.skipWaitForWorkloadReady) return null;
+
+  const confirmSkip = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      await skipTaskReadiness(task.id);
+      setConfirmOpen(false);
+      setRequested(true);
+      onTaskChange?.({ ...task, payload: { ...task.payload, skipWaitForWorkloadReady: true } });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to skip workload readiness.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <span className="hbdr-readiness-skip-action">
+    <button type="button" onClick={() => { setError(''); setConfirmOpen(true); }}>Skip waiting</button>
+    {confirmOpen && createPortal(
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Skip workload readiness check?"
+        description="The drill will finish without confirming that the restored workloads are ready."
+        confirmLabel="Skip waiting"
+        busy={busy}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => void confirmSkip()}
+      >
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+      </ConfirmDialog>,
+      document.body,
+    )}
+  </span>;
+}
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return '0 B';
@@ -882,11 +925,16 @@ export function TaskProcessTimeline({ task, events, onTaskChange, progressStale 
               current={!terminal && !aborting && !progressStale && event.id === stage.currentEventId} />
           ));
           const cleanup = cleanupNode && <TemporaryCleanupStage key={task.id} task={task} awaitingReport={backupEnded} />;
+          const readinessStage = stage.id === 'waiting_for_workloads';
+          const readinessSkipped = readinessStage && task.type === 'drill' && String(task.payload?.readinessStage || '').toLowerCase() === 'skipped';
+          const canSkipReadiness = readinessStage && !terminal && !aborting && task.type === 'drill'
+            && String(task.payload?.readinessStage || '').toLowerCase() === 'started';
+          const title = task.type === 'takeover' ? stage.name.replace(/Drill/gi, 'Restore') : stage.name;
           return (
           <TimelineItem
             key={stage.id}
             status={stage.status === 'in_progress' ? aborting ? 'warning' : progressStale ? 'waiting' : stage.status : stage.status}
-            title={task.type === 'takeover' ? stage.name.replace(/Drill/gi, 'Restore') : stage.name}
+            title={<>{title}{canSkipReadiness && <SkipWorkloadReadinessAction key={task.id} task={task} onTaskChange={onTaskChange} />}</>}
             className="hbdr-task-stage-group"
           >
             {volumeTimeline && <SyncVolumeProgress task={task} events={events} completed={transferCompleted} progressStale={progressStale}>
@@ -899,6 +947,7 @@ export function TaskProcessTimeline({ task, events, onTaskChange, progressStale 
                 <span>{progressStale && !transferCompleted ? 'Last reported progress. ' : !transferActive && !transferCompleted ? 'Data restoration stopped. ' : ''}{transferProgress?.knownTotal ? `${formatPercent(transferProgress.percent)}% · ${formatBytes(transferProgress.bytesDone)} / ${formatBytes(transferProgress.totalBytes)}${transferActive && transferProgress.speedBytesPerSecond > 0 ? ` · ${formatBytesPerSecond(transferProgress.speedBytesPerSecond)}` : ''}` : transferCompleted ? 'Data transfer completed.' : transferActive ? 'Determining transfer size…' : 'Total size was not determined.'}</span>
               </div>
             )}
+            {readinessSkipped && <div className="hbdr-task-status-detail">Workload readiness check skipped.</div>}
             {stage.id === 'waiting_for_workloads' && workloadEvents.length > 0 && <div className="hbdr-task-detail-events" aria-label="Workload readiness events">
               {workloadEvents.map(event => <WorkloadReadinessEvent key={event.id} event={event} />)}
               {stage.status === 'failed' && <WorkloadReadinessEvent event={{ id: 'readiness-failed', at: task.completedAt || stage.events.at(-1)?.createdAt || '', status: 'failed', summary: /TIMEOUT/.test(task.errorCode || '') ? 'Timed out waiting for workloads to become ready.' : 'Workload readiness check failed.', detail: task.errorMessage || stage.events.find(event => event.level === 'error')?.message || 'See the final task result for diagnostic details.' }} />}

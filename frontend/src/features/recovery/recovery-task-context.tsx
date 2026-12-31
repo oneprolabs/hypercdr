@@ -27,6 +27,8 @@ export function RecoveryTaskContext({ task, point, clusters, events = [] }: { ta
   const sourceNamespace = sources.join(', ') || included.join(', ') || payload.namespace || point?.sourceNamespace || '—';
   const targets = recoveryNamespaces(task, 'target');
   const cache = taskCacheHit(task, events);
+  const missingDependencies = Array.isArray(payload.missingDependencies) ? payload.missingDependencies.filter((value: unknown): value is string => typeof value === 'string') : [];
+  const uncheckedDependencies = Array.isArray(payload.uncheckedDependencies) ? payload.uncheckedDependencies.filter((value: unknown): value is string => typeof value === 'string') : [];
   const fields = [
     ['Restore point', pointTime ? `RP-${pointTime}` : pointID || (backup && active ? 'Creating…' : '—')],
     [active ? 'Elapsed time' : 'Total duration', recoveryDuration(task, now)],
@@ -36,6 +38,8 @@ export function RecoveryTaskContext({ task, point, clusters, events = [] }: { ta
       ['Target cluster', clusterName(task.clusterId)],
       [task.type === 'drill' ? 'Drill namespace' : 'Target namespace', targets.join(', ') || (payload.namespaceMode === 'original' ? sourceNamespace : '') || '—'],
     ] : []),
+    ...(task.type === 'drill' && missingDependencies.length ? [['Dependencies missing from backup', missingDependencies.join(', ')]] : []),
+    ...(task.type === 'drill' && uncheckedDependencies.length ? [['Dependencies unchecked at backup', uncheckedDependencies.join(', ')]] : []),
     [cache.label, cache.value],
   ];
   return <section className="hbdr-recovery-context" aria-label={backup ? 'Backup information' : 'Recovery information'}><dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd title={label === cache.label ? cache.title : value}>{value}</dd></div>)}</dl></section>;

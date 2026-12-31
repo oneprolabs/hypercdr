@@ -35,7 +35,7 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 		}
 	}
 	storageClasses := map[string]*storagev1.StorageClass{}
-	if len(claims.Items) > 0 && len(classes) > 0 {
+	if len(claims.Items) > 0 {
 		if list, err := r.clientset.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 			for index := range list.Items {
 				class := &list.Items[index]
@@ -62,6 +62,43 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 			default:
 				item.Driver = volume.Spec.CSI.Driver
 				fields["storageClass"] = volume.Spec.StorageClassName
+				storageClass := storageClasses[volume.Spec.StorageClassName]
+				storageClassAvailable := storageClass != nil && storageClass.DeletionTimestamp == nil
+				if storageClassAvailable {
+					fields["provisioner"] = storageClass.Provisioner
+					if storageClass.ReclaimPolicy != nil && *storageClass.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
+						fields["requiresBackupStorageClass"] = "true"
+					}
+					parameters, _ := json.Marshal(storageClass.Parameters)
+					fields["storageClassParameters"] = string(parameters)
+					temporary := map[string]string{}
+					existing := map[string]string{}
+					backupDetails := map[string]struct {
+						Parameters map[string]string `json:"parameters"`
+						Owned      bool              `json:"owned"`
+						CreatedAt  metav1.Time       `json:"createdAt"`
+					}{}
+					for _, candidate := range storageClasses {
+						if eligibleExistingSnapshotClass(candidate, storageClass, item.Driver) {
+							existing[candidate.Name] = temporaryStorageFingerprint(candidate)
+							temporary[candidate.Name] = existing[candidate.Name]
+							backupDetails[candidate.Name] = struct {
+								Parameters map[string]string `json:"parameters"`
+								Owned      bool              `json:"owned"`
+								CreatedAt  metav1.Time       `json:"createdAt"`
+							}{candidate.Parameters, ownedSnapshotBackupClass(candidate, storageClass), candidate.CreationTimestamp}
+						}
+						if candidate.DeletionTimestamp == nil && candidate.Labels[temporarySnapshotSourceLabel] == string(storageClass.UID) && storageClass.UID != "" {
+							temporary[candidate.Name] = temporaryStorageFingerprint(candidate)
+						}
+					}
+					encodedTemporary, _ := json.Marshal(temporary)
+					fields["temporaryStorageCandidates"] = string(encodedTemporary)
+					encodedExisting, _ := json.Marshal(existing)
+					fields["existingTemporaryClasses"] = string(encodedExisting)
+					encodedDetails, _ := json.Marshal(backupDetails)
+					fields["backupStorageClassDetails"] = string(encodedDetails)
+				}
 				switch {
 				case apierrors.IsNotFound(classErr):
 					fields["reasonCode"] = "snapshot-api-missing"
@@ -80,51 +117,15 @@ func (r *KubernetesClusterReader) ReadSnapshotVolumePrerequisites(ctx context.Co
 					}
 					sort.Strings(matches)
 					candidates := map[string]string{}
-					if storage := volume.Spec.StorageClassName; storage != "" {
-						storageClass := storageClasses[storage]
-						if storageClass != nil && storageClass.DeletionTimestamp == nil {
-							fields["provisioner"] = storageClass.Provisioner
-							if storageClass.ReclaimPolicy != nil && *storageClass.ReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
-								fields["requiresBackupStorageClass"] = "true"
+					if storageClassAvailable {
+						for index := range classes {
+							class := &classes[index]
+							policy, _, _ := unstructured.NestedString(class.Object, "deletionPolicy")
+							if policy != "Delete" || !slices.Contains(matches, class.GetName()) {
+								continue
 							}
-							parameters, _ := json.Marshal(storageClass.Parameters)
-							fields["storageClassParameters"] = string(parameters)
-							temporary := map[string]string{}
-							existing := map[string]string{}
-							backupDetails := map[string]struct {
-								Parameters map[string]string `json:"parameters"`
-								Owned      bool              `json:"owned"`
-								CreatedAt  metav1.Time       `json:"createdAt"`
-							}{}
-							for _, candidate := range storageClasses {
-								if eligibleExistingSnapshotClass(candidate, storageClass, item.Driver) {
-									existing[candidate.Name] = temporaryStorageFingerprint(candidate)
-									temporary[candidate.Name] = existing[candidate.Name]
-									backupDetails[candidate.Name] = struct {
-										Parameters map[string]string `json:"parameters"`
-										Owned      bool              `json:"owned"`
-										CreatedAt  metav1.Time       `json:"createdAt"`
-									}{candidate.Parameters, ownedSnapshotBackupClass(candidate, storageClass), candidate.CreationTimestamp}
-								}
-								if candidate.DeletionTimestamp == nil && candidate.Labels[temporarySnapshotSourceLabel] == string(storageClass.UID) && storageClass.UID != "" {
-									temporary[candidate.Name] = temporaryStorageFingerprint(candidate)
-								}
-							}
-							encodedTemporary, _ := json.Marshal(temporary)
-							fields["temporaryStorageCandidates"] = string(encodedTemporary)
-							encodedExisting, _ := json.Marshal(existing)
-							fields["existingTemporaryClasses"] = string(encodedExisting)
-							encodedDetails, _ := json.Marshal(backupDetails)
-							fields["backupStorageClassDetails"] = string(encodedDetails)
-							for index := range classes {
-								class := &classes[index]
-								policy, _, _ := unstructured.NestedString(class.Object, "deletionPolicy")
-								if policy != "Delete" || !slices.Contains(matches, class.GetName()) {
-									continue
-								}
-								if fingerprint, err := snapshotStorageFingerprint(storageClass, class); err == nil {
-									candidates[class.GetName()] = fingerprint
-								}
+							if fingerprint, err := snapshotStorageFingerprint(storageClass, class); err == nil {
+								candidates[class.GetName()] = fingerprint
 							}
 						}
 					}

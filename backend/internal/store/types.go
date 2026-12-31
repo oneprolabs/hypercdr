@@ -652,13 +652,16 @@ type ClusterAPIResource struct {
 }
 
 type ClusterNamespaceAPI struct {
-	Scope     string `json:"scope,omitempty"`
-	Namespace string `json:"namespace"`
-	Group     string `json:"group"`
-	Version   string `json:"version"`
-	Resource  string `json:"resource"`
-	Kind      string `json:"kind"`
-	Count     int    `json:"count"`
+	Scope        string                          `json:"scope,omitempty"`
+	Namespace    string                          `json:"namespace"`
+	Group        string                          `json:"group"`
+	Version      string                          `json:"version"`
+	Resource     string                          `json:"resource"`
+	Kind         string                          `json:"kind"`
+	Count        int                             `json:"count"`
+	Names        []string                        `json:"names,omitempty"`
+	Dependencies map[string][]ResourceDependency `json:"dependencies,omitempty"`
+	ObjectLabels map[string]map[string]string    `json:"objectLabels"`
 }
 
 type ClusterCapability struct {
@@ -999,9 +1002,26 @@ type DataProtectionRiskAcceptance struct {
 }
 
 type ResourceSelection struct {
-	Mode            string   `json:"mode"`
-	NamespaceScoped []string `json:"namespaceScoped,omitempty"`
-	ClusterScoped   []string `json:"clusterScoped,omitempty"`
+	Mode            string               `json:"mode"`
+	NamespaceScoped []string             `json:"namespaceScoped,omitempty"`
+	ClusterScoped   []string             `json:"clusterScoped,omitempty"`
+	IncludeRules    []ResourceFilterRule `json:"includeRules,omitempty"`
+	ExcludeRules    []ResourceFilterRule `json:"excludeRules,omitempty"`
+}
+
+type ResourceFilterRule struct {
+	Mode         string               `json:"mode,omitempty"`
+	Resource     string               `json:"resource,omitempty"`
+	Names        []string             `json:"names,omitempty"`
+	Label        string               `json:"label,omitempty"`
+	Dependency   bool                 `json:"dependency,omitempty"`
+	Dependencies []ResourceDependency `json:"dependencies,omitempty"`
+}
+
+type ResourceDependency struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Selected *bool  `json:"selected,omitempty"`
 }
 
 type LabelSelector struct {

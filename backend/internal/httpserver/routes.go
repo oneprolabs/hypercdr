@@ -99,6 +99,7 @@ func (r *Router) routes() {
 	r.handleRoute("GET /api/v1/protection-plans/{id}/latest-sync", r.latestPlanTask("backup"))
 	r.handleRoute("GET /api/v1/protection-plans/{id}/latest-recovery", r.latestPlanRecoveryTask)
 	r.handleRoute("GET /api/v1/tasks/{id}", r.getTask)
+	r.handleRoute("POST /api/v1/tasks/{id}/skip-readiness", r.skipTaskReadiness)
 	r.handleRoute("GET /api/v1/tasks/{id}/events", r.listTaskEvents)
 	r.handleRoute("POST /api/v1/tasks/{id}/cancel", r.cancelTask)
 	r.handleRoute("POST /api/v1/tasks/{id}/abort", r.abortTask)

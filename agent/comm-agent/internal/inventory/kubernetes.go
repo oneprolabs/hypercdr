@@ -17,6 +17,19 @@ type KubernetesCollector struct {
 	reader kube.ClusterReader
 }
 
+func mapNamespaceDependencies(input map[string][]kube.NamespaceDependency) map[string][]protocol.ResourceDependency {
+	if len(input) == 0 {
+		return nil
+	}
+	result := make(map[string][]protocol.ResourceDependency, len(input))
+	for name, deps := range input {
+		for _, dep := range deps {
+			result[name] = append(result[name], protocol.ResourceDependency{Kind: dep.Kind, Name: dep.Name})
+		}
+	}
+	return result
+}
+
 func NewKubernetesCollector(cfg config.Config, reader kube.ClusterReader) *KubernetesCollector {
 	return &KubernetesCollector{cfg: cfg, reader: reader}
 }
@@ -116,7 +129,8 @@ func (c *KubernetesCollector) CollectCapabilities(namespace string) (Snapshot, e
 	for _, resource := range resources {
 		snapshot.Report.NamespaceAPIs = append(snapshot.Report.NamespaceAPIs, protocol.NamespaceAPIInventory{
 			Scope: resource.Scope, Namespace: resource.Namespace, Group: resource.Group, Version: resource.Version,
-			Resource: resource.Resource, Kind: resource.Kind, Count: resource.Count,
+			Resource: resource.Resource, Kind: resource.Kind, Count: resource.Count, Names: resource.Names,
+			Dependencies: mapNamespaceDependencies(resource.Dependencies), ObjectLabels: resource.ObjectLabels,
 		})
 	}
 	snapshot.Report.Scope = "capabilities"
