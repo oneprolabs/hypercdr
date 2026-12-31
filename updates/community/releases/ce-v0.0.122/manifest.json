@@ -1,0 +1,23 @@
+{
+  "version": "ce-v0.0.122",
+  "databaseSchemaVersion": "000074",
+  "rollbackSupported": true,
+  "componentManifest": {
+    "platform-api": {"version":"ce-v0.0.122","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:platform-api-ce-v0.0.122","imageDigest":"sha256:c204a11bf81f2bbf604a3cfd83d9b57b3d730a02dea9a513e01c92378489402b"},
+    "platform-frontend": {"version":"ce-v0.0.122","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:platform-frontend-ce-v0.0.122","imageDigest":"sha256:198891b55f18b2de7974da9ec424fc1fc08cc47a46f0c23b10e37d61c7f9508b"},
+    "cluster-registration-executor": {"version":"ce-v0.0.122","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:cluster-registration-executor-ce-v0.0.122","imageDigest":"sha256:704d8b283759072d9494c36258d66cc04286e54f2bf279b7ea96d3224b475c4b"},
+    "comm-agent": {"version":"ce-v0.0.122","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:comm-agent-ce-v0.0.122","imageDigest":"sha256:0e0d1a8cdbba15ef422b37298ce146d2ad171c58d3bdc487b78c485808ccce29"},
+    "oadp-comm-agent": {"version":"ce-v0.0.122","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-comm-agent-ce-v0.0.122","imageDigest":"sha256:76bbd67064ce29c4505a15ef510d42ef1cb2a657aebf0f521330b9ecca625971"},
+    "oadp-operator": {"version":"1.3.10","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-operator-1.3.10-hcdr.1","imageDigest":"sha256:57a6076a1620ed2e202ae681622308b5b0de16068e361effb644ba26da0642b8"},
+    "oadp-velero": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-velero-1.3.10-hcdr.1","imageDigest":"sha256:d518091e6e3bc06d3c97f96efb6efcc53f85a54de9bea7e6864629fe9ee4a6f0"},
+    "oadp-openshift-plugin": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-openshift-plugin-1.3.10-hcdr.1","imageDigest":"sha256:98be42de5aae0cae723def1f9bf0172933a2654fced38efaa97a1c6b9fd882e7"},
+    "oadp-aws-plugin": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-aws-plugin-1.3.10-hcdr.1","imageDigest":"sha256:2d65dab6f2ce119421b75b6a56beef07e68b6374cb195978dd3e874159593d9b"},
+    "oadp-restore-helper": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-restore-helper-1.3.10-hcdr.1","imageDigest":"sha256:804b9b9bc46ee720f9c22e82a1cd28517eb7eed7b6a4cb2c205297cdcd4c019d"},
+    "oadp-bundle": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-bundle-1.3.10-hcdr.1","imageDigest":"sha256:3b5f1aa16729f8a9dd8994ca900fe30525deefaf2b8f179e6fe729c4bb2e436d"},
+    "oadp-catalog": {"version":"1.3.10-hcdr.1","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:oadp-catalog-1.3.10-hcdr.1","imageDigest":"sha256:6588490f35886eaa52cb4e4abf5f1742114fe95e4057b68167cf650a65a51ce6"},
+    "velero": {"version":"v1.19.0-hcdr.23","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-v1.19.0-hcdr.23-build.861437e61c02aa475191e94b7dad879d992c52c6-backup-volume-policy-v1-isolation-cache-v1","imageDigest":"sha256:650ab7a32fe87936af72870f69745c2e23f7449e11a78396f7545e215965e12e"},
+    "velero-plugin-for-aws": {"version":"v1.15.0","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-plugin-for-aws-v1.15.0","imageDigest":"sha256:e6cf976b9e0270df9af5eb7cd116c59630ec3d30ee399c4c6906291d53667a6d"},
+    "velero-plugin-for-microsoft-azure": {"version":"v1.15.0","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-plugin-for-microsoft-azure-v1.15.0","imageDigest":"sha256:d238bdbe8261153040f8bda56818173a087840fedc42c2192f1bcfd08abdf06d"},
+    "velero-plugin-for-gcp": {"version":"v1.15.0","image":"registry.cn-beijing.aliyuncs.com/oneprolabs/hypercdr:velero-plugin-for-gcp-v1.15.0","imageDigest":"sha256:88d32bc19937028a310a4a9823b0d02401b4486027e449046e30880b5d7c9f61"}
+  }
+}
