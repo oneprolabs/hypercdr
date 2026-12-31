@@ -42,5 +42,5 @@ func (r *Router) skipTaskReadiness(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	_ = r.store.AddTaskEvent(store.TaskEventInput{TaskID: task.ID, Level: "info", Reason: "workload_readiness_skipped", Message: "Workload readiness wait skipped by user.", Payload: map[string]any{"skipWaitForWorkloadReady": true}})
-	writeJSON(w, http.StatusOK, map[string]any{"taskId": task.ID, "skipWaitForWorkloadReady": true})
+	writeJSON(w, http.StatusOK, skipReadinessResponse{TaskID: task.ID, SkipWaitForWorkloadReady: true})
 }

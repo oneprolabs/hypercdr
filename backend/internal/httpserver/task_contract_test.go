@@ -41,7 +41,7 @@ func TestTaskContractsCoverAllMountedTaskRoutes(t *testing.T) {
 			}
 		}
 	}
-	if count != 17 {
+	if count != 18 {
 		t.Fatalf("task route coverage %d", count)
 	}
 }

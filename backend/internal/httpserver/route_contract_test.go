@@ -176,6 +176,13 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 			schema := response["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 			validateWireObject(t, map[string]any{"expiresAt": "2026-12-17T04:00:00Z"}, schema)
 		}
+		if route.Pattern == "POST /api/v1/tasks/{id}/skip-readiness" {
+			if route.Scope != "tenant" || route.Resource != "task" {
+				t.Fatalf("skip readiness must enforce task tenancy: %+v", route)
+			}
+			schema := responses["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+			validateWireObject(t, map[string]any{"taskId": "task-id", "skipWaitForWorkloadReady": true}, schema)
+		}
 		if route.Pattern == "POST /api/v1/tasks/{id}/retry-temporary-cleanup" {
 			if route.Scope != "tenant" || route.Resource != "task" {
 				t.Fatalf("cleanup retry must enforce task tenancy: %+v", route)
@@ -188,7 +195,7 @@ func TestEveryMountedCommunityOperationHasConcretePayloadContract(t *testing.T) 
 			validateWireObject(t, map[string]any{"status": "submitted"}, schema)
 		}
 	}
-	if count != 140 {
+	if count != 141 {
 		t.Fatalf("route count changed (%d); review new route payload/security coverage", count)
 	}
 }

@@ -10,6 +10,11 @@ type taskListResponse struct {
 	Total *int         `json:"total,omitempty"`
 }
 
+type skipReadinessResponse struct {
+	TaskID                   string `json:"taskId"`
+	SkipWaitForWorkloadReady bool   `json:"skipWaitForWorkloadReady"`
+}
+
 type cleanupRetryResponse struct {
 	Status string `json:"status"`
 }
@@ -54,6 +59,7 @@ func taskPayloadContract(pattern string) (payloadContract, int, bool) {
 		"POST /api/v1/tasks/{id}/cancel":                    {Response: reflect.TypeFor[taskActionResponse]()},
 		"POST /api/v1/tasks/{id}/abort":                     {Response: reflect.TypeFor[taskActionResponse]()},
 		"POST /api/v1/tasks/{id}/cleanup-drill":             {Request: reflect.TypeFor[drillCleanupRequest](), Response: reflect.TypeFor[taskActionResponse]()},
+		"POST /api/v1/tasks/{id}/skip-readiness":            {Response: reflect.TypeFor[skipReadinessResponse]()},
 		"POST /api/v1/tasks/{id}/retry":                     {Response: reflect.TypeFor[store.Task]()},
 		"POST /api/v1/tasks/backup":                         {Request: reflect.TypeFor[backupTaskRequest](), Response: reflect.TypeFor[backupTaskResponse](), Required: []string{"clusterId"}},
 		"POST /api/v1/tasks/restore":                        {Request: reflect.TypeFor[recoveryTaskRequest](), Response: reflect.TypeFor[store.Task](), Required: []string{"clusterId", "restorePointId"}},
@@ -78,7 +84,7 @@ func applyTaskPayloadContract(pattern string, operation map[string]any) bool {
 	}
 	applyPayloadShape(operation, c, status)
 	responses := operation["responses"].(map[string]any)
-	if pattern == "POST /api/v1/tasks/{id}/cleanup-drill" || pattern == "POST /api/v1/tasks/{id}/retry" {
+	if pattern == "POST /api/v1/tasks/{id}/cleanup-drill" || pattern == "POST /api/v1/tasks/{id}/retry" || pattern == "POST /api/v1/tasks/{id}/skip-readiness" {
 		responses["409"] = map[string]any{"description": "Target resources changed or are busy", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/ApiError"}}}}
 	}
 	if pattern == "POST /api/v1/tasks/{id}/cleanup-drill" {
